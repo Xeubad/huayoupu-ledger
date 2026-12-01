@@ -92,14 +92,15 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$GITHUB_REPOSITORY" == 'zxbdzh/huayoupu-ledger' ]]; then
-            [[ "$RELEASE_TAG" == *-fork ]]
+            # Fork 与官方共用版本号格式，不再附加 -fork 后缀。
+            [[ "$RELEASE_TAG" != *-fork ]]
             # latest 是应用的更新入口，防止补发旧标签把它指回旧 APK。
             current_tag=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 100 --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
             if [[ -n "$current_tag" ]]; then
               gh release download "$current_tag" --repo "$GITHUB_REPOSITORY" --pattern build-info.json --dir "$RUNNER_TEMP"
               jq -e --slurpfile previous "$RUNNER_TEMP/build-info.json" '.versionCode > $previous[0].versionCode' release/build-info.json
             fi
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "花有谱 Fork ${RELEASE_TAG#v}" --notes-file .github/FORK_RELEASE_NOTES.md release/*.apk release/*.sha256 release/*.zip release/build-info.json
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "花有谱 ${RELEASE_TAG#v}" --notes-file .github/FORK_RELEASE_NOTES.md release/*.apk release/*.sha256 release/*.zip release/build-info.json
             exit 0
           fi
           cat > "$RUNNER_TEMP/release-notes.md" <<EOF

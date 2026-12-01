@@ -25,7 +25,7 @@ internal data class ForkRelease(val version: String, val code: Long, val filenam
         fun parse(json: JSONObject, packageName: String): ForkRelease {
             require(json.getString("package") == packageName && json.getString("abi") == "arm64-v8a" && json.getBoolean("signed"))
             val version = json.getString("version")
-            require(Regex("[0-9]+\\.[0-9]+\\.[0-9]+(?:-v[0-9]+)?-fork").matches(version))
+            require(Regex("[0-9]+\\.[0-9]+\\.[0-9]+(?:-v[0-9]+)?").matches(version))
             val code = json.getLong("versionCode")
             require(code in 1L..Int.MAX_VALUE.toLong())
             val filename = json.getString("filename")
