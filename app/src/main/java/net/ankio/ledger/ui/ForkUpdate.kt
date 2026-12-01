@@ -8,6 +8,7 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -16,8 +17,10 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 
 internal data class ForkRelease(val version: String, val code: Long, val filename: String, val sha256: String) {
@@ -38,7 +41,7 @@ internal data class ForkRelease(val version: String, val code: Long, val filenam
 }
 
 internal class ForkUpdate(private val activity: MainActivity) {
-    private val releases = "https://github.com/${BuildConfig.UPDATE_REPOSITORY}/releases"
+    private val sources = UpdateSources("https://github.com/${BuildConfig.UPDATE_REPOSITORY}/releases")
     private var job: Job? = null
     private var sheet: MintDialog? = null
     private var pendingInstall: File? = null
@@ -67,25 +70,34 @@ internal class ForkUpdate(private val activity: MainActivity) {
         if (manual) activity.message("正在检查更新")
         job = activity.uiScope.launch {
             try {
-                val release = withContext(Dispatchers.IO) {
-                    read("$releases/latest/download/build-info.json") { input ->
-                        val data = ByteArray(16_385)
-                        var count = 0
-                        while (count < data.size) {
-                            val read = input.read(data, count, data.size - count)
-                            if (read < 0) break
-                            count += read
+                val result = withContext(Dispatchers.IO) {
+                    sources.check(BuildConfig.VERSION_CODE.toLong()) { source, address ->
+                        val deadline = System.nanoTime() + MANIFEST_TIMEOUT_MS * 1_000_000L
+                        read(source, address, deadline) { input ->
+                            val data = ByteArray(16_385)
+                            var count = 0
+                            while (count < data.size) {
+                                currentCoroutineContext().ensureActive()
+                                remainingMillis(deadline)
+                                val read = input.read(data, count, data.size - count)
+                                remainingMillis(deadline)
+                                if (read < 0) break
+                                count += read
+                            }
+                            require(count < data.size)
+                            ForkRelease.parse(JSONObject(String(data, 0, count, Charsets.UTF_8)), activity.packageName)
                         }
-                        require(count < data.size)
-                        ForkRelease.parse(JSONObject(String(data, 0, count, Charsets.UTF_8)), activity.packageName)
                     }
                 }
                 if (!foreground) {
-                    if (release.code > BuildConfig.VERSION_CODE) nextAutoCheckAt = 0
+                    if (result is UpdateCheck.Available) nextAutoCheckAt = 0
                     return@launch
                 }
-                if (release.code > BuildConfig.VERSION_CODE) showRelease(release)
-                else if (manual) activity.message("当前已是最新版本")
+                when (result) {
+                    is UpdateCheck.Available -> showRelease(result.release)
+                    UpdateCheck.Latest -> if (manual) activity.message("当前已是最新版本")
+                    UpdateCheck.Unconfirmed -> if (manual) activity.message("暂时无法确认更新，请稍后重试")
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -113,30 +125,33 @@ internal class ForkUpdate(private val activity: MainActivity) {
                     val directory = File(activity.cacheDir, "updates")
                     if (!directory.isDirectory && !directory.mkdirs()) throw IOException("updates cache unavailable")
                     val target = File(directory, release.filename)
-                    val temporary = File.createTempFile("download-", ".apk", directory)
-                    try {
-                        val checksum = MessageDigest.getInstance("SHA-256")
-                        read("$releases/download/v${release.version}/${release.filename}") { input ->
-                            temporary.outputStream().use { output ->
-                                val buffer = ByteArray(64 * 1024)
-                                var total = 0L
-                                while (true) {
-                                    ensureActive()
-                                    val count = input.read(buffer)
-                                    if (count < 0) break
-                                    total += count
-                                    require(total <= 128L * 1024 * 1024)
-                                    checksum.update(buffer, 0, count)
-                                    output.write(buffer, 0, count)
+                    sources.download(release) { source, address ->
+                        val temporary = File.createTempFile("download-", ".apk", directory)
+                        try {
+                            val checksum = MessageDigest.getInstance("SHA-256")
+                            read(source, address) { input ->
+                                temporary.outputStream().use { output ->
+                                    val buffer = ByteArray(64 * 1024)
+                                    var total = 0L
+                                    while (true) {
+                                        ensureActive()
+                                        val count = input.read(buffer)
+                                        if (count < 0) break
+                                        total += count
+                                        require(total <= 128L * 1024 * 1024)
+                                        checksum.update(buffer, 0, count)
+                                        output.write(buffer, 0, count)
+                                    }
                                 }
                             }
-                        }
-                        require(checksum.digest().joinToString("") { "%02x".format(it) } == release.sha256)
-                        verifyApk(temporary, release)
-                        if (!temporary.renameTo(target)) throw IOException("update cache rename failed")
-                        directory.listFiles()?.filter { it != target && it.name.endsWith(".apk") }?.forEach { it.delete() }
-                        target
-                    } finally { temporary.delete() }
+                            require(checksum.digest().joinToString("") { "%02x".format(it) } == release.sha256)
+                            verifyApk(temporary, release)
+                            ensureActive()
+                            if (!temporary.renameTo(target)) throw IOException("update cache rename failed")
+                            directory.listFiles()?.filter { it != target && it.name.endsWith(".apk") }?.forEach { it.delete() }
+                            target
+                        } finally { temporary.delete() }
+                    }
                 }
                 readyApk = release to apk
                 if (foreground) requestInstall(apk) else nextAutoCheckAt = 0
@@ -201,18 +216,22 @@ internal class ForkUpdate(private val activity: MainActivity) {
         }.onFailure { activity.message("无法打开系统安装器，请在发行页面手动下载安装") }
     }
 
-    private fun <T> read(address: String, body: (InputStream) -> T): T {
+    private suspend inline fun <T> read(source: UpdateSource, address: String, deadline: Long? = null, body: (InputStream) -> T): T {
         var url = URL(address)
-        // GitHub 下载会重定向到附件 CDN；只允许预期的 HTTPS 主机，且从不附带账本数据。
         repeat(5) {
-            require(url.protocol == "https" && url.userInfo == null && url.port in listOf(-1, 443) &&
-                url.host in setOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"))
+            currentCoroutineContext().ensureActive()
+            require(source.allows(url))
             val connection = url.openConnection() as HttpsURLConnection
             try {
                 connection.instanceFollowRedirects = false
-                connection.connectTimeout = 6_000
-                connection.readTimeout = 10_000
-                when (connection.responseCode) {
+                // 清单很小，跳转期间继续扣减同一路的时间预算。APK 只限制连接和读空闲。
+                val remaining = deadline?.let(::remainingMillis) ?: Int.MAX_VALUE
+                connection.connectTimeout = minOf(6_000, remaining)
+                connection.readTimeout = minOf(10_000, remaining)
+                val status = connection.responseCode
+                currentCoroutineContext().ensureActive()
+                deadline?.let(::remainingMillis)
+                when (status) {
                     200 -> return connection.inputStream.use(body)
                     301, 302, 303, 307, 308 -> url = URL(url, connection.getHeaderField("Location") ?: throw IOException("missing redirect"))
                     else -> throw IOException("release unavailable")
@@ -222,8 +241,15 @@ internal class ForkUpdate(private val activity: MainActivity) {
         throw IOException("too many release redirects")
     }
 
+    private fun remainingMillis(deadline: Long): Int {
+        val nanos = deadline - System.nanoTime()
+        if (nanos <= 0) throw SocketTimeoutException("update manifest deadline exceeded")
+        return TimeUnit.NANOSECONDS.toMillis(nanos).toInt().coerceAtLeast(1)
+    }
+
     companion object {
         const val INSTALL_PERMISSION_REQUEST = 17
+        private const val MANIFEST_TIMEOUT_MS = 5_000L
         // 回前台时限频，避免切换权限页或短时间切换应用反复联网。
         private var nextAutoCheckAt = 0L
     }
