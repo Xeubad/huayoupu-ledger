@@ -26,12 +26,13 @@ class BundledRecognitionUiTest {
             web.run("window.LedgerSetup.close(false)")
         }
     }
-    @Test fun settingsAndHelpHaveNoEngineConfigurationAndAppHasNoNetworkPermission() {
-        assertFalse(app.packageManager.getPackageInfo(app.packageName,PackageManager.GET_PERMISSIONS)
-            .requestedPermissions.orEmpty().contains("android.permission.INTERNET"))
+    @Test fun settingsAndHelpKeepRecognitionOfflineAndUpdatesLimitedToFork() {
+        val permissions = app.packageManager.getPackageInfo(app.packageName,PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty()
+        assertEquals(BuildConfig.UPDATE_REPOSITORY.isNotEmpty(), "android.permission.INTERNET" in permissions)
+        assertEquals(BuildConfig.UPDATE_REPOSITORY.isNotEmpty(), "android.permission.REQUEST_INSTALL_PACKAGES" in permissions)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val web=WebUiProbe(scenario);web.ready();web.run("go('settings')")
-            web.await("!document.querySelector('#model-info') && document.querySelectorAll('.account-preferences>button').length===2")
+            web.await("!document.querySelector('#model-info') && !!document.querySelector('#backup') && !!document.querySelector('.privacy-banner')")
             web.await("!/(OCR|识别模型|API Key|远端|云端)/i.test(document.querySelector('#settings').textContent)")
             web.run("document.querySelector('#settings-help').click()")
             web.await("document.querySelector('#sheet-content').textContent.includes('截图不上传') && !/(OCR|识别模型|API Key|远端|云端)/i.test(document.querySelector('#sheet-content').textContent)")
@@ -46,6 +47,8 @@ class BundledRecognitionUiTest {
                 activity.modelPage!!.dismiss(false)
                 activity.showAbout()
                 val about=texts(activity.window.decorView.findViewWithTag<View>("about-page")!!)
+                assertEquals(BuildConfig.UPDATE_REPOSITORY.isNotEmpty(), about.contains("检查更新"))
+                assertTrue(activity.webView.settings.blockNetworkLoads)
                 assertFalse(Regex("OCR|API Key|远端|云端",RegexOption.IGNORE_CASE).containsMatchIn(about))
                 activity.modelPage!!.dismiss(false)
             }

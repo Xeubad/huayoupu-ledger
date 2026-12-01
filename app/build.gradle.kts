@@ -2,6 +2,7 @@ import org.gradle.api.tasks.PathSensitivity
 
 plugins { id("com.android.application"); kotlin("android") }
 
+val forkRelease = providers.gradleProperty("ledgerFork").orNull == "true"
 val ledgerAbi = providers.gradleProperty("ledgerAbi").getOrElse("arm64-v8a")
 require(ledgerAbi in listOf("arm64-v8a", "x86_64")) { "Unsupported ledger ABI" }
 
@@ -58,8 +59,10 @@ android {
         applicationId = "net.ankio.ledger"
         minSdk = 30
         targetSdk = 36
-        versionCode = 120
-        versionName = "0.5.114-v6"
+        versionCode = if (forkRelease) 121 else 120
+        versionName = if (forkRelease) "0.5.115-v6-fork" else "0.5.114-v6"
+        // 更新源随发行渠道固定，避免 fork 包误拉取官方签名的安装包。
+        buildConfigField("String", "UPDATE_REPOSITORY", if (forkRelease) "\"zxbdzh/huayoupu-ledger\"" else "\"\"")
         buildConfigField("String", "LOCAL_OCR_ENGINE", "\"paddle-v6-tiny\"")
         buildConfigField("String", "LOCAL_OCR_LABEL", "\"PaddleOCR V6 Tiny\"")
         testInstrumentationRunner = providers.gradleProperty("ledgerTestRunner").getOrElse("androidx.test.runner.AndroidJUnitRunner")
@@ -73,6 +76,10 @@ android {
     buildFeatures { buildConfig = true }
     // Every variant consumes one generated copy: no duplicate asset overlays and no source rewriting.
     sourceSets.getByName("main").assets.setSrcDirs(emptyList<String>())
+    if (forkRelease) {
+        // 只有 fork 发行渠道需要联网检查和调用系统安装器。
+        listOf("debug", "release").forEach { sourceSets.getByName(it).manifest.srcFile("src/fork/AndroidManifest.xml") }
+    }
     buildTypes {
         release {
             isDebuggable = false

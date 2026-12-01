@@ -47,6 +47,7 @@ class MainActivity : Activity() {
     private var pendingChannel: ChannelSettings.Channel? = null
     internal val permissionSetup by lazy { PermissionSetupController(this) }
     internal val billReports by lazy { BillReportController(this) }
+    private val forkUpdate by lazy { ForkUpdate(this) }
     @Volatile private var savedPageState: String? = null
     @Volatile private var previewBytes: ByteArray? = null
     private val localOrigin = "https://appassets.androidplatform.net"
@@ -272,6 +273,7 @@ class MainActivity : Activity() {
             else { ledger.channels.set(channel, false); ledger.changed(); message("尚未获得授权，功能未开启") }
         }
         if (::webView.isInitialized) { webView.onResume(); refresh();permissionSetup.resume();resumeCaptureRepair() }
+        forkUpdate.resume()
     }
     override fun onNewIntent(intent:Intent) {
         super.onNewIntent(intent);setIntent(intent)
@@ -301,6 +303,7 @@ class MainActivity : Activity() {
         else permissionSetup.startAutomatic()
     }
     override fun onPause() {
+        forkUpdate.pause()
         captureRestoreResumed=false;++captureRestoreEpoch
         if (::webView.isInitialized) {
             webView.evaluateJavascript("JSON.stringify(window.LedgerUI&&window.LedgerUI.getState())") { value ->
@@ -317,7 +320,7 @@ class MainActivity : Activity() {
         permissionSetup.saveState()?.let { outState.putString("permissionSetup",it.toString()) }
         super.onSaveInstanceState(outState)
     }
-    override fun onDestroy() { csvPreviewSheet?.dismiss();csvPreviewSheet=null;modelPage?.dismiss(false); uiScope.cancel(); webView.removeJavascriptInterface("LedgerNative"); webView.destroy(); super.onDestroy() }
+    override fun onDestroy() { forkUpdate.destroy();csvPreviewSheet?.dismiss();csvPreviewSheet=null;modelPage?.dismiss(false); uiScope.cancel(); webView.removeJavascriptInterface("LedgerNative"); webView.destroy(); super.onDestroy() }
 
     fun importImage() {
         if (ledger.importer.state.value == ImageImportState.Working) { message("正在识别，请稍候"); return }
@@ -378,6 +381,10 @@ class MainActivity : Activity() {
     @Deprecated("Native document picker result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
+        if (requestCode == ForkUpdate.INSTALL_PERMISSION_REQUEST) {
+            forkUpdate.permissionReturned()
+            return
+        }
         if (resultCode!=RESULT_OK) return
         val uri=data?.data ?: return
         when(requestCode) {
@@ -648,6 +655,9 @@ class MainActivity : Activity() {
         sheet.label("为什么做这个 App")
         sheet.content.addView(sheet.text("平时想把账记清楚，却总会遇到这些小麻烦：付款时忘了记，月底想补又记不清；账单散在不同应用里，手动一笔笔填也很费时间。\n\n所以做了花有谱，希望把日常记账变得简单一点。能识别的收支少填几步，需要补充的账单随时记录，让每个月的钱花在哪里更清楚。\n\n无需配置，识别在本机完成，截图和账本保存在本机。",15,MintDialog.INK))
         var afterDismiss:(()->Unit)?=null
+        if (BuildConfig.UPDATE_REPOSITORY.isNotEmpty()) {
+            sheet.action("检查更新") { afterDismiss={ forkUpdate.check() };sheet.dismiss() }
+        }
         sheet.action("许可与第三方声明") { afterDismiss={ showLicenses() };sheet.dismiss() }
         sheet.onPageDismiss { if(!isFinishing&&!isDestroyed)afterDismiss?.invoke() }
         sheet.showEmbedded(this,origin,originRadius,"about-page")
