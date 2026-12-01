@@ -3,7 +3,22 @@ package net.ankio.ledger.capture
 import android.view.accessibility.AccessibilityWindowInfo
 
 /** Only window ownership is inspected; no view text is needed to select a capture target. */
-internal data class CaptureWindow(val id:Int,val type:Int,val active:Boolean,val focused:Boolean,val layer:Int,val packageName:String?,val pictureInPicture:Boolean=false)
+internal data class CaptureWindow(val id:Int,val type:Int,val active:Boolean,val focused:Boolean,val layer:Int,val packageName:String?,
+    val pictureInPicture:Boolean=false,val bounds:android.graphics.Rect?=null)
+
+internal fun List<CaptureWindow>.shortcutWindowClear(target:CaptureWindow):Boolean {
+    if(!target.focused || !target.active)return false
+    return none { window ->
+        if(window.id==target.id || window.layer<=target.layer)return@none false
+        val bounds=window.bounds
+        val targetBounds=target.bounds
+        if(window.active || window.focused || bounds==null || targetBounds==null)return@none true
+        if(!android.graphics.Rect.intersects(bounds,targetBounds))return@none false
+        // 收起动画中控制中心可能已经失焦。只放行屏幕边缘的窄条系统窗口。
+        window.type!=AccessibilityWindowInfo.TYPE_SYSTEM || bounds.height()>targetBounds.height()/10 ||
+            bounds.top>targetBounds.top && bounds.bottom<targetBounds.bottom
+    }
+}
 
 internal fun selectCaptureWindow(windows:List<CaptureWindow>):CaptureWindow? {
     val candidates=windows.filter { !it.pictureInPicture && it.type in setOf(AccessibilityWindowInfo.TYPE_APPLICATION,AccessibilityWindowInfo.TYPE_SYSTEM) }

@@ -31,3 +31,24 @@ internal suspend fun resolveCaptureTarget(read: suspend () -> String?): String? 
     }
     null
 }
+
+internal suspend fun resolveShortcutTarget(
+    expectedWindow:Int,
+    dismiss:suspend ()->Boolean,
+    read:suspend ()->List<CaptureWindow>?
+):CaptureWindow? = withTimeoutOrNull(2_000) {
+    val before=read()?:return@withTimeoutOrNull null
+    if(selectCaptureWindow(before)?.type!=android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM || !dismiss())
+        return@withTimeoutOrNull null
+    repeat(12) { attempt ->
+        val windows=read()
+        val target=windows?.let(::selectCaptureWindow)
+        if(target?.type==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) {
+            // 面板收起后若焦点已交给其他窗口，即使同属一个应用也不继续。
+            if(target.id!=expectedWindow)return@withTimeoutOrNull null
+            if(windows.shortcutWindowClear(target))return@withTimeoutOrNull target
+        }
+        if(attempt<11)delay(120)
+    }
+    null
+}

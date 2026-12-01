@@ -139,6 +139,26 @@ class PaymentRecognitionQueueTest {
         assertEquals(1,ownRecords().size)
     }
 
+    @Test fun queuedShortcutRecoversWithShakeAndAutomaticRecognitionOff()=runBlocking {
+        val previous=app.channels.shortcutEnabled()
+        try {
+            app.channels.setShortcutEnabled(true)
+            app.channels.setAutomaticEnabled(false)
+            app.channels.set(ChannelSettings.Channel.OCR,false)
+            val fake=FakeModel()
+            val id=newTask(origin="tile")
+            queue.resume(fake.factory)
+            withTimeout(10_000) { fake.entered.await() }
+            queue.cancelShake()
+            fake.release.complete(Unit)
+            await { queue.size()==0 }
+            assertEquals("SUCCEEDED",app.tasks.status(id))
+            assertEquals(1,ownRecords().size)
+        } finally {
+            app.channels.setShortcutEnabled(previous)
+        }
+    }
+
     @Test fun boundedQueueRejectsNinthAndDoesNotUploadRejectedCapture()=runBlocking {
         val fake=FakeModel()
         val first=newTask();assertTrue(queue.enqueue(first,WECHAT,true,fake.factory))
@@ -220,10 +240,10 @@ class PaymentRecognitionQueueTest {
         assertEquals(2,ownRecords().size)
     }
 
-    private fun newTask(automatic:Boolean=true):Long {
+    private fun newTask(automatic:Boolean=true,origin:String=if(automatic)"payment_auto" else "shake"):Long {
         val bitmap=Bitmap.createBitmap(80,160,Bitmap.Config.ARGB_8888)
         val image=try { bitmap.eraseColor(Color.WHITE);app.recognizer.prepareScreenshot(bitmap) } finally { bitmap.recycle() }
-        val id=app.tasks.create(Source.OCR,"${if(automatic)"payment_auto" else "shake"}:$WECHAT")
+        val id=app.tasks.create(Source.OCR,"$origin:$WECHAT")
         tasks.add(id);assertTrue(app.tasks.queued(id,image));return id
     }
     private fun task(id:Long):JSONObject = app.tasks.snapshot().let { array ->

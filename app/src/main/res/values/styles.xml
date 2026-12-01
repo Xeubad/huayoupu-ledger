@@ -9,5 +9,5 @@
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:windowBackground">#F8FAFC</item>
     </style>
-    <string name="accessibility_description">仅在你主动选择的应用出现已适配的支付结果页时自动获取截图，或由你主动摇一摇补录，图片发送至你配置的 AI 服务识别后记账。不读取聊天，不代你点击、收款或支付。账本在本机保存，不上传完整账本。后台代扣未出现结果页时可能漏记。可分别暂停自动识别、关闭摇一摇或撤销共用的无障碍授权。模型服务的数据留存以其规则为准。</string>
+    <string name="accessibility_description">仅在你主动选择的应用出现已适配的支付结果页，或你主动摇一摇、点击控制中心的「识别账单」时，才会核对页面并获取截图。截图在本机识别，不上传。不读取聊天，不代你点击、收款或支付。后台代扣未出现结果页时可能漏记。可在花有谱撤销共用的无障碍授权。</string>
 </resources>

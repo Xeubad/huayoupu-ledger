@@ -434,6 +434,7 @@ class MainActivity : Activity() {
                             }
                             // Restoring data must never silently start collection or restore cloud consent.
                             ChannelSettings.Channel.entries.forEach { ledger.channels.set(it,false) }
+                            ledger.channels.setShortcutEnabled(false)
                             imported
                         }; CaptureRuntime.stopSafely(); ledger.changed(); message("已恢复 $count 笔账单，采集保持暂停，可按需开启")
                     } catch(cancelled:CancellationException) { throw cancelled }
@@ -444,9 +445,67 @@ class MainActivity : Activity() {
     }
     fun changeChannel(key: String, enabled: Boolean) {
         val channel = ChannelSettings.Channel.entries.firstOrNull { it.key == key && it == ChannelSettings.Channel.OCR } ?: return
-        if (!enabled) { revokeChannel(key); return }
+        if (!enabled) { pauseChannel(channel);message("已关闭摇一摇识别");return }
         permissionSetup.start(channel)
     }
+
+    internal fun showRecognitionTileSetup() {
+        val sheet=MintDialog(this,"控制中心识别")
+        if(Build.VERSION.SDK_INT<31) {
+            sheet.content.addView(sheet.text("控制中心识别需要 Android 12 或更新版本。你也可以使用摇一摇或导入截图。",14,MintDialog.MUTED))
+            sheet.action("知道了",true) { sheet.dismiss() }
+        } else {
+            val allowed=ledger.channels.permitted(ChannelSettings.Channel.OCR)
+            sheet.content.addView(sheet.text("打开单笔账单详情，下拉控制中心，点「识别账单」。识别在本机完成，截图不上传。",14,MintDialog.INK))
+            sheet.content.addView(sheet.text("在控制中心点「编辑」，也可以手动添加「识别账单」。",14,MintDialog.MUTED).apply {
+                setPadding(0,sheet.dp(12),0,0)
+            })
+            if(!allowed)sheet.action("开启页面识别权限",true) {
+                sheet.dismiss()
+                setupRequestPermission(ChannelSettings.Channel.OCR)
+                message("系统授权后，返回「控制中心识别」添加按钮")
+            } else sheet.action(if(Build.VERSION.SDK_INT>=33)"添加到控制中心" else "启用控制中心识别",true) {
+                sheet.dismiss()
+                if(Build.VERSION.SDK_INT>=33)requestRecognitionTile()
+                else {
+                    enableRecognitionTile()
+                    message("已启用。请在控制中心点「编辑」，添加「识别账单」")
+                }
+            }
+        }
+        sheet.show()
+    }
+
+    @androidx.annotation.RequiresApi(33)
+    private fun requestRecognitionTile() {
+        val component=android.content.ComponentName(this,net.ankio.ledger.capture.BillRecognitionTile::class.java)
+        val manager=getSystemService(android.app.StatusBarManager::class.java)
+        val hint="请在控制中心点「编辑」，手动添加「识别账单」"
+        runCatching {
+            manager.requestAddTileService(component,getString(R.string.bill_recognition_tile),
+                android.graphics.drawable.Icon.createWithResource(this,R.drawable.ic_bill_recognition_tile),mainExecutor) { result ->
+                if(isFinishing || isDestroyed)return@requestAddTileService
+                when(result) {
+                    android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED,
+                    android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> {
+                        enableRecognitionTile()
+                        message("已启用。打开账单详情，在控制中心点「识别账单」")
+                    }
+                    android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED -> Unit
+                    else -> message(hint)
+                }
+            }
+        }.onFailure { message(hint) }
+    }
+
+    private fun enableRecognitionTile() {
+        if(!ledger.channels.permitted(ChannelSettings.Channel.OCR))return
+        ledger.channels.setShortcutEnabled(true)
+        ScreenCaptureService.current?.refreshShortcutWindow()
+        CaptureRuntime.refreshHealth()
+        ledger.changed()
+    }
+
     private fun requestChannelPermission(channel: ChannelSettings.Channel) {
         pendingChannel = channel
         try {
@@ -478,7 +537,7 @@ class MainActivity : Activity() {
         if (pendingChannel == channel) pendingChannel = null
         ledger.channels.set(channel, false)
         if (channel.capture) {
-            ScreenCaptureService.current?.cancelChannel(channel)
+            ScreenCaptureService.current?.cancelChannel(channel) ?: ledger.captureQueue.cancelShake()
             if(ledger.channels.captureEnabled())CaptureRuntime.refreshHealth() else CaptureRuntime.stopSafely()
         }
         ledger.changed()
@@ -492,19 +551,20 @@ class MainActivity : Activity() {
         val permitted=ledger.channels.permitted(channel)
         val direct=channel.capture && ScreenCaptureService.current!=null
         val detail=if(!permitted) "将停止此渠道的记账。已有本地账单会保留。"
-            else if(direct) "将关闭摇一摇和支付自动识别，并撤销共用的无障碍授权。已有本地账单会保留。\n\n部分银行会限制具有截图能力的无障碍服务。关闭后可重新打开银行；若仍提示，请检查系统录屏和其他应用。再次识别需由你重新开启系统授权。"
+            else if(direct) "将关闭摇一摇、控制中心识别和支付自动识别，并撤销共用的无障碍授权。已有本地账单会保留。\n\n部分银行会限制具有截图能力的无障碍服务。关闭后可重新打开银行；若仍提示，请检查系统录屏和其他应用。再次识别需由你重新开启系统授权。"
             else "将先停止此渠道，再打开系统设置，请关闭对应授权。已有本地账单会保留。"
         MintDialog.confirm(this,"关闭${name}？",detail,
             if(!permitted) "确认关闭" else if(direct) "关闭并撤销授权" else "关闭并前往撤销") {
             if(channel==ChannelSettings.Channel.OCR) {
                 ledger.channels.setAutomaticEnabled(false)
+                ledger.channels.setShortcutEnabled(false)
                 ledger.captureQueue.cancelAll()
             }
             pauseChannel(channel)
             if(!permitted) { message("已关闭$name"); return@confirm }
             if(direct) {
                 ScreenCaptureService.current?.revoke()
-                message("已关闭摇一摇，正在撤销无障碍授权")
+                message("已关闭页面识别，正在撤销无障碍授权")
             } else try {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 message("请在系统页面关闭对应授权")
@@ -557,7 +617,7 @@ class MainActivity : Activity() {
         sheet.content.addView(privacyDetails)
         var afterDismiss:(()->Unit)?=null
         sheet.fixedActions(
-            sheet.button("管理截图授权").apply { setOnClickListener { afterDismiss={ changeChannel("ocr",false) };sheet.dismiss() } },
+            sheet.button("管理截图授权").apply { setOnClickListener { afterDismiss={ revokeChannel("ocr") };sheet.dismiss() } },
             sheet.button("调试与诊断").apply { setOnClickListener { afterDismiss={ showDiagnostics() };sheet.dismiss() } }
         )
         sheet.onPageDismiss { if(!isFinishing&&!isDestroyed)afterDismiss?.invoke() }

@@ -101,6 +101,53 @@ class CaptureTargetTest {
         assertNull(captureForegroundPackage(listOf(CaptureWindow(7,Window.TYPE_APPLICATION,false,false,2,alipay)),alipay,mapOf(7 to alipay)))
         assertNull(captureForegroundPackage(listOf(CaptureWindow(8,Window.TYPE_APPLICATION,true,true,3,null)),alipay,mapOf(7 to alipay)))
     }
+    private val bill=CaptureWindow(7,Window.TYPE_APPLICATION,false,false,2,alipay)
+    private val shade=CaptureWindow(11,Window.TYPE_SYSTEM,true,true,10,"com.android.systemui")
+
+    @Test fun shortcutWaitsForThePanelToCloseBeforeSelectingTheBill() = runBlocking {
+        var dismissed=false
+        var reads=0
+        val target=net.ankio.ledger.capture.resolveShortcutTarget(
+            expectedWindow=bill.id,
+            dismiss={ dismissed=true;true },
+            read={
+                reads++
+                if(!dismissed || reads==2)listOf(shade,bill) else listOf(bill.copy(active=true,focused=true))
+            })
+        assertEquals(7,target?.id)
+        assertTrue(dismissed)
+        assertTrue(reads>2)
+    }
+    @Test fun shortcutDoesNotCaptureIfPanelCannotBeDismissedOrStaysOpen() = runBlocking {
+        for(actionSucceeds in listOf(false,true)) {
+            assertNull(net.ankio.ledger.capture.resolveShortcutTarget(
+                expectedWindow=bill.id,dismiss={ actionSucceeds },read={ listOf(shade,bill) }))
+        }
+    }
+    @Test fun shortcutWaitsEvenIfTheClosingPanelHasAlreadyLostFocus() = runBlocking {
+        val frame=android.graphics.Rect(0,0,400,800)
+        val restored=bill.copy(active=true,focused=true,bounds=frame)
+        val closing=shade.copy(active=false,focused=false,bounds=frame)
+        val statusBar=closing.copy(id=12,bounds=android.graphics.Rect(0,0,400,28))
+        var reads=0
+        val target=net.ankio.ledger.capture.resolveShortcutTarget(
+            expectedWindow=bill.id,dismiss={ true },read={
+                when(++reads) {
+                    1 -> listOf(shade)
+                    2 -> listOf(closing,restored)
+                    else -> listOf(statusBar,restored)
+                }
+            })
+        assertEquals(restored,target)
+        assertEquals(3,reads)
+    }
+    @Test fun shortcutRejectsAReplacementWindowEvenInTheSameApp() = runBlocking {
+        var dismissed=false
+        assertNull(net.ankio.ledger.capture.resolveShortcutTarget(
+            expectedWindow=bill.id,
+            dismiss={ dismissed=true;true },
+            read={ if(!dismissed)listOf(shade,bill) else listOf(bill.copy(id=8,active=true,focused=true)) }))
+    }
     @Test fun notificationShadeBlocksPaymentCapture() {
         assertEquals("com.android.systemui",captureForegroundPackage(listOf(
             CaptureWindow(11,Window.TYPE_SYSTEM,true,true,10,"com.android.systemui"),

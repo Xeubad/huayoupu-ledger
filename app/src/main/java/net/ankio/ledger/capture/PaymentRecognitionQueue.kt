@@ -12,28 +12,36 @@ import net.ankio.ledger.data.IngestResult
 class PaymentRecognitionQueue(private val app:LedgerApp,
     private val taskRecovery:Deferred<Unit> = app.taskRecovery,
     private val hasCapturePermission:()->Boolean={app.channels.permitted(ChannelSettings.Channel.OCR)}) {
-    private data class Entry(val automatic:Boolean,val pkg:String,val job:Job)
+    private data class Entry(val automatic:Boolean,val shortcut:Boolean,val pkg:String,val job:Job)
     private val jobs=linkedMapOf<Long,Entry>()
     private val modelPermit=Semaphore(1)
     @Synchronized fun hasCapacity()=jobs.size<MAX_PENDING
     @Synchronized fun size()=jobs.size
 
     @Synchronized fun enqueue(id:Long,pkg:String,automatic:Boolean,
-        factory:()->CaptureProcessor={CaptureProcessor(app)},feedback:(String,Boolean)->Unit={message,loading->deliver(id,message,loading)}):Boolean {
+        factory:()->CaptureProcessor={CaptureProcessor(app)},shortcut:Boolean=false,
+        feedback:(String,Boolean)->Unit={message,loading->deliver(id,message,loading)}):Boolean {
         if(jobs.containsKey(id))return true
         if(!hasCapacity())return false
-        val epoch=if(automatic)app.channels.automaticGeneration(pkg) else app.channels.generation(ChannelSettings.Channel.OCR)
+        fun generation()=when {
+            automatic -> app.channels.automaticGeneration(pkg)
+            shortcut -> app.channels.shortcutGeneration
+            else -> app.channels.generation(ChannelSettings.Channel.OCR)
+        }
+        val epoch=generation()
         val recognitionEpoch=app.recognitionSession.generation
         fun allowed()=app.tasks.exists(id) && app.recognitionSession.generation==recognitionEpoch &&
-            hasCapturePermission() &&
-            if(automatic)app.channels.autoAllowed(pkg) && app.channels.automaticGeneration(pkg)==epoch
-            else app.channels.enabled(ChannelSettings.Channel.OCR) && app.channels.generation(ChannelSettings.Channel.OCR)==epoch
+            hasCapturePermission() && generation()==epoch && when {
+                automatic -> app.channels.autoAllowed(pkg)
+                shortcut -> app.channels.shortcutEnabled()
+                else -> app.channels.enabled(ChannelSettings.Channel.OCR)
+            }
         val work=app.scope.launch(start=CoroutineStart.LAZY) {
             try {
                 taskRecovery.await()
                 modelPermit.withPermit {
                     if(!allowed())throw CancellationException("识别授权已关闭")
-                    val image=app.tasks.image(id)?:throw RecognitionException("本次截图已失效，请重新摇一摇补录")
+                    val image=app.tasks.image(id)?:throw RecognitionException("本次截图已失效，请重新识别")
                     feedback("正在识别…",true)
                     val result=factory().processPrepared(image,Source.OCR,pkg,id,::allowed)
                     if(allowed()) {
@@ -51,7 +59,7 @@ class PaymentRecognitionQueue(private val app:LedgerApp,
                 if(allowed())feedback(message,false)
             }
         }
-        jobs[id]=Entry(automatic,pkg,work)
+        jobs[id]=Entry(automatic,shortcut,pkg,work)
         // Cancellation can win before a lazy coroutine enters its body, so a
         // body-level finally cannot be the owner of queue removal.
         work.invokeOnCompletion {
@@ -93,13 +101,15 @@ class PaymentRecognitionQueue(private val app:LedgerApp,
         for((id,origin) in app.tasks.pendingQueued()) {
             if(jobs.containsKey(id))continue
             val automatic=origin.startsWith("payment_auto:")
+            val shortcut=origin.startsWith("tile:")
             val pkg=origin.substringAfter(':',"")
             val allowed=if(automatic)app.channels.autoAllowed(pkg)
-                else net.ankio.ledger.core.CapturePrivacy.manualPackageAllowed(pkg) && origin.startsWith("shake:") && app.channels.enabled(ChannelSettings.Channel.OCR)
+                else net.ankio.ledger.core.CapturePrivacy.manualPackageAllowed(pkg) &&
+                    (shortcut && app.channels.shortcutEnabled() || origin.startsWith("shake:") && app.channels.enabled(ChannelSettings.Channel.OCR))
             if(!allowed) { app.tasks.update(id,"CANCELLED","识别授权已关闭，未新增账单");continue }
             if(!hasCapacity())break
-            if(feedback==null)enqueue(id,pkg,automatic,factory)
-            else enqueue(id,pkg,automatic,factory) { message,loading->feedback(id,message,loading) }
+            if(feedback==null)enqueue(id,pkg,automatic,factory,shortcut=shortcut)
+            else enqueue(id,pkg,automatic,factory,shortcut=shortcut) { message,loading->feedback(id,message,loading) }
         }
     }
     @Synchronized fun cancelAutomatic(pkg:String?=null) {
@@ -108,9 +118,15 @@ class PaymentRecognitionQueue(private val app:LedgerApp,
             .forEach { app.tasks.update(it.first,"CANCELLED","自动识别已关闭，未新增账单") }
     }
     @Synchronized fun cancelShake() {
-        jobs.values.filter { !it.automatic }.forEach { it.job.cancel() }
+        jobs.values.filter { !it.automatic && !it.shortcut }.forEach { it.job.cancel() }
         app.tasks.pendingQueued().filter { it.second.startsWith("shake:") }.forEach { app.tasks.update(it.first,"CANCELLED","摇一摇已关闭，未新增账单") }
     }
-    fun cancelAll() { cancelAutomatic();cancelShake() }
+    @Synchronized fun cancelShortcut() {
+        jobs.values.filter { it.shortcut }.forEach { it.job.cancel() }
+        app.tasks.pendingQueued().filter { it.second.startsWith("tile:") }.forEach {
+            app.tasks.update(it.first,"CANCELLED","控制中心识别已关闭，未新增账单")
+        }
+    }
+    fun cancelAll() { cancelAutomatic();cancelShake();cancelShortcut() }
     companion object { const val MAX_PENDING=8 }
 }
