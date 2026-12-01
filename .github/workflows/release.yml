@@ -14,12 +14,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  group: release-${{ github.repository == 'zxbdzh/huayoupu-ledger' && 'fork' || github.event.inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   release:
-    if: github.repository == 'AldenHe/huayoupu-ledger'
+    if: github.repository == 'AldenHe/huayoupu-ledger' || github.repository == 'zxbdzh/huayoupu-ledger'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -28,7 +28,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
-      EXPECTED_CERT_SHA256: 31b8d5ed67959c0bcce58772e20650104b8879a648af1c9c5a7007f5294bed80
+      OFFICIAL_CERT_SHA256: 31b8d5ed67959c0bcce58772e20650104b8879a648af1c9c5a7007f5294bed80
+      FORK_CERT_SHA256: ${{ vars.FORK_CERT_SHA256 }}
     steps:
       - name: Validate version tag
         run: '[[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]'
@@ -75,12 +76,28 @@ jobs:
           apk=(./*.apk)
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "${apk[0]}"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "${apk[0]}" | tee verified-signature.txt
-          grep -Fx "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT_SHA256" verified-signature.txt
+          expected_cert="$OFFICIAL_CERT_SHA256"
+          if [[ "$GITHUB_REPOSITORY" == 'zxbdzh/huayoupu-ledger' ]]; then
+            [[ "$FORK_CERT_SHA256" =~ ^[a-f0-9]{64}$ ]]
+            expected_cert="$FORK_CERT_SHA256"
+          fi
+          grep -Fx "Signer #1 certificate SHA-256 digest: $expected_cert" verified-signature.txt
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "${apk[0]}" > apk-badging.txt
           if grep -q 'application-debuggable' apk-badging.txt; then echo 'Refusing to publish a debuggable APK'; exit 1; fi
       - name: Publish downloadable APK and matching source
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_REPOSITORY" == 'zxbdzh/huayoupu-ledger' ]]; then
+            [[ "$RELEASE_TAG" == *-fork ]]
+            # latest 是应用的更新入口，防止补发旧标签把它指回旧 APK。
+            current_tag=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 100 --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
+            if [[ -n "$current_tag" ]]; then
+              gh release download "$current_tag" --repo "$GITHUB_REPOSITORY" --pattern build-info.json --dir "$RUNNER_TEMP"
+              jq -e --slurpfile previous "$RUNNER_TEMP/build-info.json" '.versionCode > $previous[0].versionCode' release/build-info.json
+            fi
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "花有谱 Fork ${RELEASE_TAG#v}" --notes-file .github/FORK_RELEASE_NOTES.md release/*.apk release/*.sha256 release/*.zip release/build-info.json
+            exit 0
+          fi
           cat > "$RUNNER_TEMP/release-notes.md" <<EOF
           花有谱 ${RELEASE_TAG#v}
 

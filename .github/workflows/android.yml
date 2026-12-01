@@ -55,6 +55,8 @@ jobs:
   verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
+    env:
+      ORG_GRADLE_PROJECT_ledgerFork: ${{ github.repository == 'zxbdzh/huayoupu-ledger' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -136,18 +138,21 @@ jobs:
           path: .tools/ocr-ab
           key: v6-public-inputs-${{ runner.os }}-${{ hashFiles('third_party/ocr-runtime/config/upstream-lock.json', 'third_party/ocr-runtime/config/paddle-sdk.gradle.kts', 'scripts/prepare-paddle-sdk.py') }}
       - name: Build optimized ARM64 release
+        env:
+          LEDGER_FORK: ${{ github.repository == 'zxbdzh/huayoupu-ledger' }}
         run: |
           python scripts/prepare-ledger-build.py
           sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
-          bash ./gradlew -PledgerAbi=arm64-v8a :app:assembleRelease --stacktrace
+          bash ./gradlew -PledgerFork="$LEDGER_FORK" -PledgerAbi=arm64-v8a :app:assembleRelease --stacktrace
           python - <<'PY'
-          import json, pathlib, shutil
+          import json, os, pathlib, shutil
           root = pathlib.Path('app/build/outputs/apk/release')
           metadata = json.loads((root / 'output-metadata.json').read_text())
           item, = metadata['elements']
           output = pathlib.Path('ci-artifacts')
           output.mkdir(exist_ok=True)
-          name = f"Huayoupu-Ledger-{item['versionName']}-arm64-v8a-unsigned.apk"
+          prefix = 'huayoupu-' if os.environ['LEDGER_FORK'] == 'true' else 'Huayoupu-Ledger-'
+          name = f"{prefix}{item['versionName']}-arm64-v8a-unsigned.apk"
           shutil.copy2(root / item['outputFile'], output / name)
           (output / 'build-info.json').write_text(json.dumps({
               'package': metadata['applicationId'], 'version': item['versionName'],
@@ -155,7 +160,7 @@ jobs:
           }, indent=2) + '\n')
           PY
       - name: Sign trusted master builds
-        if: github.repository == 'AldenHe/huayoupu-ledger' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+        if: (github.repository == 'AldenHe/huayoupu-ledger' || github.repository == 'zxbdzh/huayoupu-ledger') && github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
