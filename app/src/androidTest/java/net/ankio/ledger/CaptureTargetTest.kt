@@ -141,6 +141,21 @@ class CaptureTargetTest {
         assertEquals(restored,target)
         assertEquals(3,reads)
     }
+    @Test fun shortcutStillRecognizesTheOriginalBillAfterASlowPanelClose() = runBlocking {
+        val frame=android.graphics.Rect(0,0,400,800)
+        val restored=bill.copy(active=true,focused=true,bounds=frame)
+        val closing=shade.copy(active=false,focused=false,bounds=frame)
+        var reads=0
+        val target=net.ankio.ledger.capture.resolveShortcutTarget(
+            expectedWindow=bill.id,dismiss={ true },read={
+                when(++reads) {
+                    1 -> listOf(shade)
+                    in 2..14 -> listOf(closing,restored)
+                    else -> listOf(restored)
+                }
+            })
+        assertEquals(restored,target)
+    }
     @Test fun shortcutRejectsAReplacementWindowEvenInTheSameApp() = runBlocking {
         var dismissed=false
         assertNull(net.ankio.ledger.capture.resolveShortcutTarget(

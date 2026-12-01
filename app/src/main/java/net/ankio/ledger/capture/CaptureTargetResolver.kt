@@ -1,6 +1,8 @@
 package net.ankio.ledger.capture
 
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Kept separate from package lookup: a known owner does not prove readable safe content. */
@@ -36,11 +38,12 @@ internal suspend fun resolveShortcutTarget(
     expectedWindow:Int,
     dismiss:suspend ()->Boolean,
     read:suspend ()->List<CaptureWindow>?
-):CaptureWindow? = withTimeoutOrNull(2_000) {
+):CaptureWindow? = withTimeoutOrNull(3_000) {
     val before=read()?:return@withTimeoutOrNull null
     if(selectCaptureWindow(before)?.type!=android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM || !dismiss())
         return@withTimeoutOrNull null
-    repeat(12) { attempt ->
+    // 以时间上限等待面板退场，不要因查询较快而提前耗尽重试次数。
+    while(currentCoroutineContext().isActive) {
         val windows=read()
         val target=windows?.let(::selectCaptureWindow)
         if(target?.type==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) {
@@ -48,7 +51,7 @@ internal suspend fun resolveShortcutTarget(
             if(target.id!=expectedWindow)return@withTimeoutOrNull null
             if(windows.shortcutWindowClear(target))return@withTimeoutOrNull target
         }
-        if(attempt<11)delay(120)
+        delay(120)
     }
     null
 }
