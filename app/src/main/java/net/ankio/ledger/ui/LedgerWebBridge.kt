@@ -705,9 +705,6 @@ class LedgerWebBridge(private val activity: MainActivity) {
     @JavascriptInterface
     fun shakeStatus()=onMain { activity.showShakeStatus() }
 
-    @JavascriptInterface
-    fun recognitionTileSetup()=onMain { activity.showRecognitionTileSetup() }
-
     /** Technical metadata only; no bill text, images or model credentials. */
     @JavascriptInterface
     fun captureDiagnostics():String=net.ankio.ledger.data.RecognitionDiagnostics.permissions(app).toString()

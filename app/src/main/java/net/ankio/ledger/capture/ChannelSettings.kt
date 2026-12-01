@@ -22,14 +22,7 @@ class ChannelSettings(private val context: Context) {
     // Retired keys remain only for decoding old backups; none can request permissions or run.
     enum class Channel(val key: String) { OCR("ocr"), PAGE("page"), SMS("sms"), NOTIFICATION("notification"); val capture get()=this==OCR }
     private val automaticGenerations=java.util.concurrent.ConcurrentHashMap<String,Long>()
-    fun captureEnabled()=enabled(Channel.OCR) || automaticEnabled() || shortcutEnabled()
-    @Volatile var shortcutGeneration=0L;private set
-    fun shortcutEnabled()=preferences.getBoolean("shortcut_tile",false)
-    @Synchronized fun setShortcutEnabled(enabled:Boolean) {
-        if(enabled==shortcutEnabled())return
-        shortcutGeneration++
-        preferences.edit().putBoolean("shortcut_tile",enabled).apply()
-    }
+    fun captureEnabled()=enabled(Channel.OCR) || automaticEnabled()
     fun automaticEnabled()=preferences.getBoolean("automatic_enabled",false)
     fun selectedAutoPackages():Set<String> = preferences.getStringSet("auto_apps_v1",emptySet()).orEmpty().toSet()
         .intersect(net.ankio.ledger.core.PaymentApps.entries.map { it.packageName }.toSet())
@@ -43,7 +36,6 @@ class ChannelSettings(private val context: Context) {
     }
     @Synchronized fun pauseForMissingPermission() {
         set(Channel.OCR,false)
-        setShortcutEnabled(false)
         setAutomaticEnabled(false)
         selectedAutoPackages().forEach { setAutoPackage(it,false) }
     }

@@ -29,10 +29,6 @@ open class ScreenCaptureService:AccessibilityService() {
     private val paymentMonitor by lazy { PaymentPageMonitor(this,::captureAutomatic) }
     internal var processorFactory:()->CaptureProcessor={ CaptureProcessor(ledger) }
     @Volatile private var activeAutomatic:Boolean?=null
-    @Volatile private var activeShortcut=false
-    @Volatile private var shortcutWindowId:Int?=null
-    @Volatile private var shortcutNavigation=0L
-    private var shortcutWindowRefresh:Job?=null
     @Volatile private var activePackage:String?=null
     @Volatile private var cacheMode="platform_default"
     @Volatile private var runtimeRestoreAt=-1L
@@ -60,18 +56,6 @@ open class ScreenCaptureService:AccessibilityService() {
         }
         // Restore only an already enabled capability after a paused runtime.
         val eventPackage=event.packageName?.toString()
-        if(ledger.channels.shortcutEnabled()) {
-            if(event.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && CapturePrivacy.manualPackageAllowed(eventPackage)) {
-                val name=event.className?.toString().orEmpty()
-                if(name.contains('.') && runCatching {
-                    packageManager.getActivityInfo(android.content.ComponentName(eventPackage!!,name),0)
-                }.isSuccess)shortcutNavigation++
-            }
-            if(event.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
-                event.eventType==AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
-                event.windowChanges and (AccessibilityEvent.WINDOWS_CHANGE_ADDED or AccessibilityEvent.WINDOWS_CHANGE_REMOVED or
-                    AccessibilityEvent.WINDOWS_CHANGE_FOCUSED or AccessibilityEvent.WINDOWS_CHANGE_ACTIVE)!=0)refreshShortcutWindow()
-        }
         if(CapturePrivacy.manualPackageAllowed(eventPackage) &&
             (ledger.channels.autoAllowed(eventPackage!!) || ledger.channels.enabled(ChannelSettings.Channel.OCR)))
             restoreEnabledRuntime("payment_event")
@@ -127,30 +111,12 @@ open class ScreenCaptureService:AccessibilityService() {
                 delay(250)
             }
         }
-        refreshShortcutWindow()
         ledger.captureQueue.resume()
         ledger.changed()
     }
-    internal fun refreshShortcutWindow() {
-        if(!ledger.channels.shortcutEnabled())return
-        shortcutWindowRefresh?.cancel()
-        shortcutWindowRefresh=ledger.scope.launch(Dispatchers.Main.immediate) {
-            // 完全展开时系统可能只报告控制中心，保留展开前最后一个应用窗口。
-            repeat(3) {
-                val snapshot=windowSnapshot().value
-                val selected=snapshot?.let(::selectCaptureWindow)
-                if(selected!=null) {
-                    if(selected.type==AccessibilityWindowInfo.TYPE_APPLICATION)shortcutWindowId=selected.id
-                    return@launch
-                }
-                delay(80)
-            }
-        }
-    }
     private suspend fun windowSnapshot(timeout:Long=180):CaptureProbeResult<List<CaptureWindow>> = windowProbe.readResult(timeout) {
         val available=windows
-        try { available.map { window -> CaptureWindow(window.id,window.type,window.isActive,window.isFocused,window.layer,null,
-            window.isInPictureInPictureMode,android.graphics.Rect().also(window::getBoundsInScreen)) } }
+        try { available.map { CaptureWindow(it.id,it.type,it.isActive,it.isFocused,it.layer,null,it.isInPictureInPictureMode) } }
         finally { available.forEach { it.recycle() } }
     }
     private suspend fun foregroundPackage(trace:(String)->Unit):String? {
@@ -182,17 +148,16 @@ open class ScreenCaptureService:AccessibilityService() {
         trace("$detail; owner=${owner?:"unavailable"}")
         return owner
     }
-    private suspend fun currentTarget(pkg:String,expectedWindow:Int?=null,shortcut:Boolean=false):CaptureWindow? {
+    private suspend fun currentTarget(pkg:String,expectedWindow:Int?=null):CaptureWindow? {
         val metadata=windowSnapshot().value?:return null
         val selected=selectCaptureWindow(metadata)?:return null
         if(selected.type!=AccessibilityWindowInfo.TYPE_APPLICATION || !selected.active && !selected.focused)return null
         if(expectedWindow!=null && selected.id!=expectedWindow)return null
-        if(shortcut && !metadata.shortcutWindowClear(selected))return null
         return selected.takeIf { knownWindows[it.id]==pkg }
     }
 
     private fun cancelAcquisition() {
-        requestId++;job?.cancel();job=null;activeAutomatic=null;activeShortcut=false;activePackage=null;busy.set(false);banner.close()
+        requestId++;job?.cancel();job=null;busy.set(false);activeAutomatic=null;activePackage=null;banner.close()
     }
     fun cancelRecognition() { cancelAcquisition();ledger.captureQueue.cancelAll() }
     fun cancelAutomaticRecognition(packageName:String?=null) {
@@ -203,7 +168,7 @@ open class ScreenCaptureService:AccessibilityService() {
     }
     fun cancelChannel(channel:ChannelSettings.Channel) {
         if(channel==ChannelSettings.Channel.OCR) {
-            if(activeAutomatic==false && !activeShortcut)cancelAcquisition()
+            if(activeAutomatic==false)cancelAcquisition()
             ledger.captureQueue.cancelShake()
             refreshScope()
         }
@@ -241,55 +206,28 @@ open class ScreenCaptureService:AccessibilityService() {
     }
     fun revoke() {
         ledger.channels.setAutomaticEnabled(false)
-        ledger.channels.setShortcutEnabled(false)
         ledger.channels.set(ChannelSettings.Channel.OCR,false)
         cancelRecognition();CaptureRuntime.stopSafely();disableSelf();ledger.changed()
     }
     fun captureOnShake()=captureOnShake(ShakeTrigger.now())
     internal fun captureOnShake(trigger:ShakeTrigger)=capture(trigger)
     internal fun captureAutomatic(page:PaymentMatch)=capture(ShakeTrigger.now(),page)
-    internal fun captureOnShortcut()=capture(ShakeTrigger.now(),shortcut=true)
-    internal fun cancelShortcut() {
-        shortcutWindowRefresh?.cancel();shortcutWindowId=null
-        if(activeShortcut)cancelAcquisition()
-        ledger.captureQueue.cancelShortcut()
-    }
-    private fun capture(trigger:ShakeTrigger,page:PaymentMatch?=null,shortcut:Boolean=false) {
-        val channel=ChannelSettings.Channel.OCR
+    private fun capture(trigger:ShakeTrigger,page:PaymentMatch?=null) {
         val automatic=page!=null
-        val origin=when {
-            automatic -> "payment_auto"
-            shortcut -> "tile"
-            else -> "shake"
-        }
-        val retry=if(shortcut)"再点一次识别账单" else "再摇一摇"
-        fun enabled()=when {
-            page!=null -> ledger.channels.autoAllowed(page.packageName)
-            shortcut -> ledger.channels.shortcutEnabled()
-            else -> ledger.channels.enabled(channel)
-        }
-        fun generation()=when {
-            page!=null -> ledger.channels.automaticGeneration(page.packageName)
-            shortcut -> ledger.channels.shortcutGeneration
-            else -> ledger.channels.generation(channel)
-        }
-        if(!trigger.freshAt(SystemClock.elapsedRealtime()) || !enabled())return
-        if(!CaptureRuntime.running && !shortcut)return
+        val channel=ChannelSettings.Channel.OCR
+        if(!trigger.freshAt(SystemClock.elapsedRealtime()))return
+        val enabled=if(automatic)ledger.channels.autoAllowed(page!!.packageName) else ledger.channels.enabled(channel)
+        if(!CaptureRuntime.running || !enabled)return
         if(!automatic && !ledger.channels.permitted(channel)) { ledger.captureHealth.blocked();return }
-        if(!ledger.captureQueue.hasCapacity()) { if(!automatic)feedback("待识别账单较多，请稍候$retry");return }
+        if(!ledger.captureQueue.hasCapacity()) { if(!automatic)feedback("待识别账单较多，请稍候再摇一摇");return }
         if(!busy.compareAndSet(false,true)) { if(!automatic)feedback("正在获取上一张账单，请稍候");return }
-        activeAutomatic=automatic;activeShortcut=shortcut;activePackage=page?.packageName
-        val expectedWindow=shortcutWindowId.takeIf { shortcut }
-        val navigation=shortcutNavigation
-        val channelGeneration=generation()
+        activeAutomatic=automatic;activePackage=page?.packageName
+        val generation=if(automatic)ledger.channels.automaticGeneration(page!!.packageName) else ledger.channels.generation(channel)
         val recognitionGeneration=ledger.recognitionSession.generation
         val id=++requestId
-        fun allowed()=requestId==id && current===this && (shortcut || CaptureRuntime.running) &&
-            ledger.channels.permitted(channel) && ledger.recognitionSession.generation==recognitionGeneration &&
-            enabled() && generation()==channelGeneration && (!shortcut ||
-                !getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked &&
-                getSystemService(android.os.PowerManager::class.java).isInteractive)
-        fun samePage()=!shortcut || shortcutNavigation==navigation
+        fun allowed()=requestId==id && CaptureRuntime.running && ledger.channels.permitted(channel) && ledger.recognitionSession.generation==recognitionGeneration &&
+            if(automatic)ledger.channels.autoAllowed(page!!.packageName) && ledger.channels.automaticGeneration(page.packageName)==generation
+            else ledger.channels.enabled(channel) && ledger.channels.generation(channel)==generation
         job=ledger.scope.launch {
             var task:Long?=null
             var bitmap:Bitmap?=null
@@ -303,20 +241,7 @@ open class ScreenCaptureService:AccessibilityService() {
                 // No acquisition banner or artificial delay before the frame: a result can vanish
                 // as soon as the user taps Done. Any progress banner is shown after persistence.
                 withContext(Dispatchers.Main) { banner.removeNow() }
-                val shortcutTarget=if(shortcut) {
-                    if(Build.VERSION.SDK_INT<31)throw RecognitionException("当前系统不支持从控制中心识别，请使用摇一摇或导入截图")
-                    if(expectedWindow==null)throw RecognitionException("请先收起控制中心，在账单详情页重新打开后重试")
-                    resolveShortcutTarget(expectedWindow,
-                        dismiss={ withContext(Dispatchers.Main) {
-                            allowed() && performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
-                        } },
-                        read={ windowSnapshot().value })
-                        ?:throw RecognitionException("控制中心未完全收起或页面已切换，请在账单详情页重试")
-                } else null
-                val pkg=if(automatic)page!!.packageName else if(shortcut) {
-                    readOwner()?.takeIf(CapturePrivacy::manualPackageAllowed)
-                        ?:throw RecognitionException("暂时无法确认账单窗口，请在账单详情页重试")
-                } else {
+                val pkg=if(automatic)page!!.packageName else {
                     var observed:String?=null
                     resolveCaptureTarget { readOwner().also { observed=it;observations.add(it?:"unavailable") } }
                         ?:throw RecognitionException(if(observed==null || observed=="com.android.systemui")"暂时无法确认账单窗口，请收起浮层并在账单页重试" else "当前不是已支持的应用，请进入账单详情页重试")
@@ -325,17 +250,16 @@ open class ScreenCaptureService:AccessibilityService() {
                 val remaining=400L-(SystemClock.elapsedRealtime()-lastScreenshotAt)
                 if(lastScreenshotAt!=0L && remaining>0)delay(remaining)
                 if(!allowed())throw CancellationException()
-                val target=currentTarget(pkg,shortcutTarget?.id?:page?.windowId,shortcut)
-                    ?:throw RecognitionException("页面正在切换，请打开账单详情后$retry")
-                if(!samePage())throw RecognitionException("页面已切换，请打开账单详情后$retry")
+                val target=currentTarget(pkg,page?.windowId)
+                    ?:throw RecognitionException("页面正在切换，未获取本次截图，可打开账单详情摇一摇补录")
                 // A screenshot may NEVER be used as the probe that decides whether a page
                 // contains a password. Unknown/unreadable shared containers fail closed.
                 val manual=if(automatic)null else paymentMonitor.manualCheck(pkg,target.id)
                 if(manual?.value?.let(net.ankio.ledger.core.CapturePrivacy::sensitive)==true)
                     throw PrivacyBlocked("支付验证页，暂不截图")
                 val safe=if(automatic)paymentMonitor.confirms(page!!) else manual?.value?.let(net.ankio.ledger.core.CapturePrivacy::manualAllowed)==true
-                if(!safe || !allowed() || currentTarget(pkg,target.id,shortcut)==null || !samePage())throw PrivacyBlocked()
-                task=ledger.tasks.create(Source.OCR,"$origin:$pkg")
+                if(!safe || !allowed() || currentTarget(pkg,target.id)==null)throw PrivacyBlocked()
+                task=ledger.tasks.create(Source.OCR,if(automatic)"payment_auto:$pkg" else "shake:$pkg")
                 if(automatic)ledger.tasks.diagnose(task,"payment_identity","payment_page:$paymentBoot:${page!!.eventIdentity}")
                 ledger.tasks.diagnose(task,"trigger",(if(automatic)"payment_auto; " else "")+trigger.details(startAtMs))
                 ledger.changed()
@@ -347,8 +271,8 @@ open class ScreenCaptureService:AccessibilityService() {
                 if(!allowed())throw CancellationException()
                 // A specified-window frame belongs to the validated target even if the user has
                 // returned since acquisition. Legacy full-display capture needs a second owner check.
-                if((shortcut || Build.VERSION.SDK_INT<34) && (currentTarget(pkg,target.id,shortcut)==null || !samePage()))
-                    throw RecognitionException("暂时无法确认账单页面，请在账单详情页重试")
+                if(Build.VERSION.SDK_INT<34 && currentTarget(pkg,target.id)==null)
+                    throw RecognitionException("页面已经切换，本次截图未发送，可打开详情摇一摇补录")
                 if(automatic)ledger.tasks.diagnose(task,"capture_context","payment_success_result:${System.currentTimeMillis()}")
                 ledger.tasks.diagnose(task,"timing","captured_age_ms=${SystemClock.elapsedRealtime()-trigger.eventAtMs}")
                 val image=withContext(Dispatchers.Default) { ledger.recognizer.prepareScreenshot(bitmap!!) }
@@ -358,10 +282,10 @@ open class ScreenCaptureService:AccessibilityService() {
                 if(!ledger.tasks.queued(task,image))throw CancellationException("识别记录已删除")
                 ledger.tasks.diagnose(task,"window_details",windowDetails.toList().takeLast(2).joinToString(" | "))
                 val feedbackTask=task
-                enqueued=ledger.captureQueue.enqueue(task,pkg,automatic,processorFactory,shortcut=shortcut) { message,loading ->
+                enqueued=ledger.captureQueue.enqueue(task,pkg,automatic,processorFactory) { message,loading ->
                     feedback(message,loading,if(!loading && message.startsWith("已记账"))ledger.tasks.recordId(feedbackTask) else null)
                 }
-                if(!enqueued)throw RecognitionException("识别任务较多，请稍候$retry")
+                if(!enqueued)throw RecognitionException("识别任务较多，请稍后重新摇一摇补录")
                 ledger.changed()
             } catch(blocked:PrivacyBlocked) {
                 if(page!=null)paymentMonitor.rejectFrame(page)
@@ -385,7 +309,7 @@ open class ScreenCaptureService:AccessibilityService() {
                 if(allowed())feedback(message)
             } finally {
                 bitmap?.recycle()
-                if(requestId==id) { activeAutomatic=null;activeShortcut=false;activePackage=null;job=null;busy.set(false);paymentMonitor.schedule() }
+                if(requestId==id) { busy.set(false);activeAutomatic=null;activePackage=null;job=null;paymentMonitor.schedule() }
             }
         }
     }
@@ -424,7 +348,6 @@ open class ScreenCaptureService:AccessibilityService() {
     override fun onInterrupt() { cancelAcquisition() }
     private fun releaseConnection() {
         connectionRestore?.cancel();connectionRestore=null
-        shortcutWindowRefresh?.cancel();shortcutWindowRefresh=null;shortcutWindowId=null
         captureServiceStopped();knownWindows.clear()
         ledger.captureHealth.suspendForMissingPermission()
         CaptureRuntime.detach(this)
