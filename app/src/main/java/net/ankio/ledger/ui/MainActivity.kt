@@ -69,6 +69,10 @@ class MainActivity : Activity() {
         pendingCaptureRepair=intent.action==net.ankio.ledger.capture.CaptureHealth.REPAIR
         pendingRecordId=savedInstanceState?.getLong("pendingRecordId",0)?.takeIf { it>0 }
             ?:intent.takeIf { it.action==OPEN_RECORD }?.getLongExtra("recordId",0)?.takeIf { it>0 }
+        // 分享进来的图片要在 URI 授权失效前立即开始识别，因此放在 onCreate 早期。
+        // 只在首次创建时消费：旋转或进程恢复时 URI 授权已失效，识别本身在 app scope 里继续跑，
+        // 重建后靠状态流重新接上即可，重复导入会多出一笔。
+        if(savedInstanceState==null) consumeSharedImage(intent)
         window.setDecorFitsSystemWindows(false)
         savedPageState = savedInstanceState?.getString("pageState")
         pendingChannel = savedInstanceState?.getString("pendingChannel")?.let { key -> ChannelSettings.Channel.entries.firstOrNull { it.key == key } }
@@ -204,19 +208,36 @@ class MainActivity : Activity() {
                         if (previewBytes != null) dispatch("preview", JSONObject().put("url", "$localOrigin/capture.png?v=${System.nanoTime()}").toString())
                         dispatch("openRecord", persisted.id.toString())
                         val amount=persisted.bill.amountCents
-                        if(persisted.state==RecordState.POSTED && amount!=null) {
-                            ledger.captureHealth.successful(persisted.id,"image")
-                            message("已记账 ¥${net.ankio.ledger.core.Money.display(amount)}")
-                        } else message("金额待核对")
+                        // 只有停在待确认的账单才需要等用户确认后返回原应用；
+                        // 直接入账或补到已有记录时分享流程到此结束，否则标志位会污染下一次手动导入
+                        if(persisted.state==RecordState.REVIEW) {
+                            if(shareFlow) shareRecordUid=persisted.uid
+                            message(if(shareFlow)"识别完成，请核对后确认记账" else "金额待核对")
+                        } else {
+                            endShareFlow()
+                            if(amount!=null) {
+                                ledger.captureHealth.successful(persisted.id,"image")
+                                message("已记账 ¥${net.ankio.ledger.core.Money.display(amount)}")
+                            } else message("金额待核对")
+                        }
                     }
-                    IngestResult.DuplicateSkipped -> { dispatch("importStatus", "{\"working\":false}"); message("识别完成，请查看账本") }
-                    IngestResult.Ignored -> { dispatch("importStatus", "{\"working\":false}"); message("没有识别到账单文字，可换图或手动记账") }
-                    is IngestResult.Skipped -> { dispatch("importStatus", "{\"working\":false}");message(result.message) }
+                    IngestResult.DuplicateSkipped -> {
+                        dispatch("importStatus", "{\"working\":false}")
+                        // 重复时不新增草稿，定位到原记录让用户核对
+                        val original=shareTaskId?.let(ledger.tasks::recordId)
+                        if(shareFlow && original!=null) { dispatch("openRecord", original.toString());message("这笔已经记过") }
+                        else message("识别完成，请查看账本")
+                        endShareFlow()
+                    }
+                    IngestResult.Ignored -> { dispatch("importStatus", "{\"working\":false}"); message("没有识别到账单文字，可换图或手动记账");endShareFlow() }
+                    is IngestResult.Skipped -> { dispatch("importStatus", "{\"working\":false}");message(result.message);endShareFlow() }
                 }
             }
             is ImageImportState.Failed -> {
                 ledger.importer.state.value = ImageImportState.Idle
                 dispatch("importError", JSONObject.quote(state.message))
+                // 未识别时留在花有谱让用户重试，不自动返回原应用
+                endShareFlow()
                 message(state.message)
             }
             ImageImportState.Idle -> Unit
@@ -279,6 +300,48 @@ class MainActivity : Activity() {
         super.onNewIntent(intent);setIntent(intent)
         if(intent.action==net.ankio.ledger.capture.CaptureHealth.REPAIR) { pendingCaptureRepair=true;resumeCaptureRepair() }
         if(intent.action==OPEN_RECORD) { pendingRecordId=intent.getLongExtra("recordId",0).takeIf { it>0 };openPendingRecord() }
+        consumeSharedImage(intent)
+    }
+
+    /** 分享来源的一次性状态：识别完成并确认入账后要回到分享前的应用。 */
+    private var shareFlow=false
+    private var shareTaskId:Long?=null
+    // 记 uid 而不是自增 id：记录删除后 id 可能被新记录复用，uid 不会
+    private var shareRecordUid:String?=null
+
+    /** 结束本次分享流程：不自动返回原应用，并清掉一次性状态。 */
+    private fun endShareFlow() { shareFlow=false;shareTaskId=null;shareRecordUid=null }
+
+    /** 读取系统分享进来的第一张图片并立即开始识别。
+     *  分享 URI 的读权限只在本任务内有效，必须在拿到后立刻读取，不能延后或持久化。 */
+    private fun consumeSharedImage(intent:Intent?) {
+        if(intent==null)return
+        val uris=shareUris(intent)
+        if(uris.isEmpty() && intent.action!=Intent.ACTION_SEND && intent.action!=Intent.ACTION_SEND_MULTIPLE)return
+        // 消费后清除，避免旋转或重复进入时二次导入（ClipData 也要清，否则会被兜底逻辑再读一次）
+        intent.removeExtra(Intent.EXTRA_STREAM)
+        intent.clipData=null
+        intent.action=null
+        val uri=uris.firstOrNull() ?: run { message("没有收到图片，请重新分享");return }
+        if(ledger.importer.state.value==ImageImportState.Working) { message("正在识别，请稍候");return }
+        // 上一轮分享可能还停在待确认，新一轮分享要覆盖掉旧的一次性状态
+        endShareFlow()
+        // 先置位再启动：识别可能很快结束，状态回调要能看到本次是分享流程
+        shareFlow=true
+        val taskId=ledger.importer.start(uri,requireReview=true)
+        // 忙时 start 返回 null，本次分享被丢弃，不能留下「完成后返回原应用」的状态
+        if(taskId==null) { shareFlow=false;message("正在识别，请稍候");return }
+        shareTaskId=taskId
+        if(uris.size>1) message("已识别第一张，其余 ${uris.size-1} 张本次未处理")
+    }
+
+    /** 用户确认保存了分享识别的账单：短暂提示后回到分享前的应用。 */
+    internal fun shareRecordConfirmed(id:Long) {
+        // 只对本次分享生成的那一笔生效；用户改存别的账单时不该把他踢回原应用
+        val uid=ledger.store.get(id)?.uid
+        if(!shareFlow || uid==null || uid!=shareRecordUid)return
+        endShareFlow()
+        uiScope.launch { delay(900);if(!isFinishing&&!isDestroyed)finish() }
     }
     private fun openPendingRecord() {
         if(!ready)return

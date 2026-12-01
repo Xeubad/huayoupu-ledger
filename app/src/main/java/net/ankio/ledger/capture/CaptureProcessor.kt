@@ -13,12 +13,15 @@ import net.ankio.ledger.data.IngestResult
 /** Shared local persistence pipeline; the bundled recognizer reads the exact stored image. */
 class CaptureProcessor(private val app: LedgerApp, private val client: OcrClient = app.recognizer) {
     suspend fun process(bitmap: Bitmap, source: Source, origin: String, taskId:Long?=null, beforeAccept:suspend ()->Unit={}, allowed: () -> Boolean): IngestResult {
-        return processRecognition(source,origin,taskId,beforeAccept,allowed) { guard ->
+        return processRecognition(source,origin,taskId,false,beforeAccept,allowed) { guard ->
             recognize(client.prepareScreenshot(bitmap), taskId, origin, guard)
         }
     }
     suspend fun processPrepared(image:ByteArray,source:Source,origin:String,taskId:Long,allowed:()->Boolean):IngestResult =
-        processRecognition(source,origin,taskId,{},allowed) { guard -> recognize(image, taskId, origin, guard) }
+        processRecognition(source,origin,taskId,false,{},allowed) { guard -> recognize(image, taskId, origin, guard) }
+    /** 系统分享进来的图片：即使识别可靠也只进待确认，由用户确认后才入账。 */
+    suspend fun processShared(image:ByteArray,source:Source,origin:String,taskId:Long,allowed:()->Boolean):IngestResult =
+        processRecognition(source,origin,taskId,true,{},allowed) { guard -> recognize(image, taskId, origin, guard) }
 
     private suspend fun recognize(image:ByteArray,taskId:Long?,origin:String,guard:()->Boolean):net.ankio.ledger.ocr.RecognitionResult {
         val prepared:(ByteArray)->Unit={ bytes -> taskId?.let { app.tasks.prepared(it,bytes);app.changed() } }
@@ -29,7 +32,7 @@ class CaptureProcessor(private val app: LedgerApp, private val client: OcrClient
 
     private fun recordedMessage(cents:Long?)=if(cents==null)"已记账" else "已记账 ¥${net.ankio.ledger.core.Money.display(cents)}"
 
-    private suspend fun processRecognition(source:Source,origin:String,taskId:Long?,beforeAccept:suspend ()->Unit,allowed:()->Boolean,
+    private suspend fun processRecognition(source:Source,origin:String,taskId:Long?,requireReview:Boolean,beforeAccept:suspend ()->Unit,allowed:()->Boolean,
         recognize:suspend (()->Boolean)->net.ankio.ledger.ocr.RecognitionResult):IngestResult {
         require(source == Source.OCR || source == Source.IMAGE)
         val guard={ allowed() && (taskId==null || app.tasks.exists(taskId)) }
@@ -61,7 +64,7 @@ class CaptureProcessor(private val app: LedgerApp, private val client: OcrClient
                 if(recognized.iconDetails.isNotBlank())app.tasks.diagnose(it,"icon_details",recognized.iconDetails)
                 app.tasks.diagnose(it,"stage","save_result")
             }
-            val result=app.coordinator.acceptRecognition(Capture(source, origin, recognized.rawText), recognized.bill, recognized.screenshot, recognized.merchantIcon, eventKey=identity, allowed=guard)
+            val result=app.coordinator.acceptRecognition(Capture(source, origin, recognized.rawText), recognized.bill, recognized.screenshot, recognized.merchantIcon, eventKey=identity, requireReview=requireReview, allowed=guard)
             if(result==IngestResult.Ignored&&!guard())throw CancellationException("识别已停止")
             taskId?.let { id ->
                 // Explain REVIEW without exporting the model response or financial fields.

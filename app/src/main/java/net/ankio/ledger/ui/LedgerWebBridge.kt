@@ -353,6 +353,8 @@ class LedgerWebBridge(private val activity: MainActivity) {
                     app.tasks.update(taskId,"SUCCEEDED","已手动补录账单",saved.id)
                 }
                 app.changed()
+                // 分享进来的账单确认保存后回到分享前的应用
+                activity.shareRecordConfirmed(saved.id)
                 JSONObject().put("ok", true).put("id", saved.id)
             }
         }
