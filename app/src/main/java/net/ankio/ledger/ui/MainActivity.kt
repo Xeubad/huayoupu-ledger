@@ -400,7 +400,7 @@ class MainActivity : Activity() {
         },if(selected==LedgerCsvExport.Format.QIANJI)CSV_QIANJI_REQUEST else CSV_GENERAL_REQUEST)
     }
     fun importBills() { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-        type="*/*";putExtra(Intent.EXTRA_MIME_TYPES,arrayOf("text/csv","text/comma-separated-values","application/csv","application/octet-stream"))
+        type="*/*";putExtra(Intent.EXTRA_MIME_TYPES,arrayOf("text/csv","text/comma-separated-values","application/csv","application/octet-stream",KapiXlsxImport.MIME))
         addCategory(Intent.CATEGORY_OPENABLE)
     }, CSV_IMPORT_REQUEST) }
 
@@ -412,13 +412,17 @@ class MainActivity : Activity() {
         sheet.dialog.setOnDismissListener { if(csvPreviewSheet===sheet)csvPreviewSheet=null }
         sheet.content.addView(sheet.text("共 ${preview.total} 笔 · 可导入 ${preview.ready} 笔",20,MintDialog.INK,true))
         sheet.content.addView(sheet.text("重复 ${preview.duplicates} 笔 · 无效 ${preview.errors.size} 笔",14,MintDialog.MUTED).apply { setPadding(0,sheet.dp(8),0,sheet.dp(8)) })
+        if(preview.skippedTransfers>0)sheet.content.addView(sheet.text("内部转账与余额调整 ${preview.skippedTransfers} 笔将跳过",14,MintDialog.MUTED))
         for(record in preview.samples)sheet.content.addView(sheet.text("${java.text.SimpleDateFormat("yyyy-MM-dd",java.util.Locale.ROOT).format(java.util.Date(record.bill.occurredAt))}  ${record.bill.merchant.take(20)}  ${if(record.bill.direction==net.ankio.ledger.core.Direction.INCOME)"收入" else "支出"} ¥${net.ankio.ledger.core.Money.display(record.bill.amountCents!!)}",13,MintDialog.INK))
         if(preview.errors.isNotEmpty()) {
             sheet.label("以下无效行将跳过")
             preview.errors.take(4).forEach { sheet.content.addView(sheet.text("第 ${it.row} 行：${it.message}",13,MintDialog.MUTED)) }
             if(preview.errors.size>4)sheet.content.addView(sheet.text("另有 ${preview.errors.size-4} 行无效",13,MintDialog.MUTED))
         }
-        sheet.content.addView(sheet.text("按表头自动匹配字段；重复账单跳过，已有账单不覆盖。账户和图片不从 CSV 导入，识别开关保持当前设置。钱迹模板需为最终人民币金额；零金额退款请用花有谱通用 CSV。",12,MintDialog.MUTED).apply { setPadding(0,sheet.dp(16),0,0) })
+        val hint=if(preview.format==KapiXlsxImport.FORMAT)
+            "仅导入收支。原账户、账本和标签保留在备注中，账户余额不会变化。重复账单跳过，已有账单不覆盖。"
+        else "按表头自动匹配字段；重复账单跳过，已有账单不覆盖。账户和图片不从 CSV 导入，识别开关保持当前设置。钱迹模板需为最终人民币金额；零金额退款请用花有谱通用 CSV。"
+        sheet.content.addView(sheet.text(hint,12,MintDialog.MUTED).apply { setPadding(0,sheet.dp(16),0,0) })
         if(preview.ready>0)sheet.action("确认导入 ${preview.ready} 笔",true) {
             sheet.dismiss()
             uiScope.launch {
@@ -452,15 +456,15 @@ class MainActivity : Activity() {
         val uri=data?.data ?: return
         when(requestCode) {
             CSV_IMPORT_REQUEST -> uiScope.launch {
-                dispatch("fileOperation",JSONObject.quote("正在检查 CSV"))
+                dispatch("fileOperation",JSONObject.quote("正在检查账单文件"))
                 try {
                     val result=withContext(Dispatchers.IO) {
-                        val document=(contentResolver.openInputStream(uri) ?: error("无法读取文件")).use { LedgerCsvImport.read(it) }
+                        val document=(contentResolver.openInputStream(uri) ?: error("无法读取文件")).use { LedgerCsvImport.readFile(it,cacheDir) }
                         document to LedgerCsvImport.preview(ledger.store,document)
                     }
                     previewBills(result.first,result.second)
                 } catch(cancelled:CancellationException) { throw cancelled }
-                catch(error:Exception) { message(error.message?.take(70) ?: "CSV 无法读取，请检查格式") }
+                catch(error:Exception) { message(error.message?.take(70) ?: "账单文件无法读取，请检查格式") }
                 finally { dispatch("fileOperation","null") }
             }
             DIAGNOSTICS_REQUEST -> uiScope.launch {

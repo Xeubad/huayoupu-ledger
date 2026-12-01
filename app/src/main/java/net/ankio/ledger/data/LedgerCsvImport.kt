@@ -1,7 +1,9 @@
 package net.ankio.ledger.data
 
 import net.ankio.ledger.core.*
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
@@ -17,8 +19,16 @@ object LedgerCsvImport {
     private val general = listOf("时间","分类","类型","金额","币种","商户","备注","账单UID","交易订单号","识别来源","来源应用","录入时间","时间来源","原付款金额","已退款金额","退款渠道","退款模式","退款单号","账单状态")
     private val qianji = listOf("时间","分类","二级分类","类型","金额","账户1","账户2","备注","账单标记","手续费","优惠券","标签","账单图片")
     data class RowError(val row:Int, val message:String)
-    data class Document(val format:String, val records:List<LedgerRecord>, val errors:List<RowError>, val totalRows:Int)
-    data class Preview(val format:String, val total:Int, val ready:Int, val duplicates:Int, val errors:List<RowError>, val samples:List<LedgerRecord>)
+    data class Document(val format:String, val records:List<LedgerRecord>, val errors:List<RowError>, val totalRows:Int, val skippedTransfers:Int=0)
+    data class Preview(val format:String, val total:Int, val ready:Int, val duplicates:Int, val errors:List<RowError>, val samples:List<LedgerRecord>, val skippedTransfers:Int=0)
+
+    fun readFile(input:InputStream, cacheDir:File):Document {
+        val stream=BufferedInputStream(input)
+        stream.mark(4)
+        val isZip=listOf(0x50,0x4b,0x03,0x04).all { stream.read()==it }
+        stream.reset()
+        return if(isZip)KapiXlsxImport.read(stream,cacheDir) else read(stream)
+    }
     data class Result(val imported:Int, val duplicates:Int, val invalid:Int)
 
     fun read(input:InputStream):Document {
@@ -68,7 +78,7 @@ object LedgerCsvImport {
 
     fun preview(store:LedgerStore,document:Document):Preview=synchronized(store) {
         val selected=select(store,document.records)
-        Preview(document.format,document.totalRows,selected.size,document.records.size-selected.size,document.errors,selected.take(3))
+        Preview(document.format,document.totalRows,selected.size,document.records.size-selected.size,document.errors,selected.take(3),document.skippedTransfers)
     }
 
     /** Recheck under the store monitor: recognition may finish while the preview is open. */
@@ -79,7 +89,7 @@ object LedgerCsvImport {
             val selected=select(store,document.records)
             val count=store.merge(selected)
             db.setTransactionSuccessful()
-            Result(count,document.records.size-count,document.errors.size)
+            Result(count,document.records.size-count,document.errors.size+document.skippedTransfers)
         } finally { db.endTransaction() }
     }
 
@@ -163,11 +173,11 @@ object LedgerCsvImport {
             bill=ParsedBill(amount,direction,merchant,category,at,transaction,true,"",true),state=RecordState.POSTED,note=note)
     }
 
-    private fun direction(value:String)=when(value) {
+    internal fun direction(value:String)=when(value) {
         "支出" -> Direction.EXPENSE;"收入" -> Direction.INCOME
         else -> throw IllegalArgumentException("仅支持支出或收入，不支持转账")
     }
-    private fun money(value:String,zero:Boolean=false):Long {
+    internal fun money(value:String,zero:Boolean=false):Long {
         require(value.matches(Regex("[0-9]+(?:\\.[0-9]{1,2})?"))) { "金额须为非负数字，最多两位小数" }
         val parts=value.split('.')
         val whole=parts[0].toLongOrNull() ?: throw IllegalArgumentException("金额过大")
@@ -176,7 +186,7 @@ object LedgerCsvImport {
         require(cents in (if(zero)0 else 1)..Money.MAX_CENTS) { "金额须大于零且在支持范围内" }
         return cents
     }
-    private fun date(value:String):Long {
+    internal fun date(value:String):Long {
         for(pattern in listOf("yyyy-MM-dd HH:mm:ss","yyyy-MM-dd HH:mm")) {
             val format=SimpleDateFormat(pattern,Locale.ROOT).apply { isLenient=false }
             val position=ParsePosition(0)

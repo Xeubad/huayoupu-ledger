@@ -25,17 +25,26 @@ import java.util.UUID
 @RunWith(AndroidJUnit4::class)
 class CsvImportFlowTest {
     private fun views(view:View):List<View> = listOf(view)+(if(view is ViewGroup)(0 until view.childCount).flatMap { views(view.getChildAt(it)) } else emptyList())
-    @Test fun chosenCsvWaitsForConfirmationAndRepeatedImportShowsDuplicateCount() {
+    @Test fun chosenCsvWaitsForConfirmationAndRepeatedImportShowsDuplicateCount() = verifyImport(false)
+
+    @Test fun chosenKapiWorkbookPreviewsSkipsAndWaitsForConfirmation() = verifyImport(true)
+
+    private fun verifyImport(excel:Boolean) {
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
         val at=System.currentTimeMillis()/1000*1000
-        val original=LedgerRecord(capture=Capture(Source.MANUAL,"test","",at),
-            bill=ParsedBill(9876,Direction.INCOME,"CSV流程验证","工资",at,null,true,"",true),state=RecordState.POSTED)
+        val workbook=if(excel)KapiXlsxFixture.make() else null
+        val original=workbook?.let { LedgerCsvImport.readFile(it.inputStream(),app.cacheDir).records.single() }
+            ?: LedgerRecord(capture=Capture(Source.MANUAL,"test","",at),
+                bill=ParsedBill(9876,Direction.INCOME,"CSV流程验证","工资",at,null,true,"",true),state=RecordState.POSTED)
         val uri=app.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME,"zhiyu-import-test-${UUID.randomUUID()}.csv")
-            put(MediaStore.MediaColumns.MIME_TYPE,"text/csv")
+            val extension=if(excel) "xlsx" else "csv"
+            put(MediaStore.MediaColumns.DISPLAY_NAME,"zhiyu-import-test-${UUID.randomUUID()}.$extension")
+            put(MediaStore.MediaColumns.MIME_TYPE,if(excel) KapiXlsxImport.MIME else "text/csv")
         })!!
         try {
-            app.contentResolver.openOutputStream(uri)!!.use { LedgerCsvExport.write(listOf(original),LedgerCsvExport.Format.GENERAL,it) }
+            app.contentResolver.openOutputStream(uri)!!.use {
+                if(workbook!=null) it.write(workbook) else LedgerCsvExport.write(listOf(original),LedgerCsvExport.Format.GENERAL,it)
+            }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val web=WebUiProbe(scenario);web.ready()
                 web.run("window.__importMessage='';window.__originalNotify=notify;notify=(message)=>{window.__importMessage=message;window.__originalNotify(message)}")
@@ -53,6 +62,14 @@ class CsvImportFlowTest {
                     }
                     return requireNotNull(preview)
                 }
+                if(excel) {
+                    val cancelled=select()
+                    scenario.onActivity {
+                        assertTrue(views(cancelled.content).filterIsInstance<TextView>().any { "内部转账与余额调整 1 笔将跳过" in it.text })
+                        views(cancelled.content).filterIsInstance<Button>().single { it.text.toString()=="取消" }.performClick()
+                    }
+                    assertFalse(app.store.all().any { it.uid==original.uid })
+                }
                 val preview=select()
                 assertFalse(app.store.all().any { it.uid==original.uid })
                 scenario.onActivity {
@@ -60,7 +77,7 @@ class CsvImportFlowTest {
                     views(preview.content).filterIsInstance<Button>().single { it.text.toString()=="确认导入 1 笔" }.performClick()
                 }
                 web.await("window.__importMessage.startsWith('已导入 1 笔')")
-                assertEquals(9876L,app.store.all().single { it.uid==original.uid }.bill.amountCents)
+                assertEquals(original.bill.amountCents,app.store.all().single { it.uid==original.uid }.bill.amountCents)
                 val repeated=select()
                 scenario.onActivity {
                     assertTrue(views(repeated.content).filterIsInstance<TextView>().any { "重复 1 笔" in it.text })
