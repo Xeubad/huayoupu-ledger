@@ -49,7 +49,11 @@ jobs:
           commit=$(git rev-parse HEAD)
           test "$(git rev-parse "$RELEASE_TAG^{commit}")" = "$commit"
           run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow android.yml --commit "$commit" --branch master --event push --limit 1 --json databaseId --jq '.[0].databaseId // empty')
-          test -n "$run_id" || { echo 'Push this commit to master and run Android checks before publishing.'; exit 1; }
+          # Fork 的推送未必触发构建；手动构建也必须来自 master 的同一提交，并使用下方校验的固定签名。
+          if [[ -z "$run_id" && "$GITHUB_REPOSITORY" == 'zxbdzh/huayoupu-ledger' ]]; then
+            run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow android.yml --commit "$commit" --branch master --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          fi
+          test -n "$run_id" || { echo 'Run Android checks for this commit on master before publishing.'; exit 1; }
           gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --exit-status --interval 15
           gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name android-arm64 --dir release
           gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name checked-source --dir release
