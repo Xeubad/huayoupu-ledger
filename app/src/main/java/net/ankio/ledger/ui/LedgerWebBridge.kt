@@ -270,6 +270,17 @@ class LedgerWebBridge(private val activity: MainActivity) {
     }
 
     @JavascriptInterface
+    fun prepareCsvExport(mode:String,from:String,through:String) {
+        if(mode !in setOf("all","range"))return
+        onMain { activity.prepareCsvExport(mode,from,through) }
+    }
+
+    @JavascriptInterface
+    fun exportPreparedCsv(token:String) {
+        onMain { activity.exportPreparedCsv(token) }
+    }
+
+    @JavascriptInterface
     fun importBills()=onMain { activity.importBills() }
 
     @JavascriptInterface

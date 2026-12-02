@@ -48,6 +48,9 @@ class MainActivity : Activity() {
     internal val permissionSetup by lazy { PermissionSetupController(this) }
     internal val billReports by lazy { BillReportController(this) }
     private val forkUpdate by lazy { ForkUpdate(this) }
+    private data class PreparedCsvExport(val mode:String,val from:String,val through:String,val records:List<LedgerRecord>)
+    private val preparedCsvExports=mutableMapOf<String,PreparedCsvExport>()
+    private var csvExportContext:PreparedCsvExport?=null
     @Volatile private var savedPageState: String? = null
     @Volatile private var previewBytes: ByteArray? = null
     private val localOrigin = "https://appassets.androidplatform.net"
@@ -392,12 +395,62 @@ class MainActivity : Activity() {
     fun exportBackup() { startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
         type="application/zip"; addCategory(Intent.CATEGORY_OPENABLE); putExtra(Intent.EXTRA_TITLE,"花有谱完整备份-${java.time.LocalDate.now()}.zip")
     }, EXPORT_REQUEST) }
-    fun exportBills(format:String) {
-        val selected=LedgerCsvExport.Format.fromKey(format)
+    private fun prepareRecords(mode:String,from:String,through:String):PreparedCsvExport {
+        val records=if(mode=="all")ledger.store.all() else {
+            val range=LedgerCsvDateRange.parse(from,through)
+            val (start,end)=range.epochMillis(java.time.ZoneId.systemDefault())
+            ledger.store.posted(start,end)
+        }
+        val posted=LedgerCsvExport.validate(records)
+        check(posted.isNotEmpty()) { "所选范围内没有匹配账单" }
+        return PreparedCsvExport(mode,from,through,posted)
+    }
+    fun prepareCsvExport(mode:String,from:String,through:String) {
+        if(mode !in setOf("all","range"))return
+        if(mode=="range") {
+            runCatching { LedgerCsvDateRange.parse(from,through) }.onFailure {
+                dispatch("csvExportError",JSONObject().put("message",it.message?:"请选择有效日期")
+                    .put("mode",mode).put("from",from).put("through",through).toString());return
+            }
+        }
+        val request=java.util.UUID.randomUUID().toString()
+        uiScope.launch {
+            try {
+                val prepared=withContext(Dispatchers.IO) { prepareRecords(mode,from,through) }
+                preparedCsvExports.clear()
+                preparedCsvExports[request]=prepared
+                dispatch("csvExportPreview",JSONObject().put("ok",true).put("mode",mode)
+                    .put("from",from).put("through",through).put("count",prepared.records.size).put("token",request).toString())
+            } catch(cancelled:CancellationException) { throw cancelled }
+            catch(error:Exception) {
+                dispatch("csvExportError",JSONObject().put("message",error.message?:"账单导出失败")
+                    .put("mode",mode).put("from",from).put("through",through).toString())
+            } finally { dispatch("fileOperation","null") }
+        }
+    }
+    internal fun exportPreparedCsvForTest(preview:JSONObject,records:List<LedgerRecord>) {
+        val token=preview.getString("token")
+        preparedCsvExports[token]=PreparedCsvExport(preview.getString("mode"),preview.optString("from"),preview.optString("through"),LedgerCsvExport.validate(records))
+        exportPreparedCsv(token)
+    }
+    fun exportPreparedCsv(token:String) {
+        val prepared=preparedCsvExports.remove(token) ?: run { message("导出内容已失效，请重新确认");return }
+        csvExportContext=prepared
+        val scope=if(prepared.mode=="all")"全部" else "${prepared.from}至${prepared.through}"
+        startCsvDocument("花有谱账单-$scope.csv",CSV_PREPARED_REQUEST)
+    }
+    /** 测试用：跳过系统文件选择器，由测试直接注入 onActivityResult（monitor 无法拦截系统应用的选择器）。 */
+    internal var skipDocumentPickerForTest=false
+    private fun startCsvDocument(title:String,requestCode:Int) {
+        if(skipDocumentPickerForTest)return
         startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            type="text/csv";addCategory(Intent.CATEGORY_OPENABLE)
-            putExtra(Intent.EXTRA_TITLE,"花有谱-${if(selected==LedgerCsvExport.Format.QIANJI)"钱迹模板" else "全部账单"}-${java.time.LocalDate.now()}.csv")
-        },if(selected==LedgerCsvExport.Format.QIANJI)CSV_QIANJI_REQUEST else CSV_GENERAL_REQUEST)
+            type="text/csv";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,title)
+        },requestCode)
+    }
+    fun exportBills(format:String) {
+        val qianji=LedgerCsvExport.Format.fromKey(format)==LedgerCsvExport.Format.QIANJI
+        startCsvDocument("花有谱-${if(qianji)"钱迹模板" else "全部账单"}-${java.time.LocalDate.now()}.csv",
+            if(qianji)CSV_QIANJI_REQUEST else CSV_GENERAL_REQUEST)
     }
     fun importBills() { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
         type="*/*";putExtra(Intent.EXTRA_MIME_TYPES,arrayOf("text/csv","text/comma-separated-values","application/csv","application/octet-stream",KapiXlsxImport.MIME))
@@ -452,8 +505,13 @@ class MainActivity : Activity() {
             forkUpdate.permissionReturned()
             return
         }
-        if (resultCode!=RESULT_OK) return
-        val uri=data?.data ?: return
+        val prepared=if(requestCode==CSV_PREPARED_REQUEST)csvExportContext.also { csvExportContext=null } else null
+        val uri=data?.data
+        if(resultCode!=RESULT_OK || uri==null) {
+            if(prepared!=null)dispatch("csvExportCancelled",JSONObject().put("mode",prepared.mode)
+                .put("from",prepared.from).put("through",prepared.through).toString())
+            return
+        }
         when(requestCode) {
             CSV_IMPORT_REQUEST -> uiScope.launch {
                 dispatch("fileOperation",JSONObject.quote("正在检查账单文件"))
@@ -480,23 +538,29 @@ class MainActivity : Activity() {
                 dispatch("navigate", JSONObject.quote("import"))
                 ledger.importer.start(uri)
             }
-            EXPORT_REQUEST,CSV_GENERAL_REQUEST,CSV_QIANJI_REQUEST -> uiScope.launch {
-                dispatch("fileOperation",JSONObject.quote(if(requestCode==EXPORT_REQUEST)"正在生成完整备份" else "正在导出全部账单"))
+            EXPORT_REQUEST,CSV_GENERAL_REQUEST,CSV_QIANJI_REQUEST,CSV_PREPARED_REQUEST -> uiScope.launch {
+                dispatch("fileOperation",JSONObject.quote(if(requestCode==EXPORT_REQUEST)"正在生成完整备份" else "正在导出账单"))
                 try {
                     val result=withContext(Dispatchers.IO) {
                         val temporary=java.io.File.createTempFile("ledger-export-",".tmp",cacheDir)
                         try {
                             val count=temporary.outputStream().use { output ->
-                                if(requestCode==EXPORT_REQUEST) { LedgerArchive.write(ledger.store,ledger.channels,output);null }
-                                else LedgerCsvExport.write(ledger.store.all(),if(requestCode==CSV_QIANJI_REQUEST)LedgerCsvExport.Format.QIANJI else LedgerCsvExport.Format.GENERAL,output)
+                                when {
+                                    requestCode==EXPORT_REQUEST -> { LedgerArchive.write(ledger.store,ledger.channels,output);null }
+                                    requestCode==CSV_QIANJI_REQUEST -> LedgerCsvExport.write(ledger.store.all(),LedgerCsvExport.Format.QIANJI,output)
+                                    // 保存预览时确认的那批账单，避免期间的账本变动改变导出内容。
+                                    requestCode==CSV_PREPARED_REQUEST -> LedgerCsvExport.write(prepared?.records?:error("导出内容已失效"),LedgerCsvExport.Format.GENERAL,output)
+                                    else -> LedgerCsvExport.write(ledger.store.all(),LedgerCsvExport.Format.GENERAL,output)
+                                }
                             }
                             ensureActive()
                             (contentResolver.openOutputStream(uri,"wt") ?: error("无法写入")).use { output -> temporary.inputStream().use { it.copyTo(output) } }
                             count
                         } finally { temporary.delete() }
-                    }; message(if(result==null)"完整备份已导出" else "已导出 $result 笔账单")
+                    }
+                    message(if(result==null)"完整备份已导出" else "已导出 $result 笔账单")
                 } catch(cancelled:CancellationException) { throw cancelled }
-                catch(_:Exception) { message("导出失败，请检查文件位置或可用空间") }
+                catch(_:Exception) { message("导出失败，请检查账单或可用空间") }
                 finally { dispatch("fileOperation", "null") }
             }
             RESTORE_REQUEST -> MintDialog.confirm(this,"恢复本地备份？","将合并备份中的账单、账户、分类及识别截图。已有账单不会覆盖；采集保持暂停，系统授权需要重新确认。旧版备份可能没有截图。","恢复") { uiScope.launch {
@@ -704,5 +768,5 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode,permissions,grantResults); refresh()
         if(permissionSetup.active)permissionSetup.resume()
     }
-    companion object { const val OPEN_RECORD="net.ankio.ledger.OPEN_RECORD";const val IMAGE_REQUEST=10; const val EXPORT_REQUEST=11; const val RESTORE_REQUEST=12; const val DIAGNOSTICS_REQUEST=13;const val CSV_GENERAL_REQUEST=14;const val CSV_QIANJI_REQUEST=15;const val CSV_IMPORT_REQUEST=16 }
+    companion object { const val OPEN_RECORD="net.ankio.ledger.OPEN_RECORD";const val IMAGE_REQUEST=10; const val EXPORT_REQUEST=11; const val RESTORE_REQUEST=12; const val DIAGNOSTICS_REQUEST=13;const val CSV_GENERAL_REQUEST=14;const val CSV_QIANJI_REQUEST=15;const val CSV_IMPORT_REQUEST=16;const val CSV_PREPARED_REQUEST=18 }
 }

@@ -34,6 +34,12 @@ class LedgerCsvExportTest {
         return count to out.toByteArray()
     }
 
+    @Test fun validateReturnsTheExactPostedListThatWriteWillExport() {
+        val posted=record()
+        val pending=record(500).copy(state=RecordState.REVIEW)
+        assertEquals(listOf(posted),LedgerCsvExport.validate(listOf(posted,pending)))
+    }
+
     @Test fun generalExportsAllMonthsBothDirectionsAndPreservesPostedLegacyDuplicatePointer() {
         val expense = record().copy(duplicateId = 99)
         val income = record(250000, march, Direction.INCOME)
@@ -57,6 +63,7 @@ class LedgerCsvExportTest {
         assertTrue(incomeRow.getValue("时间").startsWith("2026-03"))
         assertFalse(String(bytes, Charsets.UTF_8).contains("private OCR text"))
     }
+
 
     @Test fun independentParserRoundTripsCommasQuotesNewlinesAndUnicode() {
         val bill = record().copy(note = "购物,\"尺码\"\r\n第二行：🙂\n第三行",

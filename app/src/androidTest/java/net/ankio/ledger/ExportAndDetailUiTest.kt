@@ -14,20 +14,18 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class ExportAndDetailUiTest {
-    @Test fun exportSheetUsesAllMonthsAndAllowsTemplateChoice() {
+    @Test fun exportSheetOffersAllAndDateRangeModesAndKeepsQianjiUnfiltered() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val web=WebUiProbe(scenario);web.ready()
             web.run("go('settings');document.querySelector('#backup').click();document.querySelector('#export-bills').click()")
             web.await("document.querySelector('#export-start')!==null")
-            assertEquals("true",web.value("document.querySelector('.export-scope').textContent.includes('所有月份')"))
-            assertEquals("2",web.value("document.querySelectorAll('input[name=\"export-format\"]').length"))
-            web.run("document.querySelector('input[value=\"qianji\"]').click()")
-            assertEquals("qianji",web.text("document.querySelector('input[name=\"export-format\"]:checked').value"))
-            web.run("LedgerUI.event('fileOperation','正在导出全部账单')")
-            assertEquals("true",web.value("document.querySelector('#sheet').open && document.querySelector('[role=status]')!==null"))
-            web.run("LedgerUI.event('fileOperation',null)")
-            web.await("!document.querySelector('#sheet').open")
-            assertEquals("false",web.value("document.querySelector('#sheet').open"))
+            assertEquals("all",web.text("document.querySelector('input[name=\\\"export-scope-mode\\\"]:checked').value"))
+            assertEquals("true",web.value("document.querySelector('.export-scope').textContent.includes('保持原有导出范围')"))
+            web.run("document.querySelector('input[name=\\\"export-format\\\"][value=\\\"general\\\"]').click();document.querySelector('input[name=\\\"export-scope-mode\\\"][value=\\\"range\\\"]').click()")
+            assertEquals("false",web.value("document.querySelector('#export-range-fields').hidden"))
+            assertEquals("true",web.value("document.querySelector('#export-from').value.endsWith('-01')"))
+            web.run("document.querySelector('input[name=\\\"export-format\\\"][value=\\\"qianji\\\"]').click()")
+            assertEquals("true",web.value("document.querySelector('#export-range-fields').hidden"))
         }
     }
 
