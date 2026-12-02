@@ -60,8 +60,8 @@ android {
         minSdk = 30
         targetSdk = 36
         // Fork 与官方共用同一套版本号格式，只有更新渠道不同。
-        versionCode = if (forkRelease) 129 else 120
-        versionName = if (forkRelease) "0.5.122-v6" else "0.5.114-v6"
+        versionCode = if (forkRelease) 130 else 120
+        versionName = if (forkRelease) "0.5.123-v6" else "0.5.114-v6"
         // 更新源随发行渠道固定，避免 fork 包误拉取官方签名的安装包。
         buildConfigField("String", "UPDATE_REPOSITORY", if (forkRelease) "\"zxbdzh/huayoupu-ledger\"" else "\"\"")
         buildConfigField("String", "LOCAL_OCR_ENGINE", "\"paddle-v6-tiny\"")
