@@ -1,6 +1,7 @@
 #stats .stats-period{margin:0 0 10px}
 .stats-range-controls{display:flex;justify-content:center;align-items:center;gap:6px;margin:0 0 12px}
-.stats-range-controls button{min-height:44px;min-width:44px;border-radius:12px;background:#e6f0eb;color:#315d50;padding:8px;font:inherit}
+/* 日期与对比说明是统计页信息量最大的两行，收到正文下一档；点击区域仍由 min-height 保证 44px。 */
+.stats-range-controls button{min-height:44px;min-width:44px;border-radius:12px;background:#e6f0eb;color:#315d50;padding:8px;font:inherit;font-size:.9rem}
 .stats-range-controls button:disabled{opacity:.45}
 #stats-range{min-width:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #stats-range i{font-size:.7em;margin-left:6px}
@@ -8,7 +9,12 @@
 #stats #stats-type{margin:0 0 12px;padding:4px}
 #stats #stats-type button{min-width:0;min-height:48px;padding:6px;overflow-wrap:anywhere}
 #stats #stats-type strong{display:block;font-size:.95em;font-variant-numeric:tabular-nums}
-#stats-compare-range{margin:6px 0 0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+/* 优先使用自然换行位置，只有单段内容放不下时才强制断行。 */
+#stats-compare-range{margin:6px 0 0;font-size:.75rem;line-height:1.5;font-variant-numeric:tabular-nums;overflow-wrap:break-word}
+/* 主金额从 39px 收到 32px，仍高于概览三栏，只让首屏不再被数字占满。 */
+#stats .analysis-total{font-size:2rem}
+/* 环心金额随主金额收一档，避免与外圈图例抢注意力。 */
+#stats .donut-center strong{font-size:.95rem}
 .stats-pick-fields{display:grid;gap:12px}
 .stats-pick-fields>label{display:grid;gap:6px}
 .stats-pick-fields input{width:100%;min-width:0}
