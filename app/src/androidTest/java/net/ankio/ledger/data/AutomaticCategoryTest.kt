@@ -1,0 +1,40 @@
+package net.ankio.ledger.data
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import net.ankio.ledger.core.*
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.UUID
+
+@RunWith(AndroidJUnit4::class)
+class AutomaticCategoryTest {
+    @Test fun defaultOnlyFillsOtherAndManualSelectionSurvivesRepeatedRecognition() {
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val dbName="automatic-category-${UUID.randomUUID()}.db"
+        try {
+            LedgerStore(context,dbName).use { store ->
+                val now=System.currentTimeMillis()
+                val capture=Capture(Source.OCR,PaymentApps.WECHAT,"合成支付记录",now)
+                val unknown=ParsedBill(1200,Direction.EXPENSE,"合成商户","其他",now,"SYNTHETIC-${UUID.randomUUID()}",true,"")
+                fun save(bill:ParsedBill,category:String?="居住",review:Boolean=false)=
+                    (store.ingest(capture,bill,requireReview=review,defaultCategory=category) as IngestResult.Saved).record
+                val fallback=save(unknown)
+                val known=save(unknown.copy(category="餐饮美食",amountCents=1300,transactionId="SYNTHETIC-${UUID.randomUUID()}"))
+                val review=save(unknown.copy(amountCents=1400,transactionId="SYNTHETIC-${UUID.randomUUID()}"),review=true)
+                assertEquals("居住",fallback.bill.category)
+                assertEquals("餐饮美食",known.bill.category)
+                assertEquals("其他",review.bill.category)
+                assertEquals(RecordState.REVIEW,review.state)
+                assertFalse(store.updateBillCategory(fallback.id,"stale", "日用"))
+                assertFalse(store.updateBillCategory(fallback.id,fallback.uid,"工资"))
+                assertTrue(store.updateBillCategory(fallback.id,fallback.uid,"日用"))
+                store.ingest(capture,unknown,defaultCategory="居住")
+                assertEquals(fallback.copy(bill=fallback.bill.copy(category="日用")),store.get(fallback.id))
+                assertEquals(known,store.get(known.id))
+            }
+        } finally { context.deleteDatabase(dbName) }
+    }
+}

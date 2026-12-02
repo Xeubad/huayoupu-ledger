@@ -303,7 +303,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     }
 
     @Synchronized
-    fun ingest(capture: Capture, bill: ParsedBill, eventKey: String? = null, screenshot: ByteArray? = null, merchantIcon: ByteArray? = null, requireReview: Boolean = false): IngestResult {
+    fun ingest(capture: Capture, bill: ParsedBill, eventKey: String? = null, screenshot: ByteArray? = null, merchantIcon: ByteArray? = null, requireReview: Boolean = false, defaultCategory: String? = null): IngestResult {
         require(screenshot == null || screenshot.isNotEmpty() && screenshot.size <= 5 * 1024 * 1024) { "Invalid screenshot size" }
         require(merchantIcon == null || merchantIcon.isNotEmpty() && merchantIcon.size <= 128 * 1024) { "Invalid icon size" }
         val db = writableDatabase
@@ -403,7 +403,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
                 val previous = requireNotNull(get(duplicate.id))
                 val promoted=previous.state==RecordState.REVIEW && previous.duplicateId==null && previous.bill.refund==null &&
                     previous.capture.source in setOf(Source.OCR,Source.IMAGE) && !requireReview && bill.reliable
-                val original=if(promoted)previous.copy(bill=bill,state=RecordState.POSTED,reason=bill.reason,duplicateId=null)
+                val original=if(promoted)previous.copy(bill=withAutomaticCategory(bill,defaultCategory),state=RecordState.POSTED,reason=bill.reason,duplicateId=null)
                     else enrichPaymentPresentation(db,previous,capture,bill,merchantIcon)
                 if(promoted)check(db.update("records",values(original),"id=?",arrayOf(original.id.toString()))==1)
                 if(promoted)AccountPostings.synchronize(db,original.id,assignDefault=true)
@@ -446,9 +446,11 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             }
             val reason = if(refundedPaymentCandidate!=null) "疑似为已退款账单的原付款页面，请核对后保存"
                 else if (possible != null) "疑似与已有账单重复，请核对后保存" else bill.reason
-            val record = LedgerRecord(capture = capture, bill = bill.copy(reason = reason),
-                state = if (!requireReview && bill.reliable && bill.amountCents != null && bill.direction != null && possible == null)
-                    RecordState.POSTED else RecordState.REVIEW,
+            val state = if (!requireReview && bill.reliable && bill.amountCents != null && bill.direction != null && possible == null)
+                RecordState.POSTED else RecordState.REVIEW
+            val classified = if (state == RecordState.POSTED) withAutomaticCategory(bill, defaultCategory) else bill
+            val record = LedgerRecord(capture = capture, bill = classified.copy(reason = reason),
+                state = state,
                 reason = reason,
                 duplicateId = possible?.id)
             val id = db.insertOrThrow("records", null, values(record))
@@ -1215,6 +1217,31 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             AccountPostings.select(db,id,accountUid)
             db.setTransactionSuccessful();return requireNotNull(get(id))
         } finally { db.endTransaction() }
+    }
+
+    fun categoryNames(direction: Direction): List<String> {
+        val builtIn = if (direction == Direction.EXPENSE)
+            listOf("餐饮", "交通", "购物", "娱乐", "居住", "医疗", "教育", "服饰", "日用", "通讯", "人情", "其他")
+        else listOf("工资", "奖金", "礼物", "退款", "理财收益", "报销入账", "兼职外快", "其他收入")
+        return (builtIn + customCategories().filter { it.direction == direction }.map { it.name }).distinct()
+    }
+
+    private fun withAutomaticCategory(bill: ParsedBill, defaultCategory: String?): ParsedBill {
+        // 默认类别只补齐自动入账中的「其他」；删掉的自定义类别也不再使用。
+        return if (bill.direction == Direction.EXPENSE && bill.category == "其他" &&
+            defaultCategory != null && defaultCategory in categoryNames(Direction.EXPENSE))
+            bill.copy(category = defaultCategory) else bill
+    }
+
+    @Synchronized fun updateBillCategory(id: Long, uid: String, category: String): Boolean {
+        val record = get(id) ?: return false
+        val direction = record.bill.direction ?: return false
+        if (record.uid != uid || record.state != RecordState.POSTED) return false
+        if (category == record.bill.category) return true
+        if (category !in categoryNames(direction)) return false
+        // 只修改这一笔的分类，不重算账户余额或覆盖账单其他字段。
+        return writableDatabase.update("records", ContentValues().apply { put("category",category) },
+            "id=? AND uid=?", arrayOf(id.toString(),uid)) == 1
     }
 
     fun customCategories(): List<CustomCategory> = readableDatabase.query("custom_categories", null,

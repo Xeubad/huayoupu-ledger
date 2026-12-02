@@ -18,6 +18,10 @@
 #settings .payment-app .switch:after{width:20px;height:20px;left:3px;top:3px;transform:translateX(0)}
 #settings .payment-app .switch[aria-checked=true]:after{transform:translateX(16px)}
 #settings .payment-app .switch:before{inset:-11px -2px}
+.payment-defaults{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
+.payment-default-category{display:flex;flex-direction:column;gap:5px;font-size:12px;color:#526276}
+.payment-default-category select{width:100%;min-height:44px;border:1px solid #dbe5eb;border-radius:10px;background:var(--paper,#fff);color:inherit;padding:6px 8px;font:inherit;font-size:14px}
+#settings .payment-settings .payment-category-note{margin:6px 0 0;font-size:11px}
 #settings .payment-settings .payment-note{font-size:11px;color:#718096;margin:9px 0 0;padding-left:14px;position:relative;line-height:1.6}
 #settings .payment-note:before{content:'ⓘ';position:absolute;left:0;color:#7f9bb7}
 #settings>.shake{flex:0 0 auto;min-height:0;height:auto;display:flex;flex-direction:column;margin:0;padding:16px 12px 8px;border-radius:20px;background:linear-gradient(130deg,#e2f0ff,#e6efff 65%,#e7f6ff)}

@@ -192,6 +192,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
             val installed=runCatching { activity.packageManager.getApplicationInfo(item.packageName,0) }.isSuccess
             applications.put(JSONObject().put("packageName",item.packageName).put("label",item.label)
                 .put("selected",item.packageName in selectedPackages).put("installed",installed)
+                .put("defaultCategory",app.channels.defaultCategory(item.packageName)?:JSONObject.NULL)
                 .put("coverage",if(item.packageName=="com.taobao.taobao")"testing" else "adapted"))
         }
         JSONObject().put("ok", true).put("version", BuildConfig.VERSION_NAME)
@@ -656,6 +657,14 @@ class LedgerWebBridge(private val activity: MainActivity) {
     }
 
     @JavascriptInterface
+    fun setPaymentDefaultCategory(packageName:String,category:String):String = try {
+        checkInput(packageName in setOf(PaymentApps.WECHAT,PaymentApps.ALIPAY),"不支持的支付应用")
+        checkInput(category.isEmpty() || category in app.store.categoryNames(Direction.EXPENSE),"请选择有效的支出类别")
+        app.channels.setDefaultCategory(packageName,category.ifEmpty { null });app.changed()
+        JSONObject().put("ok",true).toString()
+    } catch(e:Exception) { failure(e.message?:"无法保存默认类别").toString() }
+
+    @JavascriptInterface
     fun setScreenshotRetention(days:Int):String = try {
         checkInput(days in setOf(7,30,90,0),"截图保留期限无效")
         app.screenshots.setRetentionDays(days)
@@ -717,6 +726,9 @@ class LedgerWebBridge(private val activity: MainActivity) {
 
     @JavascriptInterface
     fun revokeChannel(key: String) = onMain { activity.revokeChannel(key) }
+
+    @JavascriptInterface
+    fun setupDefaultCategory(category:String)=onMain { activity.permissionSetup.selectCategory(category) }
 
     @JavascriptInterface
     fun remember(json: String) {

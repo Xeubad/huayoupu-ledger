@@ -145,6 +145,12 @@ function drawSettings(){
   toggle.disabled=!!app&&!app.installed&&!app.selected;
   toggle.title=app&&!app.installed?'请先安装'+app.label:'';
  }
+ const names=[...new Set([...expenseCategories.map(([name])=>name),...(customCategories.expense||[])])];
+ for(const select of document.querySelectorAll('[data-payment-default-category]')){
+  const app=(automatic.applications||[]).find(a=>a.packageName===select.dataset.paymentDefaultCategory);
+  select.innerHTML='<option value="">不设置</option>'+names.map(name=>`<option value="${escapeText(name)}">${escapeText(name)}</option>`).join('');
+  select.value=names.includes(app?.defaultCategory)?app.defaultCategory:'';
+ }
  $('automatic-status-label').textContent=automatic.enabled?(!channels.ocr?.permitted?'等待页面识别授权':automationRunning?'已开启 · 仅识别所选应用的支付成功页':'正在启动识别服务'):'首次开启，将引导完成页面识别授权';
  for(const toggle of document.querySelectorAll('[data-channel]')){
   const key=toggle.dataset.channel,state=channels[key]||{enabled:false,permitted:false};
@@ -381,6 +387,10 @@ function showBillExport(){
  $('export-start').onclick=()=>{if(!native?.exportBills){notify('请在 Android 应用中导出');return}const format=document.querySelector('input[name="export-format"]:checked').value;closeSheet();native.exportBills(format)};
 }
 $('backup').onclick=showDataTools;
+document.querySelectorAll('[data-payment-default-category]').forEach(select=>select.onchange=()=>{
+ if(!native?.setPaymentDefaultCategory){notify('请在 Android 应用中设置默认类别');drawSettings();return}
+ try{const result=JSON.parse(native.setPaymentDefaultCategory(select.dataset.paymentDefaultCategory,select.value));if(!result.ok)throw Error(result.error);refresh()}catch(e){notify(e.message||'无法保存默认类别');drawSettings()}
+});
 document.querySelectorAll('[data-payment-app]').forEach(button=>button.onclick=()=>{if(!native?.setPaymentApplication){notify('请在 Android 应用中设置支付自动识别');return}native.setPaymentApplication(button.dataset.paymentApp,button.getAttribute('aria-checked')!=='true');});
 document.querySelectorAll('[data-channel-info]').forEach(b=>b.onclick=()=>{const key=b.dataset.channelInfo,state=channels[key]||{};if(key==='ocr'&&state.enabled&&captureHealth.enabled&&!captureHealth.ready&&native?.repairCapture){native.repairCapture();return}if(key==='ocr'&&state.enabled&&native?.shakeStatus){native.shakeStatus();return}if(!state.enabled&&state.permitted)revokeChannel(key);else setChannel(key,!state.enabled)});
 document.querySelector('.scanner').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();viewOrPickImage()}};

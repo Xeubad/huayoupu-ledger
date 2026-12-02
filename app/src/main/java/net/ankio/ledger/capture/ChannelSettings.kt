@@ -27,6 +27,11 @@ class ChannelSettings(private val context: Context) {
     fun selectedAutoPackages():Set<String> = preferences.getStringSet("auto_apps_v1",emptySet()).orEmpty().toSet()
         .intersect(net.ankio.ledger.core.PaymentApps.entries.map { it.packageName }.toSet())
     fun autoAllowed(packageName:String)=automaticEnabled() && packageName in selectedAutoPackages()
+    fun defaultCategory(packageName:String):String? = preferences.getString("default_category:$packageName",null)
+    fun setDefaultCategory(packageName:String,category:String?) {
+        require(packageName in setOf(net.ankio.ledger.core.PaymentApps.WECHAT,net.ankio.ledger.core.PaymentApps.ALIPAY))
+        preferences.edit().putString("default_category:$packageName",category).apply()
+    }
     /** A new individual enable must not reactivate stale selections from an old master switch. */
     @Synchronized fun enablePaymentApplication(packageName:String) {
         require(net.ankio.ledger.core.PaymentApps.entries.any { it.packageName==packageName })
