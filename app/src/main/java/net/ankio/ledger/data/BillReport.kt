@@ -74,7 +74,11 @@ class BillReports(private val store:LedgerStore) {
         val where=StringBuilder("r.state='POSTED' AND r.occurred_at>=? AND r.occurred_at<? AND NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=r.id)")
         val args=mutableListOf(from.toString(),end.toString())
         if(criteria.direction.isNotEmpty()) { where.append(" AND r.direction=?");args+=criteria.direction }
-        if(criteria.category.isNotEmpty()) { where.append(" AND r.category=?");args+=criteria.category }
+        if(criteria.category.isNotEmpty()) {
+            // 选一级时包含其全部二级；选“一级/二级”时精确命中。
+            where.append(" AND ${CategoryCatalog.matchesSql("r.category")}")
+            repeat(3) { args += criteria.category }
+        }
         if(criteria.reimbursement.isNotEmpty()) { where.append(" AND r.requires_reimbursement=?");args+=if(criteria.reimbursement=="required")"1" else "0" }
         if(criteria.tags.isNotEmpty()) {
             where.append(criteria.tags.joinToString(if(criteria.matchAll)" AND " else " OR ",prefix=" AND (",postfix=")") { "instr(r.tags,?)>0" })

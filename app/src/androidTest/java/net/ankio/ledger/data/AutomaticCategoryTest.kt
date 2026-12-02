@@ -25,14 +25,15 @@ class AutomaticCategoryTest {
                 val known=save(unknown.copy(category="餐饮美食",amountCents=1300,transactionId="SYNTHETIC-${UUID.randomUUID()}"))
                 val review=save(unknown.copy(amountCents=1400,transactionId="SYNTHETIC-${UUID.randomUUID()}"),review=true)
                 assertEquals("居住",fallback.bill.category)
-                assertEquals("餐饮美食",known.bill.category)
-                assertEquals("其他",review.bill.category)
+                // 识别器的旧一级名在入库前归一化到新分类树。
+                assertEquals("餐饮",known.bill.category)
+                assertEquals("其他支出",review.bill.category)
                 assertEquals(RecordState.REVIEW,review.state)
                 assertFalse(store.updateBillCategory(fallback.id,"stale", "日用"))
                 assertFalse(store.updateBillCategory(fallback.id,fallback.uid,"工资"))
-                assertTrue(store.updateBillCategory(fallback.id,fallback.uid,"日用"))
+                assertTrue(store.updateBillCategory(fallback.id,fallback.uid,"购物/生活用品"))
                 store.ingest(capture,unknown,defaultCategory="居住")
-                assertEquals(fallback.copy(bill=fallback.bill.copy(category="日用")),store.get(fallback.id))
+                assertEquals(fallback.copy(bill=fallback.bill.copy(category="购物/生活用品")),store.get(fallback.id))
                 assertEquals(known,store.get(known.id))
             }
         } finally { context.deleteDatabase(dbName) }

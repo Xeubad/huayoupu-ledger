@@ -30,10 +30,10 @@ class ReferenceV2UiTest {
                 web.ready()
                 web.run("document.querySelector('[aria-label=\"添加记账\"]').click()")
                 web.await("manualOpen && !document.querySelector('#manual-panel').hidden")
-                web.run("document.querySelector('#manual-type [data-type=\"expense\"]').click();document.querySelector('#category-grid [data-category=\"交通\"]').click();document.querySelector('#manual-amount').value='12.34';document.querySelector('#manual-note').value=${quote(prefix + " 支出")};document.querySelector('#manual-note').dispatchEvent(new Event('input',{bubbles:true}))")
+                web.run("document.querySelector('#manual-type [data-type=\"expense\"]').click();document.querySelector('#category-grid [data-category-parent=\"交通\"]').click();document.querySelector('#category-grid [data-category=\"交通\"]').click();document.querySelector('#manual-amount').value='12.34';document.querySelector('#manual-note').value=${quote(prefix + " 支出")};document.querySelector('#manual-note').dispatchEvent(new Event('input',{bubbles:true}))")
                 scenario.recreate()
                 web.ready()
-                web.await("manualOpen && !document.querySelector('#manual-panel').hidden && document.querySelector('#manual-amount').value==='12.34' && document.querySelector('#manual-note').value===${quote(prefix + " 支出")} && document.querySelector('#category-grid [data-category=\"交通\"]').classList.contains('active')")
+                web.await("manualOpen && !document.querySelector('#manual-panel').hidden && document.querySelector('#manual-amount').value==='12.34' && document.querySelector('#manual-note').value===${quote(prefix + " 支出")} && document.querySelector('#category-grid [data-category-parent=\"交通\"]').classList.contains('active')")
                 web.run("document.querySelector('#manual-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))")
                 web.await("document.querySelector('#ledger').classList.contains('mobile-active') && JSON.parse(LedgerNative.snapshot()).records.some(r=>r.note===${quote(prefix + " 支出")}&&r.amountCents===1234&&r.direction==='EXPENSE'&&r.category==='交通'&&r.source==='MANUAL')")
                 web.run("document.querySelector('[aria-label=\"添加记账\"]').click();document.querySelector('#manual-type [data-type=\"income\"]').click();document.querySelector('#manual-amount').value='56.78';document.querySelector('#manual-note').value=${quote(prefix + " 收入")};document.querySelector('#manual-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))")
@@ -108,22 +108,23 @@ class ReferenceV2UiTest {
                 web.run("go('manual');document.querySelector('#manual-type [data-type=\"expense\"]').click();document.querySelector('#manage-category').click()")
                 web.await("document.querySelector('#new-category-name') && document.querySelector('#save-category')")
                 web.run("document.querySelector('#new-category-name').value=${quote(category)};document.querySelector('#save-category').click()")
-                web.await("JSON.parse(LedgerNative.snapshot()).customCategories.expense.includes(${quote(category)})")
+                web.await("JSON.parse(LedgerNative.snapshot()).customCategories.expense.some(c=>c.name===${quote(category)}&&!c.parent)")
                 web.run("closeSheet()")
                 scenario.recreate()
                 web.ready()
-                web.await("document.querySelector('#category-grid [data-category=\"$category\"]')")
-                web.run("document.querySelector('#category-grid [data-category=\"$category\"]').click();document.querySelector('#manual-amount').value='3.21';document.querySelector('#manual-note').value=${quote(prefix)};document.querySelector('#manual-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))")
+                web.await("document.querySelector('#category-grid [data-category-parent=\"$category\"]')")
+                web.run("document.querySelector('#category-grid [data-category-parent=\"$category\"]').click();document.querySelector('#manual-amount').value='3.21';document.querySelector('#manual-note').value=${quote(prefix)};document.querySelector('#manual-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))")
                 web.await("JSON.parse(LedgerNative.snapshot()).records.some(r=>r.note===${quote(prefix)}&&r.category===${quote(category)}&&r.amountCents===321)")
             } finally {
-                web.run("LedgerNative.deleteCategory(${quote(category)},'expense')")
+                web.run("LedgerNative.deleteCategory(${quote(category)},'expense','')")
                 cleanupRecords(prefix)
             }
         }
     }
 
     @Test fun assetsAddEditLiabilityHideAndDeletePersistAcrossRecreation() {
-        val prefix = "V2-${UUID.randomUUID()}"
+        // 账户名上限 20 字符（account-experience.js nameLimit），前缀取短 UUID。
+        val prefix = "V2-${UUID.randomUUID().toString().take(8)}"
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val web = WebUiProbe(scenario)
             web.ready()
@@ -141,7 +142,9 @@ class ReferenceV2UiTest {
                 web.run("go('assets')")
                 val all = snapshotItems(web, "accounts")
                 val expected = all.sumOf { if(it.getString("type")=="LIABILITY") -it.getLong("amountCents") else it.getLong("amountCents") }
-                web.await("document.querySelector('#net-amount').textContent.includes(${quote(money(expected))})")
+                // 净资产为负时前端渲染的是 U+2212「−」加绝对值，这里同时核对金额与符号。
+                val expectedText = money(Math.abs(expected))
+                web.await("document.querySelector('#net-amount').textContent.includes(${quote(expectedText)}) && document.querySelector('#net-amount').textContent.includes('−')===${expected < 0}")
                 web.run("document.querySelector('#hide-assets').click()")
                 web.await("document.querySelector('#net-amount').textContent.includes('****') && !document.querySelector('[data-account=\"$id\"]').textContent.includes('11.11')")
                 scenario.recreate()

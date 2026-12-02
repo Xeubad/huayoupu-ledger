@@ -19,6 +19,7 @@ import net.ankio.ledger.data.AccountTransfers
 import net.ankio.ledger.data.AccountTransfer
 import net.ankio.ledger.data.AccountDetailReadView
 import net.ankio.ledger.data.CustomCategory
+import net.ankio.ledger.data.CategoryCatalog
 import net.ankio.ledger.data.LedgerReadView
 import net.ankio.ledger.data.paymentProvider
 import net.ankio.ledger.ledger
@@ -182,9 +183,22 @@ class LedgerWebBridge(private val activity: MainActivity) {
         val custom = JSONObject()
         val categories = app.store.customCategories()
         Direction.entries.forEach { direction ->
-            val names = JSONArray()
-            categories.filter { it.direction == direction }.forEach { names.put(it.name) }
-            custom.put(if (direction == Direction.EXPENSE) "expense" else "income", names)
+            // 自定义分类带 parent：null 表示一级，非空表示挂在某个一级下的二级。
+            val values = JSONArray()
+            categories.filter { it.direction == direction }.forEach {
+                values.put(JSONObject().put("name", it.name).put("parent", it.parent ?: JSONObject.NULL))
+            }
+            custom.put(if (direction == Direction.EXPENSE) "expense" else "income", values)
+        }
+        // 分类树只由 Kotlin 维护一份，前端按这个结构渲染两级选择器。
+        val categoryTree = JSONObject()
+        Direction.entries.forEach { direction ->
+            categoryTree.put(if (direction == Direction.EXPENSE) "expense" else "income", JSONArray().apply {
+                CategoryCatalog.groups(direction).forEach { group ->
+                    put(JSONObject().put("name", group.name).put("icon", group.icon)
+                        .put("children", JSONArray(group.children)))
+                }
+            })
         }
         val applications=JSONArray()
         val selectedPackages=app.channels.selectedAutoPackages()
@@ -200,7 +214,8 @@ class LedgerWebBridge(private val activity: MainActivity) {
                 .put("nextCursor",it.opt("nextCursor")?:JSONObject.NULL) }?:JSONObject.NULL)
             .put("pendingDeletion",app.store.pendingDeletion()?.let { JSONObject().put("id",it.id).put("expiresAt",it.expiresAt) }?:JSONObject.NULL)
             .put("records", records).put("recognitionTasks",tasks).put("channels", channels)
-            .put("accounts", accounts).put("customCategories", custom)
+            .put("accounts", accounts).put("customCategories", custom).put("categoryTree", categoryTree)
+            .put("categoryMigration", app.store.categoryMigrationSummary() ?: JSONObject.NULL)
             .put("bankOptions",JSONArray().apply { AccountBanks.entries.forEach {
                 put(JSONObject().put("kind",it.kind).put("label",it.label).put("icon",it.icon))
             } })
@@ -599,8 +614,8 @@ class LedgerWebBridge(private val activity: MainActivity) {
     }
 
     @JavascriptInterface
-    fun addCategory(name: String, direction: String): String = try {
-        val category = categoryInput(name, direction)
+    fun addCategory(name: String, direction: String, parent: String): String = try {
+        val category = categoryInput(name, direction, parent)
         val added = app.store.addCategory(category)
         app.changed()
         JSONObject().put("ok", true).put("added", added).toString()
@@ -611,8 +626,8 @@ class LedgerWebBridge(private val activity: MainActivity) {
     }
 
     @JavascriptInterface
-    fun deleteCategory(name: String, direction: String): String = try {
-        app.store.deleteCategory(categoryInput(name, direction))
+    fun deleteCategory(name: String, direction: String, parent: String): String = try {
+        app.store.deleteCategory(categoryInput(name, direction, parent))
         app.changed()
         JSONObject().put("ok", true).toString()
     } catch (error: InvalidInput) {
@@ -621,14 +636,17 @@ class LedgerWebBridge(private val activity: MainActivity) {
         failure("分类删除失败，请重试").toString()
     }
 
-    private fun categoryInput(name: String, direction: String): CustomCategory {
+    private fun categoryInput(name: String, direction: String, parent: String): CustomCategory {
         checkInput(name.length <= 40 && name.isNotBlank(), "分类名称需为 1 至 40 个字符")
         val parsed = when (direction) {
             "expense" -> Direction.EXPENSE
             "income" -> Direction.INCOME
             else -> throw InvalidInput("分类收支类型无效")
         }
-        return CustomCategory(name.trim(), parsed)
+        // 空字符串表示一级；非空时必须是一个已有的上级名称。
+        val trimmedParent = parent.trim().ifEmpty { null }
+        checkInput(trimmedParent == null || trimmedParent.length <= 40, "上级分类无效")
+        return CustomCategory(name.trim(), parsed, trimmedParent)
     }
 
     @JavascriptInterface
@@ -682,7 +700,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
     @JavascriptInterface
     fun setPaymentDefaultCategory(packageName:String,category:String):String = try {
         checkInput(packageName in setOf(PaymentApps.WECHAT,PaymentApps.ALIPAY),"不支持的支付应用")
-        checkInput(category.isEmpty() || category in app.store.categoryNames(Direction.EXPENSE),"请选择有效的支出类别")
+        checkInput(category.isEmpty() || category in app.store.topLevelCategoryNames(Direction.EXPENSE),"请选择有效的支出类别")
         app.channels.setDefaultCategory(packageName,category.ifEmpty { null });app.changed()
         JSONObject().put("ok",true).toString()
     } catch(e:Exception) { failure(e.message?:"无法保存默认类别").toString() }

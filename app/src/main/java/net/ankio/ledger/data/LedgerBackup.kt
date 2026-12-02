@@ -149,9 +149,12 @@ object LedgerBackup {
         }
         val custom = JSONObject()
         Direction.entries.forEach { direction ->
-            val names = JSONArray()
-            categories.filter { it.direction == direction }.forEach { it.validate(); names.put(it.name) }
-            custom.put(if (direction == Direction.EXPENSE) "expense" else "income", names)
+            val values = JSONArray()
+            categories.filter { it.direction == direction }.forEach {
+                it.validate()
+                values.put(JSONObject().put("name", it.name).put("parent", it.parent ?: JSONObject.NULL))
+            }
+            custom.put(if (direction == Direction.EXPENSE) "expense" else "income", values)
         }
         val accountsByUid=accounts.associateBy { it.uid }
         require(transfers.map { it.uid }.distinct().size==transfers.size) { "转账标识重复" }
@@ -165,7 +168,7 @@ object LedgerBackup {
                 .put("fromEffect",AccountTransfers.effect(from.type,value.amountCents,true))
                 .put("toEffect",AccountTransfers.effect(to.type,value.amountCents,false)))
         }
-        return JSONObject().put("format", "simple-ledger").put("version", 8)
+        return JSONObject().put("format", "simple-ledger").put("version", 9)
             .put("channels", settings).put("records", array).put("accounts", accountArray)
             .put("customCategories", custom).put("defaultAccountUid",defaultAccountUid?:JSONObject.NULL)
             .put("channelDefaultAccounts",JSONObject(channelDefaultAccounts)).put("transfers",transferArray).toString(2)
@@ -194,7 +197,7 @@ object LedgerBackup {
     /** Reuse the legacy schema validation for ZIP metadata, whose image bytes live separately. */
     internal fun decodeMetadata(root: JSONObject): ValidatedBackup {
         val version = root.get("version")
-        require(root.get("format") == "simple-ledger" && version is Int && version in 1..8) { "备份格式或版本不支持" }
+        require(root.get("format") == "simple-ledger" && version is Int && version in 1..9) { "备份格式或版本不支持" }
         val array = root.getJSONArray("records")
         require(array.length() <= 100_000) { "备份记录过多" }
         val uids = mutableSetOf<String>()
@@ -310,10 +313,16 @@ object LedgerBackup {
                 require(names.length() <= 1_000) { "备份分类过多" }
                 val unique = mutableSetOf<String>()
                 (0 until names.length()).map { index ->
-                    val name = names.get(index) as? String ?: error("分类名称格式错误")
-                    CustomCategory(name, direction).also {
+                    // v9 起自定义分类带 parent；旧备份仍是纯名称，按一级处理。
+                    val value = names.get(index)
+                    val category = if (version >= 9) {
+                        val obj = value as? JSONObject ?: error("分类名称格式错误")
+                        CustomCategory(obj.getString("name"), direction,
+                            if (obj.isNull("parent")) null else obj.getString("parent"))
+                    } else CustomCategory(value as? String ?: error("分类名称格式错误"), direction)
+                    category.also {
                         it.validate()
-                        require(unique.add(name)) { "分类名称重复" }
+                        require(unique.add(it.name)) { "分类名称重复" }
                     }
                 }
             }

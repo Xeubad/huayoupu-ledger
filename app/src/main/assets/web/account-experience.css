@@ -79,10 +79,16 @@
 #manual.income-entry .entry-import{display:none!important}
 #manual .entry-top{margin-bottom:10px}#manual .manual-amount{background:#ffffffd9;border-radius:23px;padding:14px 18px 13px;margin:0;box-shadow:var(--account-shadow)}
 #manual .manual-amount .entry-number{font-size:52px;gap:4px}#manual .manual-amount .entry-number input{font-size:52px;font-weight:750;line-height:1.25;letter-spacing:-1px;min-width:0}#manual .manual-amount .entry-number>span{font-size:52px;font-weight:750;line-height:1.25}#manual .manual-note{border-top:1px solid #e8ecec;padding:9px 0 0;margin-top:8px;min-height:31px}#manual .manual-note input{font-size:13px;padding:0;min-height:24px}#manual-note-count{display:none}
-#manual .category-grid{grid-auto-rows:66px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px 13px;padding:0 0 7px;overflow:auto;align-content:start;min-height:0;flex:1}
+#manual .category-grid{grid-auto-rows:minmax(66px,auto);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px 13px;padding:0 0 7px;overflow:auto;align-content:start;min-height:0;flex:1}
 #manual.income-entry .category-grid{min-height:148px;flex-shrink:0;overflow:visible}
 #manual .category-choice{padding:7px 2px;min-height:66px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;background:#f0f3f5;border-radius:17px;font-size:11px;color:#353e4a}
 #manual .category-choice>span{width:30px;height:28px;background:transparent;box-shadow:none;color:#414b58;font-size:23px;border-radius:0;margin:0;min-height:0}#manual .category-choice.active{background:#baf6df;color:#07513e;box-shadow:0 6px 15px #70e7be26}#manual .category-choice.active>span{color:#fff}
+/* 二级展开占满网格整行，一级按钮不会被挤成半行。 */
+#manual .category-children{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:6px 0 8px;border-top:1px dashed #dde7ea;margin-top:1px}
+#manual .category-choice.category-child{min-height:40px;padding:5px 3px;font-size:12px;background:#e8eff2;border-radius:12px;flex-direction:row}
+#manual .category-choice.category-child.plain{grid-column:1/-1;justify-content:center;background:#f6f9fa;color:#52616f}
+#manual .category-choice .category-more{font-style:normal;font-size:9px;line-height:1;color:#7a8794}
+.sheet-row.sub-category{padding-left:30px;color:#5b6a78}
 .breakdown-all{margin-top:6px;border-top:1px solid #e8eef1}
 #manual .entry-keyboard{grid-auto-rows:min(7.4vh,58px);flex:0 0 auto;gap:6px;margin-top:7px;padding-top:0;border:0;background:transparent}#manual .entry-keyboard>button{min-height:47px;height:100%;max-height:none;border-radius:14px;background:#ffffffcf;font-size:27px;line-height:1.1}#manual .entry-keyboard .entry-save{height:auto;max-height:none;background:linear-gradient(135deg,#c2ffe6,#9aefd1);color:#114d3b;font-size:17px;font-weight:650;border-radius:20px;padding:8px}
 [hidden]{display:none!important}

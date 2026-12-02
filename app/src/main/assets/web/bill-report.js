@@ -43,7 +43,7 @@ const BillReportUI=(()=>{
  function open(){
   criteria=normalizedCriteria(criteria);view='form';request='';exporting=false;
   let labels=[];try{labels=[...new Set([...BillLabels.known(),...criteria.tags])]}catch(error){notify(error.message);return}
-  const categoryNames=[...new Set([...expenseCategories.map(c=>c[0]),...incomeCategories.map(c=>c[0]),...(customCategories.expense||[]),...(customCategories.income||[])])];
+  const categoryNames=[...new Set([...categoryGroups('expense').map(g=>g.name),...categoryGroups('income').map(g=>g.name),...customTop('expense').map(c=>c.name),...customTop('income').map(c=>c.name)])];
   const choices={
    'report-match':[['any','包含任一标签'],['all','全部标签都满足']],
    'report-direction':[['','全部收支'],['EXPENSE','仅支出'],['INCOME','仅收入']],

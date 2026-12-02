@@ -47,8 +47,11 @@ object AccountBanks {
     )
 }
 
-data class CustomCategory(val name: String, val direction: Direction) {
+data class CustomCategory(val name: String, val direction: Direction, val parent: String? = null) {
     fun validate() {
         require(name.isNotBlank() && name.length <= 40 && name == name.trim()) { "分类名称需为 1 至 40 个字符" }
+        // 斜杠是“一级/二级”的存储分隔符，名称里不允许出现。
+        require('/' !in name) { "分类名称不能包含 /" }
+        require(parent == null || parent.isNotBlank() && parent.length <= 40) { "上级分类无效" }
     }
 }

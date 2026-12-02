@@ -112,7 +112,8 @@ class LedgerInteractionTest {
                 newDraft();draft={...draft,id:9201,state:'POSTED',source:'MANUAL',merchant:'合成商户',category:'母婴亲子用品',amount:'26.90',occurredAt:Date.now()};updateEditor();showRecordPanel(null);
             """.trimIndent())
             web.await("!document.querySelector('#record-panel').classList.contains('morphing')")
-            assertEquals("true",web.value("document.querySelector('#category').closest('.record-chips') && document.querySelector('#time-label').closest('.record-chips') && document.querySelectorAll('#amount').length===1"))
+            // 详情页由 record-experience.js 重排为 #record-fields，分类/时间都在该容器内。
+            assertEquals("true",web.value("document.querySelector('#category').closest('#record-fields') && document.querySelector('#time-label').closest('#record-fields') && document.querySelectorAll('#amount').length===1"))
             assertEquals("true",web.value("document.querySelector('#delete-record').getBoundingClientRect().height>=44"))
             assertEquals("true",web.value("document.querySelector('#delete-record').closest('.actions') && !document.querySelector('#import-form .actions [onclick*=cancelEditor]')"))
             web.run("document.querySelector('#category').click();document.querySelector('#sheet [data-category=\"交通\"]').click();document.querySelector('#amount').value='31.20'")
@@ -152,7 +153,7 @@ class LedgerInteractionTest {
             assertEquals("true",web.value("iconForCategory('餐饮美食')==='utensils' && iconForCategory('母婴亲子')==='baby' && iconForCategory('高速代扣')==='road' && iconForCategory('城市停车服务')==='square-parking'"))
             assertEquals("true",web.value("categoryBadge('自建长分类').includes('自') && categoryBadge('<未知>').includes('&lt;')"))
             web.run("go('settings')")
-            assertEquals("true",web.value("Boolean(document.querySelectorAll('#settings [data-payment-app]').length===2 && document.querySelectorAll('#settings .account-preferences>button').length===2 && document.querySelectorAll('#settings .shake .step').length===3 && document.querySelector('#settings .shake-illustration') && !document.querySelector('#settings .eco') && document.querySelector('#settings-help') && !document.querySelector('#model-info'))"))
+            assertEquals("true",web.value("Boolean(document.querySelectorAll('#settings [data-payment-app]').length===2 && document.querySelectorAll('#settings .account-preferences>button').length===3 && document.querySelectorAll('#settings .shake .step').length===3 && document.querySelector('#settings .shake-illustration') && !document.querySelector('#settings .eco') && document.querySelector('#settings-help') && !document.querySelector('#model-info'))"))
             web.run("document.querySelector('#settings-help').click()")
             web.await("document.querySelector('#sheet').open && document.querySelector('#sheet-content').textContent.includes('支付成功') && document.querySelector('#sheet-content').textContent.includes('摇一摇')")
         }

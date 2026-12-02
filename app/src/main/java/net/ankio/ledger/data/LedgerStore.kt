@@ -9,6 +9,8 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import net.ankio.ledger.core.*
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.UUID
 
 data class LedgerRecord(
@@ -40,8 +42,9 @@ sealed class IngestResult {
 
 data class DeletedRecord(val id:Long,val expiresAt:Long)
 
-class LedgerStore(context: Context, private val name: String = "ledger.db", private val screenshots: ScreenshotStore = ScreenshotStore.get(context)) : SQLiteOpenHelper(context, name, null, 15) {
+class LedgerStore(context: Context, private val name: String = "ledger.db", private val screenshots: ScreenshotStore = ScreenshotStore.get(context)) : SQLiteOpenHelper(context, name, null, 16) {
     internal val reimbursementContext: Context = context.applicationContext
+    private val appContext: Context = context.applicationContext
     internal val reimbursementDirectory = java.io.File(context.filesDir, "reimbursement-originals/" + UUID.nameUUIDFromBytes(name.toByteArray()).toString())
     private fun imageOwner(id: Long) = "ledger:$name:$id"
     private fun historyOwner(id: Long, sequence: Int) = if (sequence == 1) imageOwner(id) else "ledger:$name:$id:history:$sequence"
@@ -88,13 +91,68 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..14 && newVersion==15) { "Unsupported database migration $oldVersion → $newVersion" }
+        check(oldVersion in 1..15 && newVersion==16) { "Unsupported database migration $oldVersion → $newVersion" }
         if(oldVersion<13)upgradeLegacy(db,oldVersion,13)
         if(oldVersion<14) {
             AccountPostings.create(db)
             AccountTransfers.createSchema(db)
         }
         createShareProviderColumn(db)
+        // 两级分类：先备份旧分类文本，再挂 parent 列并迁移旧内置值。
+        if(oldVersion<16)migrateCategories(db)
+    }
+
+    /**
+     * v16：custom_categories 增加 parent；records.category 的旧内置值按 CategoryCatalog 映射一次。
+     * 迁移不可逆，先把 uid→旧分类写入应用私有目录作为兜底。
+     */
+    private fun migrateCategories(db: SQLiteDatabase) {
+        val snapshot = JSONArray()
+        db.rawQuery("SELECT uid, category FROM records", null).use { cursor ->
+            while (cursor.moveToNext()) snapshot.put(
+                JSONObject().put("uid", cursor.getString(0)).put("category", cursor.getString(1)))
+        }
+        val dir = appContext.filesDir
+        // 只保留最近一份分类迁移备份，避免反复升级时堆积。
+        dir.listFiles { file -> file.name.startsWith("category-migration-") }
+            ?.forEach { it.delete() }
+        java.io.File(dir, "category-migration-${System.currentTimeMillis()}.json")
+            .writeText(JSONObject().put("version", 1).put("records", snapshot).toString())
+
+        // 从 v1 直升时 createAccountsAndCategories 已用新表结构，需避免重复加列。
+        val hasParent = db.rawQuery("PRAGMA table_info(custom_categories)", null).use { c ->
+            var found = false
+            while (c.moveToNext()) if (c.getString(c.getColumnIndexOrThrow("name")) == "parent") found = true
+            found
+        }
+        if (!hasParent) db.execSQL("ALTER TABLE custom_categories ADD COLUMN parent TEXT")
+
+        var changed = 0
+        Direction.entries.forEach { direction ->
+            val names = db.rawQuery("SELECT DISTINCT category FROM records WHERE direction=?",
+                arrayOf(direction.name)).use { c ->
+                buildList { while (c.moveToNext()) add(c.getString(0)) }
+            }
+            names.forEach { old ->
+                val new = CategoryCatalog.migrationTarget(direction, old) ?: return@forEach
+                if (new == old) return@forEach
+                changed += db.update("records", ContentValues().apply { put("category", new) },
+                    "category=? AND direction=?", arrayOf(old, direction.name))
+            }
+        }
+        appContext.getSharedPreferences(PREFS_CATEGORY_MIGRATION, Context.MODE_PRIVATE).edit()
+            .putInt(KEY_CATEGORY_MIGRATION_CHANGED, changed)
+            .putLong(KEY_CATEGORY_MIGRATION_AT, System.currentTimeMillis())
+            .apply()
+    }
+
+    /** 分类迁移结果，供前端显示一次性提示；没有迁移过时返回 null。 */
+    fun categoryMigrationSummary(): JSONObject? {
+        val prefs = appContext.getSharedPreferences(PREFS_CATEGORY_MIGRATION, Context.MODE_PRIVATE)
+        if (!prefs.contains(KEY_CATEGORY_MIGRATION_CHANGED)) return null
+        return JSONObject()
+            .put("changed", prefs.getInt(KEY_CATEGORY_MIGRATION_CHANGED, 0))
+            .put("at", prefs.getLong(KEY_CATEGORY_MIGRATION_AT, 0))
     }
 
     private fun upgradeLegacy(db:SQLiteDatabase,oldVersion:Int,newVersion:Int) {
@@ -304,6 +362,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             kind TEXT NOT NULL, type TEXT NOT NULL CHECK(type IN ('ASSET', 'LIABILITY')))""")
         db.execSQL("""CREATE TABLE custom_categories (
             name TEXT NOT NULL, direction TEXT NOT NULL CHECK(direction IN ('EXPENSE', 'INCOME')),
+            parent TEXT,
             PRIMARY KEY(direction, name))""")
     }
 
@@ -317,6 +376,12 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
 
     @Synchronized
     fun ingest(capture: Capture, bill: ParsedBill, eventKey: String? = null, screenshot: ByteArray? = null, merchantIcon: ByteArray? = null, requireReview: Boolean = false, defaultCategory: String? = null): IngestResult {
+        // 识别器仍输出旧一级名，入库前统一换成新分类树，避免新账单继续写旧值。
+        val normalized = bill.copy(category = CategoryCatalog.normalizeLegacy(bill.direction, bill.category))
+        return ingestNormalized(capture, normalized, eventKey, screenshot, merchantIcon, requireReview, defaultCategory)
+    }
+
+    private fun ingestNormalized(capture: Capture, bill: ParsedBill, eventKey: String? = null, screenshot: ByteArray? = null, merchantIcon: ByteArray? = null, requireReview: Boolean = false, defaultCategory: String? = null): IngestResult {
         require(screenshot == null || screenshot.isNotEmpty() && screenshot.size <= 5 * 1024 * 1024) { "Invalid screenshot size" }
         require(merchantIcon == null || merchantIcon.isNotEmpty() && merchantIcon.size <= 128 * 1024) { "Invalid icon size" }
         val db = writableDatabase
@@ -1175,7 +1240,11 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         return ids
     }
 
-    companion object { const val UNDO_WINDOW_MS=6_000L }
+    companion object { const val UNDO_WINDOW_MS=6_000L
+        private const val PREFS_CATEGORY_MIGRATION = "ledger_category_migration"
+        private const val KEY_CATEGORY_MIGRATION_CHANGED = "changed"
+        private const val KEY_CATEGORY_MIGRATION_AT = "at"
+    }
 
     fun accounts(): List<LedgerAccount> = readableDatabase.query("accounts", null, null, null,
         null, null, "id ASC").use { cursor -> buildList { while (cursor.moveToNext()) add(readAccount(cursor)) } }
@@ -1237,16 +1306,23 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     }
 
     fun categoryNames(direction: Direction): List<String> {
-        val builtIn = if (direction == Direction.EXPENSE)
-            listOf("餐饮", "交通", "购物", "娱乐", "居住", "医疗", "教育", "服饰", "日用", "通讯", "人情", "其他")
-        else listOf("工资", "奖金", "礼物", "退款", "理财收益", "报销入账", "兼职外快", "其他收入")
-        return (builtIn + customCategories().filter { it.direction == direction }.map { it.name }).distinct()
+        val builtIn = CategoryCatalog.builtInNames(direction)
+        // 自定义一级存自身名称，自定义二级存“一级/二级”，与 records.category 的约定一致。
+        val custom = customCategories().filter { it.direction == direction }
+            .map { if (it.parent == null) it.name else "${it.parent}/${it.name}" }
+        return (builtIn + custom).distinct()
     }
+
+    /** 只含一级，用于自动入账默认类别等不应落到二级的配置。 */
+    fun topLevelCategoryNames(direction: Direction): List<String> =
+        (CategoryCatalog.topLevelNames(direction) +
+            customCategories().filter { it.direction == direction && it.parent == null }.map { it.name }).distinct()
 
     private fun withAutomaticCategory(bill: ParsedBill, defaultCategory: String?): ParsedBill {
         // 默认类别只补齐自动入账中的「其他」；删掉的自定义类别也不再使用。
-        return if (bill.direction == Direction.EXPENSE && bill.category == "其他" &&
-            defaultCategory != null && defaultCategory in categoryNames(Direction.EXPENSE))
+        // 分类已归一化，落库的兜底名是「其他支出」。
+        return if (bill.direction == Direction.EXPENSE && bill.category in setOf("其他", "其他支出") &&
+            defaultCategory != null && defaultCategory in topLevelCategoryNames(Direction.EXPENSE))
             bill.copy(category = defaultCategory) else bill
     }
 
@@ -1263,13 +1339,26 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
 
     fun customCategories(): List<CustomCategory> = readableDatabase.query("custom_categories", null,
         null, null, null, null, "direction ASC, rowid ASC").use { cursor -> buildList {
+        val parentIndex = cursor.getColumnIndexOrThrow("parent")
         while (cursor.moveToNext()) add(CustomCategory(cursor.getString(cursor.getColumnIndexOrThrow("name")),
-            Direction.valueOf(cursor.getString(cursor.getColumnIndexOrThrow("direction")))))
+            Direction.valueOf(cursor.getString(cursor.getColumnIndexOrThrow("direction"))),
+            if (cursor.isNull(parentIndex)) null else cursor.getString(parentIndex)))
     } }
 
     @Synchronized
     fun addCategory(category: CustomCategory): Boolean {
         category.validate()
+        if (category.parent != null) {
+            val customParents = customCategories()
+                .filter { it.direction == category.direction && it.parent == null }
+                .map { it.name }
+            require(CategoryCatalog.isTopLevel(category.direction, category.parent) || category.parent in customParents) {
+                "上级分类不存在"
+            }
+            require(category.name !in CategoryCatalog.childNames(category.direction, category.parent)) {
+                "分类已存在"
+            }
+        }
         return writableDatabase.insertWithOnConflict("custom_categories", null, categoryValues(category),
             SQLiteDatabase.CONFLICT_IGNORE) != -1L
     }
@@ -1277,8 +1366,20 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     @Synchronized fun deleteCategory(category: CustomCategory) {
         category.validate()
         // Past bills keep their original category text after removal from the picker.
-        writableDatabase.delete("custom_categories", "direction = ? AND name = ?",
-            arrayOf(category.direction.name, category.name))
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("custom_categories", "direction = ? AND name = ? AND COALESCE(parent,'') = COALESCE(?,'')",
+                arrayOf(category.direction.name, category.name, category.parent))
+            // 删除自定义一级时，其下自定义二级一并移出选择器；历史账单文本不变。
+            if (category.parent == null) {
+                db.delete("custom_categories", "direction = ? AND parent = ?",
+                    arrayOf(category.direction.name, category.name))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     @Synchronized
@@ -1345,7 +1446,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     }
 
     private fun categoryValues(category: CustomCategory) = ContentValues().apply {
-        put("name", category.name); put("direction", category.direction.name)
+        put("name", category.name); put("direction", category.direction.name); put("parent", category.parent)
     }
 
     private fun readAccount(cursor: Cursor) = LedgerAccount(
@@ -1367,7 +1468,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         put("uid", r.uid); put("source", r.capture.source.name); put("origin", r.capture.origin)
         put("raw_text", r.capture.text); put("received_at", r.capture.receivedAt)
         put("amount", r.bill.amountCents); put("direction", r.bill.direction?.name)
-        put("merchant", r.bill.merchant); put("category", r.bill.category)
+        put("merchant", r.bill.merchant); put("category", CategoryCatalog.normalizeLegacy(r.bill.direction, r.bill.category))
         put("occurred_at", r.bill.occurredAt); put("transaction_id", r.bill.transactionId)
         put("reliable", if (r.bill.reliable) 1 else 0); put("time_explicit", if (r.bill.timeExplicit) 1 else 0)
         put("state", r.state.name); put("reason", r.reason); put("duplicate_id", r.duplicateId)

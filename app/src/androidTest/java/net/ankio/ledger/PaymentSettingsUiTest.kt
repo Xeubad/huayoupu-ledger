@@ -40,14 +40,14 @@ class PaymentSettingsUiTest {
                 val web=WebUiProbe(scenario);web.ready();web.run("go('settings')")
                 web.run("""
                     document.querySelectorAll('[data-payment-default-category]').forEach((select,i)=>{
-                        select.value=['居住','日用'][i];select.dispatchEvent(new Event('change'));
+                        select.value=['居住','购物'][i];select.dispatchEvent(new Event('change'));
                     })
                 """.trimIndent())
                 assertEquals("居住",app.channels.defaultCategory(PaymentApps.WECHAT))
-                assertEquals("日用",app.channels.defaultCategory(PaymentApps.ALIPAY))
+                assertEquals("购物",app.channels.defaultCategory(PaymentApps.ALIPAY))
                 web.run("const select=document.querySelector('[data-payment-default-category]');select.value='';select.dispatchEvent(new Event('change'))")
                 assertNull(app.channels.defaultCategory(PaymentApps.WECHAT))
-                assertEquals("日用",app.channels.defaultCategory(PaymentApps.ALIPAY))
+                assertEquals("购物",app.channels.defaultCategory(PaymentApps.ALIPAY))
             }
         } finally {
             app.channels.setDefaultCategory(PaymentApps.WECHAT,beforeWechat)

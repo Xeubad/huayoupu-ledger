@@ -356,7 +356,7 @@ class ResultAccountPopupTest {
                 assertFalse("Category icons must differ", foodGlyph.sameAs(transportGlyph))
                 panel.findViewWithTag<View>("category-option:交通").performClick()
                 assertTrue(banner!!.diagnostics().getBoolean("categoryPanelOpen"))
-                assertEquals("其他",app.store.get(record.id)!!.bill.category)
+                assertEquals("其他支出",app.store.get(record.id)!!.bill.category)
             }
             SystemClock.sleep(5_200)
             assertTrue("Category confirmation panel must not expire",banner!!.diagnostics().getBoolean("categoryPanelOpen"))

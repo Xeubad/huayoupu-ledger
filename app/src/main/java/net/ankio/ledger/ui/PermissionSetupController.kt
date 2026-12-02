@@ -62,7 +62,7 @@ internal class PermissionSetupController(private val activity:MainActivity,
     }
     fun selectCategory(category:String) {
         if (!active || !automatic || pendingPackage==null || kind=="done") return
-        if (category.isEmpty() || category in app.store.categoryNames(net.ankio.ledger.core.Direction.EXPENSE))
+        if (category.isEmpty() || category in app.store.topLevelCategoryNames(net.ankio.ledger.core.Direction.EXPENSE))
             pendingCategory=category.ifEmpty { null }
     }
     fun cancel() { channel=null;kind="";message="";pendingPackage=null;pendingCategory=null;focusStep=null;activity.showSetup(JSONObject().put("kind","closed")) }
@@ -99,7 +99,7 @@ internal class PermissionSetupController(private val activity:MainActivity,
             .put("message",message.ifBlank { if(next=="connection")"已授权，服务连接中，请稍候" else "" }).put("enableAfter",enableAfter).put("automatic",automatic)
             .put("target",if(automatic)target?.plus("自动记账")?:"支付自动识别" else "摇一摇识别")
             .put("categoryOptions",if(automatic && pendingPackage!=null && stage=="review")
-                JSONArray(app.store.categoryNames(net.ankio.ledger.core.Direction.EXPENSE)) else JSONObject.NULL)
+                JSONArray(app.store.topLevelCategoryNames(net.ankio.ledger.core.Direction.EXPENSE)) else JSONObject.NULL)
             .put("defaultCategory",pendingCategory?:JSONObject.NULL)
             .put("permitted",app.channels.permitted(ChannelSettings.Channel.OCR))
             .put("batteryExempt",batteryExempt()))
@@ -120,7 +120,7 @@ internal class PermissionSetupController(private val activity:MainActivity,
             }
             // 完成授权和启动后才保存选择，取消引导不改已有设置。
             pendingPackage?.let { pkg ->
-                app.channels.setDefaultCategory(pkg,pendingCategory?.takeIf { it in app.store.categoryNames(net.ankio.ledger.core.Direction.EXPENSE) })
+                app.channels.setDefaultCategory(pkg,pendingCategory?.takeIf { it in app.store.topLevelCategoryNames(net.ankio.ledger.core.Direction.EXPENSE) })
             }
             net.ankio.ledger.capture.ScreenCaptureService.current?.checkPaymentPages()
         } else if(enableAfter) activity.setupEnableChannel(ChannelSettings.Channel.OCR)
