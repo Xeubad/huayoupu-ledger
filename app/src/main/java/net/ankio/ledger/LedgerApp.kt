@@ -8,15 +8,15 @@ import net.ankio.ledger.capture.ChannelSettings
 import net.ankio.ledger.ocr.RecognitionSession
 import net.ankio.ledger.ocr.OcrClient
 import net.ankio.ledger.capture.ImageImporter
-import net.ankio.ledger.ui.ShareTargets
+import androidx.core.content.pm.ShortcutManagerCompat
 import net.ankio.ledger.data.*
 
 class LedgerApp : Application() {
     override fun onCreate() {
         super.onCreate()
         recognitionSession
-        // 每次启动幂等发布分享目标，系统据此把「花有谱识别」放进分享面板顶部候选
-        ShareTargets.publish(this)
+        // 清理 0.5.119/0.5.120 发布过的分享快捷方式，避免撤掉入口后仍留在分享面板
+        runCatching { ShortcutManagerCompat.removeAllDynamicShortcuts(this) }
         getSystemService(android.app.NotificationManager::class.java).apply {
             // Remove the previous version's runtime/result channels during upgrade.
             listOf("shake_ledger","capture_repair","capture_feedback").forEach(::deleteNotificationChannel)
