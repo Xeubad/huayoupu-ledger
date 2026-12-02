@@ -42,8 +42,11 @@ internal class ResultPicker(private val context:Context) {
         animate(bar.parent)
         val options=LinearLayout(context).apply {orientation=LinearLayout.VERTICAL;background=colors.background(colors.surface,18)}
         val list=MintScrollFrame(context).apply {viewport.addView(options);viewport.tag="${kind.tag}-menu-scroll"}
+        var pending=selected
+        lateinit var panel:LinearLayout
+        val rows=mutableListOf<Pair<View,Option>>()
         for(option in choices) {
-            val chosen=option.value==selected
+            val chosen=option.value==pending
             val button=LinearLayout(context).apply {
                 orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;isSelected=chosen
                 minimumHeight=colors.dp(if(kind==Kind.ACCOUNT)40 else 48)
@@ -54,32 +57,64 @@ internal class ResultPicker(private val context:Context) {
                 tag="${kind.tag}-option:${option.name}"
                 setOnClickListener {
                     // 同一张卡片可能关闭后重开，旧选项不能作用于新一轮选择。
-                    if(menu!==list)return@setOnClickListener
-                    val problem=choose(option.value)
-                    if(menu===list) {
-                        if(problem==null)close() else announceForAccessibility(problem)
+                    if(menu!==panel)return@setOnClickListener
+                    if(kind==Kind.CATEGORY) {
+                        pending=option.value
+                        rows.forEach {(row,item) ->
+                            val isChosen=item.value==pending
+                            row.isSelected=isChosen
+                            row.background=colors.ripple(if(isChosen)android.graphics.drawable.InsetDrawable(colors.background(if(colors.dark)0xff36594f.toInt() else 0xffe4f6ef.toInt(),12),0,colors.dp(2),0,colors.dp(2)) else null)
+                            row.findViewWithTag<TextView>("${kind.tag}-name:${item.name}")?.setTypeface(null,if(isChosen)android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+                            row.findViewWithTag<View>("${kind.tag}-selected")?.background=if(isChosen)colors.symbol("check") else null
+                        }
+                    } else {
+                        val problem=choose(option.value)
+                        if(menu===panel) {
+                            if(problem==null)close() else announceForAccessibility(problem)
+                        }
                     }
                 }
             }
-            option.icon?.let {icon ->
+            if (kind == Kind.CATEGORY) {
+                val icon = android.widget.ImageView(context).apply {
+                    setImageDrawable(colors.categoryPictogram(context, option.name))
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    tag = "category-icon"
+                }
+                button.addView(icon, LinearLayout.LayoutParams(colors.dp(20), colors.dp(20)).apply { marginEnd = colors.dp(8) })
+            } else option.icon?.let {icon ->
                 button.addView(colors.accountGlyph(icon),LinearLayout.LayoutParams(colors.dp(18),colors.dp(18)).apply {rightMargin=colors.dp(6)})
             }
             val labels=LinearLayout(context).apply {orientation=LinearLayout.VERTICAL;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS}
             labels.addView(colors.text(option.name,13,chosen).apply {includeFontPadding=false;setSingleLine();ellipsize=android.text.TextUtils.TruncateAt.MIDDLE;tag="${kind.tag}-name:${option.name}"})
             button.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
-            button.addView(View(context).apply {background=if(chosen)colors.symbol("check") else null;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},
+            button.addView(View(context).apply {background=if(chosen)colors.symbol("check") else null;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO;tag="${kind.tag}-selected"},
                 LinearLayout.LayoutParams(colors.dp(16),colors.dp(16)).apply {leftMargin=colors.dp(8)})
             options.addView(button,LinearLayout.LayoutParams(-1,-2))
+            rows+=button to option
         }
         emptyHint?.let {options.addView(colors.text(it,14).apply {setTextColor(colors.secondary)})}
         val maxHeight=(context.resources.displayMetrics.heightPixels-colors.dp(360)).coerceAtLeast(colors.dp(80)).coerceAtMost(colors.dp(124))
         options.measure(View.MeasureSpec.makeMeasureSpec((bar.width-bar.paddingLeft-bar.paddingRight).coerceAtLeast(colors.dp(180)),View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED))
-        target.addView(list,LinearLayout.LayoutParams(-1,options.measuredHeight.coerceAtMost(maxHeight)))
-        menu=list;showing=kind;onClose=closed;trigger=anchor
+        panel=LinearLayout(context).apply {orientation=LinearLayout.VERTICAL}
+        panel.addView(list,LinearLayout.LayoutParams(-1,options.measuredHeight.coerceAtMost(maxHeight)))
+        if(kind==Kind.CATEGORY) {
+            panel.addView(colors.action("确认").apply {
+                tag="category-confirm"
+                setOnClickListener {
+                    if(menu!==panel)return@setOnClickListener
+                    val chooseProblem=choose(pending)
+                    if(menu===panel) {if(chooseProblem==null)close(force=true) else announceForAccessibility(chooseProblem)}
+                }
+            },LinearLayout.LayoutParams(-1,colors.dp(48)).apply {topMargin=colors.dp(4)})
+        }
+        target.addView(panel,LinearLayout.LayoutParams(-1,-2))
+        menu=panel;showing=kind;onClose=closed;trigger=anchor
         return true
     }
-    fun close(notify:Boolean=true) {
+    fun close(notify:Boolean=true,force:Boolean=false) {
         val list=menu ?: return
+        if(notify && showing==Kind.CATEGORY && !force)return
         val callback=onClose
         val anchor=trigger
         val restoreFocus=notify && list.hasFocus()

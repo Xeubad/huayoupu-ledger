@@ -112,6 +112,7 @@ class RecognitionBanner(private val service:Context) {
         hide?.let(handler::removeCallbacks);hide=null;resultDeadline=Long.MAX_VALUE
     }
     private fun dismissResultAction() {
+        if(picker.showing==ResultPicker.Kind.CATEGORY)return
         if(picker.showing!=null)picker.close() else removeNow()
     }
     private fun showResult(record:LedgerRecord,token:Int) {
@@ -208,7 +209,7 @@ class RecognitionBanner(private val service:Context) {
                 setCompoundDrawablesRelative(null,null,chevron,null);compoundDrawablePadding=colors.dp(4)
                 setCategoryLabel(record.bill.category)
                 setOnClickListener {if(current()) {
-                    if(picker.showing==ResultPicker.Kind.CATEGORY)picker.close() else showCategoryPanel(record.id,record.uid)
+                    if(picker.showing!=ResultPicker.Kind.CATEGORY)showCategoryPanel(record.id,record.uid)
                 }}
             }
             merchant.addView(categoryButton,LinearLayout.LayoutParams(-2,colors.dp(48)).apply {marginStart=colors.dp(8)})
@@ -226,7 +227,7 @@ class RecognitionBanner(private val service:Context) {
             setCompoundDrawables(left,null,right,null)
             compoundDrawablePadding=colors.dp(6);tag="result-account"
             contentDescription="当前扣款账户，$name，点击更换"
-            text=name; setOnClickListener {if(current()) {if(picker.showing==ResultPicker.Kind.ACCOUNT)picker.close() else showAccountPanel(record.id,record.uid)}}
+            text=name; setOnClickListener {if(current() && picker.showing!=ResultPicker.Kind.CATEGORY) {if(picker.showing==ResultPicker.Kind.ACCOUNT)picker.close() else showAccountPanel(record.id,record.uid)}}
             // Bring the two visual rows closer without overlapping their 48dp hit regions.
             setTextColor(colors.ink);background=android.graphics.drawable.InsetDrawable(colors.background(if(colors.dark)0xff2c3632.toInt() else 0xfff2f6f7.toInt(),16),0,colors.dp(4),0,colors.dp(4));setPadding(colors.dp(8),0,colors.dp(8),0)
         }
@@ -259,6 +260,10 @@ class RecognitionBanner(private val service:Context) {
     }
     private fun TextView.setCategoryLabel(category:String) {
         text=category;contentDescription="当前类别，$category，点击更换"
+        val colors = ResultColors(context)
+        val size = colors.dp(16)
+        val icon = colors.categoryPictogram(context, category).apply { setBounds(0, 0, size, size) }
+        setCompoundDrawablesRelative(icon, null, compoundDrawablesRelative[2], null)
     }
     private fun LinearLayout.showPickerError(problem:String?) {
         findViewWithTag<TextView>("result-error")?.apply {

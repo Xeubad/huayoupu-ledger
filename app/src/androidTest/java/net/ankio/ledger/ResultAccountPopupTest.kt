@@ -339,9 +339,35 @@ class ResultAccountPopupTest {
             instrumentation.runOnMainSync {
                 val root=resultRoot(banner!!)
                 assertTrue(root.findViewWithTag<View>("result-category").performClick())
+            }
+            waitFor {banner!!.diagnostics().getBoolean("categoryPanelOpen") && panelRoot(banner!!).findViewWithTag<View>("category-confirm")!=null && visualReady(panelRoot(banner!!).findViewWithTag<View>("category-confirm")!!)}
+            val panel=panelRoot(banner!!)
+            val screenshot=automation.takeScreenshot()!!
+            try {app.openFileOutput("category-result-expanded.png",0).use {screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)}}
+            finally {screenshot.recycle()}
+            instrumentation.runOnMainSync {
+                assertNotNull(panel.findViewWithTag<View>("category-confirm"))
+                val foodIcon = panel.findViewWithTag<View>("category-option:餐饮")
+                    .findViewWithTag<android.widget.ImageView>("category-icon").drawable
+                val transportIcon = panel.findViewWithTag<View>("category-option:交通")
+                    .findViewWithTag<android.widget.ImageView>("category-icon").drawable
+                val foodGlyph = (foodIcon as android.graphics.drawable.BitmapDrawable).bitmap
+                val transportGlyph = (transportIcon as android.graphics.drawable.BitmapDrawable).bitmap
+                assertFalse("Category icons must differ", foodGlyph.sameAs(transportGlyph))
+                panel.findViewWithTag<View>("category-option:交通").performClick()
                 assertTrue(banner!!.diagnostics().getBoolean("categoryPanelOpen"))
-                assertTrue(root.findViewWithTag<View>("category-option:交通").performClick())
-                assertFalse(banner!!.diagnostics().getBoolean("categoryPanelOpen"))
+                assertEquals("其他",app.store.get(record.id)!!.bill.category)
+            }
+            SystemClock.sleep(5_200)
+            assertTrue("Category confirmation panel must not expire",banner!!.diagnostics().getBoolean("categoryPanelOpen"))
+            val keyAt=SystemClock.uptimeMillis()
+            automation.injectInputEvent(KeyEvent(keyAt,keyAt,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK,0),true)
+            automation.injectInputEvent(KeyEvent(keyAt,SystemClock.uptimeMillis(),KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK,0),true)
+            assertTrue("Back must not dismiss category confirmation: ${banner!!.diagnostics()}",banner!!.diagnostics().getBoolean("categoryPanelOpen"))
+            instrumentation.runOnMainSync {panel.findViewWithTag<View>("category-confirm").performClick()}
+            waitFor { !banner!!.diagnostics().getBoolean("categoryPanelOpen") }
+            instrumentation.runOnMainSync {
+                val root=resultRoot(banner!!)
                 assertEquals("交通",root.findViewWithTag<android.widget.TextView>("result-category").text.toString())
             }
             assertEquals(record.copy(bill=record.bill.copy(category="交通")),app.store.get(record.id))
