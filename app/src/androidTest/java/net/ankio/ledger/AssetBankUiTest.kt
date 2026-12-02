@@ -8,6 +8,8 @@ import net.ankio.ledger.ui.MainActivity
 import net.ankio.ledger.core.*
 import net.ankio.ledger.data.LedgerRecord
 import org.junit.Assert.*
+import java.time.LocalDate
+import java.time.ZoneId
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -95,17 +97,30 @@ class AssetBankUiTest {
     @Test fun directionPrecedesCurrencyInEditorAndLedger() {
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
         val now=System.currentTimeMillis()
-        val record=app.store.saveEdited(LedgerRecord(capture=Capture(Source.MANUAL,"manual","",now),
-            bill=ParsedBill(2250,Direction.EXPENSE,"符号测试057","餐饮",now,null,true,"",true),state=RecordState.POSTED))
+        val date=LocalDate.now()
+        val time=date.atTime(12,0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val record=app.store.saveEdited(LedgerRecord(capture=Capture(Source.MANUAL,"manual","",time),
+            bill=ParsedBill(2250,Direction.EXPENSE,"符号测试057","餐饮",time,null,true,"",true),state=RecordState.POSTED))
         try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val web=WebUiProbe(scenario);web.ready();web.run("newDraft();updateAmountSign()")
             assertEquals("− ¥",web.text("document.querySelector('#amount-sign').textContent"))
             web.run("go('ledger');query='符号测试057';month=localMonth(Date.now());filter='expense';viewKey='';refresh()")
             assertEquals("− ¥ 22.5",web.text("document.querySelector('.entry-amount').textContent"))
-            web.run("showCategoryDetails('餐饮','expense')")
+            web.run("""
+                document.querySelector('#ledger [aria-label=统计]').click();
+                document.querySelector('#stats-period [data-period=month]').click();
+                document.querySelector('#stats-range').click();
+                document.querySelector('#stats-pick-date').value='${date}';
+                document.querySelector('#stats-pick-apply').click();
+                document.querySelector('#stats-type [data-type=expense]').click();
+                document.querySelector('#ranking [data-ranking-category="餐饮"]').click();
+            """.trimIndent())
+            web.await("document.querySelector('#sheet').open && document.querySelector('[data-category-record=\"${record.id}\"] strong')")
             assertEquals("− ¥ 22.5",web.text("document.querySelector('[data-category-record=\"${record.id}\"] strong').textContent"))
             app.store.saveEdited(record.copy(bill=record.bill.copy(direction=Direction.INCOME)));app.changed()
-            web.run("closeSheet();filter='income';viewKey='';refresh()")
+            web.run("closeSheet();document.querySelector('#stats-type [data-type=income]').click()")
+            web.await("document.querySelector('#stats-total').textContent.includes('22.5')")
+            web.run("go('ledger');filter='income';query='符号测试057';month=localMonth(Date.now());viewKey='';refresh()")
             assertEquals("+ ¥ 22.5",web.text("document.querySelector('.entry-amount').textContent"))
         } } finally { app.store.delete(record.id);app.changed() }
     }

@@ -1,0 +1,108 @@
+#stats .stats-period{margin:0 0 10px}
+.stats-range-controls{display:flex;justify-content:center;align-items:center;gap:6px;margin:0 0 12px}
+.stats-range-controls button{min-height:44px;min-width:44px;border-radius:12px;background:#e6f0eb;color:#315d50;padding:8px;font:inherit}
+.stats-range-controls button:disabled{opacity:.45}
+#stats-range{min-width:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#stats-range i{font-size:.7em;margin-left:6px}
+#stats .stats-controls{display:flex;justify-content:flex-end;margin-bottom:10px}
+#stats #stats-type{margin:0 0 12px;padding:4px}
+#stats #stats-type button{min-width:0;min-height:48px;padding:6px;overflow-wrap:anywhere}
+#stats #stats-type strong{display:block;font-size:.95em;font-variant-numeric:tabular-nums}
+#stats-compare-range{margin:6px 0 0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.stats-pick-fields{display:grid;gap:12px}
+.stats-pick-fields>label{display:grid;gap:6px}
+.stats-pick-fields input{width:100%;min-width:0}
+#stats-pick-error{color:#a23246}
+.stats-trend{margin-top:14px;padding:16px}
+.stats-trend-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.stats-trend h2{margin:0;font-size:1rem}
+.stats-trend-types{display:flex;flex-wrap:wrap;gap:2px;padding:3px;border-radius:16px;background:#f1f5f3}
+.stats-trend-types button{min-height:44px;padding:4px 10px;border-radius:13px;background:none;color:#566079;font:inherit;font-size:.78em}
+.stats-trend-types button[aria-pressed=true]{background:#fff;color:#226d4c;font-weight:700;box-shadow:0 1px 4px #10142114}
+.stats-trend-types button:focus-visible{outline:2px solid #226d4c;outline-offset:-2px}
+/* 零线画在滚动容器上而不是每根柱里，柱子之间才不会出现断口；高度按 112px 绘图区换算。 */
+.stats-trend-points{display:flex;overflow-x:auto;padding:4px 0 8px;gap:0;background:linear-gradient(to top,transparent calc(27px + var(--zero-px,0px)),#60796b calc(27px + var(--zero-px,0px)),#60796b calc(29px + var(--zero-px,0px)),transparent calc(29px + var(--zero-px,0px)))}
+.stats-trend-point{flex:1 0 46px;display:grid;gap:6px;min-width:0;padding:4px 0;border-radius:6px;background:none;color:var(--ink);font:inherit;font-size:.72rem;text-align:center;transition:background-color .15s ease,transform .15s ease}
+.stats-trend-point:hover,.stats-trend-point:active{background:#e6f0eb}
+.stats-trend-point:active{transform:scale(.97)}
+.stats-trend-point:focus-visible{outline:2px solid #226d4c;outline-offset:-2px;background:#e6f0eb}
+/* WebView 的按钮网格不一定拉伸子元素，直接给百分比柱形的容器指定高度。 */
+.stats-plot{position:relative;display:block;height:112px;background-image:linear-gradient(90deg,#f1f4f8 1px,transparent 1px);background-size:calc(100% / 7) 100%}
+.stats-plot i{position:absolute;left:calc(50% - 6px);bottom:var(--bottom,0%);height:var(--size);width:12px;border-radius:4px 4px 0 0;background:#00846d}
+.stats-plot i.negative{border-radius:4px 4px 0 0;background:#a44a2c}
+.stats-trend-values{margin-top:10px}
+.stats-trend-values table{width:100%;text-align:left;font-variant-numeric:tabular-nums}
+.stats-trend-values td:last-child,.stats-trend-values th:last-child{text-align:right}
+.stats-range-controls button[hidden],#stats [hidden]{display:none}
+
+/* 环图与引线使用同一坐标系等比缩放，图例换行不影响引线落点。 */
+#stats .stats-chart:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.stats-donut-stage{position:relative;width:100%;max-width:360px;margin-inline:auto}
+.stats-donut-stage::before{content:'';display:block;padding-top:55.5556%}
+/* 用四边定位而非 inset，兼容较旧的 Android WebView。 */
+#stats .stats-donut-stage .donut{position:absolute;top:6%;right:25.5556%;bottom:6%;left:25.5556%;width:auto;height:auto}
+#stats .stats-donut-stage .donut::before{top:18.75%;right:18.75%;bottom:18.75%;left:18.75%}
+#donut-labels{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none}
+#donut-labels polyline{fill:none;stroke-width:1.5}
+#donut-labels text{fill:var(--ink);font-size:12px}
+#donut-labels tspan{fill:#566079}
+#stats .stats-chart .legend{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;max-width:none;margin:0}
+#stats .stats-chart .legend-row>span:nth-child(2){max-width:none}
+.large-text #stats .stats-chart .legend{grid-template-columns:1fr}
+.large-text #donut-labels{display:none}
+
+/* 概览三栏：支出、收入、结余并排，用竖分隔线代替分段按钮的滑块。 */
+#stats #stats-type{display:grid;grid-template-columns:repeat(3,1fr);gap:0;margin:0 0 12px;padding:0;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 6px 18px #1014210a}
+#stats #stats-type button{position:relative;min-height:72px;padding:12px 6px;border-radius:0;background:none;color:#818ba0;font:inherit;font-size:.78rem;line-height:1.4}
+#stats #stats-type button+button::before{content:'';position:absolute;left:0;top:22%;bottom:22%;border-left:1px solid #e6edf2}
+#stats #stats-type button.active{background:none;color:#101421}
+#stats #stats-type button.active strong{font-weight:700}
+#stats #stats-type button:nth-child(1).active strong{color:#00846d}
+#stats #stats-type button:nth-child(2).active strong{color:#c2703a}
+#stats #stats-type button:nth-child(3).active strong{color:#315d50}
+#stats #stats-type strong{display:block;font-size:1.05rem;margin-top:3px;white-space:nowrap}
+
+/* 分类排行：名称与占比一行，进度条与笔数一行。 */
+.ranking-info{width:100%}
+.ranking-line{display:flex;align-items:baseline;gap:8px;min-width:0}
+.ranking-line .category-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ranking-line .percentage{margin-left:auto;color:#818ba0;font-size:.78rem}
+.ranking-scale{display:flex;align-items:center;gap:8px;margin-top:6px}
+.ranking-bar{flex:1;height:6px;border-radius:3px;background:#e9eef5;overflow:hidden}
+.ranking-bar i{display:block;height:100%;border-radius:3px;background:#00846d}
+.ranking-meta{flex:0 0 auto;color:#818ba0;font-size:.72rem}
+
+/* 趋势：浅色竖网格衬托柱形，选中项用胶囊提示，轴标签按刻度稀疏显示。 */
+.stats-plot{background-image:linear-gradient(90deg,#f1f4f8 1px,transparent 1px);background-size:calc(100% / 7) 100%}
+.stats-trend-label{display:block;min-height:1.2em;color:#818ba0;font-size:.66rem;white-space:nowrap}
+.stats-trend-picked{display:block;width:fit-content;margin:0 auto 10px;padding:7px 14px;border-radius:999px;background:#f4f7f5;border:1px solid #e2ebe6;color:#315d50;font:inherit;font-size:.78rem}
+.stats-trend-picked b{font-weight:600;color:#00846d;margin-left:6px}
+.stats-trend-picked i{font-style:normal;margin-left:6px;color:#9aa7b5}
+.stats-trend-point.picked{background:#e6f0eb}
+.stats-trend-point.picked .stats-plot i{box-shadow:0 0 0 2px #fff,0 0 0 3px #00846d}
+
+/* 单笔排行：名次、图标、名称与副标题、金额。 */
+.stats-top{display:grid;gap:2px;padding:6px}
+.stats-top-row{display:flex;align-items:center;gap:10px;width:100%;min-height:64px;padding:8px 6px;border-radius:10px;background:none;color:var(--ink);font:inherit;text-align:left}
+.stats-top-row:hover,.stats-top-row:active{background:#f2f7f5}
+.stats-top-rank{flex:0 0 18px;text-align:center;color:#9aa7b5;font-size:.78rem;font-variant-numeric:tabular-nums}
+.stats-top-info{flex:1;min-width:0;display:grid;gap:3px}
+.stats-top-info small{color:#818ba0;font-size:.74rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stats-top .category-amount{color:#00846d;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
+
+/* 账单汇总：总计、均值和每个区间并排收支，金额右对齐便于纵向比较。 */
+.stats-summary{padding:10px 12px;overflow-x:auto}
+.stats-summary-table{width:100%;border-collapse:collapse;font-size:.8rem;font-variant-numeric:tabular-nums}
+.stats-summary-table th,.stats-summary-table td{padding:9px 4px;text-align:right;white-space:nowrap}
+.stats-summary-table thead th{border-bottom:1px solid #eef2f7;color:#818ba0;font-weight:500}
+.stats-summary-table th:first-child,.stats-summary-table td:first-child{text-align:left;color:#5d6b7f}
+.stats-summary-table tbody tr+tr th,.stats-summary-table tbody tr+tr td{border-top:1px solid #f4f7fa}
+.stats-summary-table td:nth-child(2){color:#00846d}
+.stats-summary-table td:nth-child(3){color:#c2703a}
+.stats-summary-table td:nth-child(4){color:#315d50}
+.stats-summary-table .negative{color:#a44a2c}
+.stats-summary-table .summary-total th,.stats-summary-table .summary-total td{font-weight:700;color:#101421}
+.stats-summary-table .summary-total td:nth-child(2){color:#00846d}
+.stats-summary-table .summary-total td:nth-child(3){color:#c2703a}
+.stats-summary-table .summary-total td:nth-child(4){color:#315d50}
+.stats-summary-table .summary-average th,.stats-summary-table .summary-average td{color:#818ba0}

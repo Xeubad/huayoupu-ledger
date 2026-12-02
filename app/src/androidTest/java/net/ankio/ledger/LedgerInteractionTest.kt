@@ -71,7 +71,7 @@ class LedgerInteractionTest {
 
     @Test fun categoryRankingOpensOnlyMatchingMonthDirectionAndCategory() {
         val ids=mutableListOf<Long>()
-        fun at(month:Int)=java.time.LocalDate.of(2037,month,5).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        fun at(month:Int)=java.time.LocalDate.of(2009,month,5).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
         try {
             for((name,category,direction,time) in listOf(
                 arrayOf("本月餐饮","餐饮",Direction.EXPENSE,at(2)),arrayOf("本月交通","交通",Direction.EXPENSE,at(2)),
@@ -82,7 +82,16 @@ class LedgerInteractionTest {
             };app.changed()
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val web=WebUiProbe(scenario);web.ready()
-                web.run("month='2037-02';statsType='expense';rankingType='expense';viewKey='';refresh();go('stats')")
+                web.run("""
+                    document.querySelector('#ledger [aria-label=统计]').click();
+                    document.querySelector('#stats-period [data-period=month]').click();
+                    document.querySelector('#stats-range').click();
+                    document.querySelector('#stats-pick-date').value='2009-02-05';
+                    document.querySelector('#stats-pick-apply').click();
+                    document.querySelector('#stats-type [data-type=expense]').click();
+                """.trimIndent())
+                web.await("document.querySelector('#stats-month').textContent==='2009-02-01 至 2009-02-28'")
+                // 确认分类排行使用新统计页的实际日期范围和收支控件。
                 web.run("Array.from(document.querySelectorAll('#ranking .ranking-row')).find(e=>e.textContent.includes('餐饮')).click()")
                 web.await("document.querySelector('#sheet').open")
                 assertEquals(ids[0].toString(),web.text("Array.from(document.querySelectorAll('#sheet [data-category-record]')).map(e=>e.dataset.categoryRecord).join(',')"))

@@ -15,6 +15,7 @@
   <link href="monthly-budget.css" rel="stylesheet"/>
   <link href="bill-labels.css" rel="stylesheet"/>
   <link href="bill-report.css" rel="stylesheet"/>
+  <link href="statistics.css" rel="stylesheet"/>
   <link href="ui-pickers.css" rel="stylesheet"/>
   <link href="ui-scroll.css" rel="stylesheet"/>
   <link href="account-experience.css" rel="stylesheet"/>
@@ -495,27 +496,24 @@
        用数据看见更好的自己
       </div>
      </div>
-     <div class="header-actions">
-      <button aria-label="选择统计月份" class="month" onclick="chooseStatsMonth()">
-       <span id="stats-month">
-       </span>
-       <i aria-hidden="true" class="fa-solid fa-chevron-down">
-       </i>
-      </button>
-     </div>
     </header>
-    <div class="stats-controls"><div class="segmented" id="stats-type">
-     <button class="active" data-type="expense">
-      支出
-     </button>
-     <button data-type="income">
-      收入
-     </button>
-     <button data-type="all">
-      全部
-     </button>
+    <div class="segmented stats-period" id="stats-period" role="group" aria-label="统计周期">
+     <button type="button" data-period="week">周</button>
+     <button type="button" data-period="month" class="active" aria-pressed="true">月</button>
+     <button type="button" data-period="year">年</button>
+     <button type="button" data-period="custom">自定义</button>
     </div>
-    <details id="stats-reimbursement" class="stats-reimbursement"><summary aria-label="统计报销筛选"><span id="stats-reimbursement-value">报销：全部</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary><div class="stats-reimbursement-options" role="group" aria-label="统计报销筛选"><button type="button" data-reimbursement="" aria-pressed="true">全部账单<i class="fa-solid fa-check" aria-hidden="true"></i></button><button type="button" data-reimbursement="required" aria-pressed="false">需要报销<i class="fa-solid fa-check" aria-hidden="true"></i></button><button type="button" data-reimbursement="notRequired" aria-pressed="false">不需要报销<i class="fa-solid fa-check" aria-hidden="true"></i></button></div></details></div>
+    <div class="stats-range-controls">
+     <button type="button" id="stats-prev" aria-label="上一周期"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></button>
+     <button type="button" id="stats-range" aria-label="选择统计日期"><span id="stats-month"></span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></button>
+     <button type="button" id="stats-next" aria-label="下一周期"><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>
+    </div>
+    <div class="stats-controls"><details id="stats-reimbursement" class="stats-reimbursement"><summary aria-label="统计报销筛选"><span id="stats-reimbursement-value">报销：全部</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary><div class="stats-reimbursement-options" role="group" aria-label="统计报销筛选"><button type="button" data-reimbursement="" aria-pressed="true">全部账单<i class="fa-solid fa-check" aria-hidden="true"></i></button><button type="button" data-reimbursement="required" aria-pressed="false">需要报销<i class="fa-solid fa-check" aria-hidden="true"></i></button><button type="button" data-reimbursement="notRequired" aria-pressed="false">不需要报销<i class="fa-solid fa-check" aria-hidden="true"></i></button></div></details></div>
+    <div class="segmented" id="stats-type" role="group" aria-label="统计指标">
+     <button type="button" class="active" data-type="expense">支出<strong id="stats-expense">—</strong></button>
+     <button type="button" data-type="income">收入<strong id="stats-income">—</strong></button>
+     <button type="button" data-type="balance">结余<strong id="stats-balance">—</strong></button>
+    </div>
     <section class="card analysis-card">
      <div class="muted" id="analysis-label">
       本月支出总计
@@ -525,39 +523,47 @@
      </div>
      <div class="change" id="stats-change">
      </div>
+     <p class="muted small" id="stats-compare-range" hidden></p>
      <div class="chart-area stats-chart">
-      <div class="donut" id="donut">
-       <div class="donut-center">
-        <span id="stats-label">
-         总支出
-        </span>
-        <strong id="stats-total">
-         ¥ 0.00
-        </strong>
-        <small id="stats-count">
-         共 0 笔
-        </small>
+      <div class="stats-donut-stage">
+       <div class="donut" id="donut">
+        <div class="donut-center">
+         <span id="stats-label">
+          总支出
+         </span>
+         <strong id="stats-total">
+          ¥ 0.00
+         </strong>
+         <small id="stats-count">
+          共 0 笔
+         </small>
+        </div>
        </div>
+       <svg id="donut-labels" viewBox="0 0 360 200" aria-hidden="true" focusable="false"></svg>
       </div>
       <div class="legend" id="chart-labels">
       </div>
      </div>
     </section>
-    <div class="category-heading ranking-heading">
-     <span>
-      分类明细
-     </span>
-     <div class="segmented" id="ranking-type">
-      <button class="active" data-type="expense">
-       支出
-      </button>
-      <button data-type="income">
-       收入
-      </button>
-     </div>
-    </div>
+    <div class="category-heading ranking-heading" id="stats-ranking-heading">分类明细</div>
     <div class="card categories ranking" id="ranking">
     </div>
+    <div class="category-heading" id="stats-top-heading">单笔排行</div>
+    <div class="card stats-top" id="stats-top">
+    </div>
+    <section class="card stats-trend" id="stats-trend" aria-label="金额趋势">
+     <div class="stats-trend-header">
+      <h2 id="stats-trend-title">支出趋势</h2>
+      <div class="stats-trend-types" role="group" aria-label="趋势指标">
+       <button type="button" data-trend-type="expense" aria-pressed="true">支出</button>
+       <button type="button" data-trend-type="income" aria-pressed="false">收入</button>
+       <button type="button" data-trend-type="balance" aria-pressed="false">结余</button>
+      </div>
+     </div>
+     <div id="stats-trend-content"></div>
+    </section>
+    <div class="category-heading" id="stats-summary-heading">账单汇总</div>
+    <section class="card stats-summary" id="stats-summary" aria-label="账单汇总"></section>
     <nav aria-label="主导航" class="bottom-nav">
      <button aria-label="首页" class="nav-item" onclick="go('ledger')">
       <i aria-hidden="true" class="fa-solid fa-house">
@@ -711,6 +717,7 @@
    <script src="ui-scroll.js"></script>
    <script src="account-experience.js"></script>
    <script src="record-experience.js"></script>
+   <script src="statistics.js"></script>
    <script src="app.js">
   </script>
   <script src="permission.js"></script>

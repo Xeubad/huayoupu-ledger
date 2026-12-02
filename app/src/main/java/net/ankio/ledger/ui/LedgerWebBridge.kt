@@ -293,6 +293,25 @@ class LedgerWebBridge(private val activity: MainActivity) {
     } catch(_:Exception) { failure("明细读取失败，请重试").toString() }
 
     @JavascriptInterface
+    fun statisticsRange(from: String, through: String, monthly: Boolean, reimbursement: String): String = try {
+        synchronized(app.store) {
+            JSONObject().put("ok", true)
+                .put("summary", LedgerReadView(app.store).statistics(from, through, monthly, reimbursement)).toString()
+        }
+    } catch (_: Exception) { failure("统计读取失败，请重试").toString() }
+
+    @JavascriptInterface
+    fun statisticsRangeRecords(from: String, through: String, direction: String, category: String, beforeAt: Long, beforeId: Long, reimbursement: String): String = try {
+        checkInput(category.length <= 8192, "分类无效")
+        val selected = JSONArray(category)
+        checkInput(selected.length() <= 1, "分类无效")
+        val exactCategory = if (selected.length() == 0) null else selected.getString(0)
+        checkInput((beforeAt == 0L && beforeId == 0L) || (beforeAt > 0 && beforeId > 0), "分页位置无效")
+        LedgerReadView(app.store).statisticsRecords(from, through, direction, exactCategory,
+            beforeAt.takeIf { it != 0L }, beforeId.takeIf { it != 0L }, reimbursement).put("ok", true).toString()
+    } catch (_: Exception) { failure("明细读取失败，请重试").toString() }
+
+    @JavascriptInterface
     fun save(json: String): String = try {
         checkInput(json.length <= MAX_INPUT_LENGTH, "账单数据过大")
         val input = JSONObject(json)

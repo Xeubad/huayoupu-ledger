@@ -3,6 +3,8 @@ package net.ankio.ledger.data
 import net.ankio.ledger.core.Direction
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Calendar
 
 /** Small read models: no OCR bodies or image blobs cross the bridge in a list request. */
@@ -18,23 +20,38 @@ class LedgerReadView(private val store:LedgerStore) {
         ""->"";"required"->" AND r.requires_reimbursement=1";"notRequired"->" AND r.requires_reimbursement=0"
         else->throw IllegalArgumentException("报销条件无效")
     }
-    fun records(month:String,search:String="",offset:Int=0,limit:Int=200,direction:String="",category:String="",beforeAt:Long?=null,beforeId:Long?=null,tag:String="",reimbursement:String="",statistical:Boolean=false):JSONObject {
-        val w=window(month);require(search.length<=200 && offset in 0..1_000_000 && limit in 1..200)
+    fun records(month:String,search:String="",offset:Int=0,limit:Int=200,direction:String="",category:String="",beforeAt:Long?=null,beforeId:Long?=null,tag:String="",reimbursement:String="",statistical:Boolean=false):JSONObject =
+        readRecords(window(month), search, offset, limit, direction, category.takeIf { it.isNotBlank() }, beforeAt, beforeId, tag, reimbursement, statistical)
+
+    fun statisticsRecords(from: String, through: String, direction: String, category: String?, beforeAt: Long?, beforeId: Long?, reimbursement: String): JSONObject =
+        readRecords(statisticsWindow(from, through), "", 0, 200, direction, category, beforeAt, beforeId, "", reimbursement, true)
+
+    private fun statisticsWindow(from: String, through: String): Window {
+        val first = LocalDate.parse(from)
+        val last = LocalDate.parse(through)
+        require(first >= LocalDate.of(1800, 1, 1) && last <= LocalDate.of(2100, 12, 31) && first <= last)
+        val zone = ZoneId.systemDefault()
+        // 界面包含结束日，查询用次日零点作为上界，避免跨夏令时漏单。
+        return Window(first.atStartOfDay(zone).toInstant().toEpochMilli(), last.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(), 0)
+    }
+
+    private fun readRecords(w: Window, search:String, offset:Int, limit:Int, direction:String, category:String?, beforeAt:Long?, beforeId:Long?, tag:String, reimbursement:String, statistical:Boolean):JSONObject {
+        require(search.length<=200 && offset in 0..1_000_000 && limit in 1..200)
         require((beforeAt==null)==(beforeId==null))
         if(beforeAt!=null)require(beforeAt>0 && beforeId!!>0 && offset==0)
         require(direction.isEmpty()||direction in Direction.entries.map { it.name })
         if(tag.isNotEmpty())BillTags.validate(listOf(tag))
         val where=StringBuilder("NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=r.id)")
         val args=mutableListOf<String>()
-        if(statistical)where.append(" AND (r.direction<>'INCOME' OR ${ReimbursementStore.statisticalAmountSql()}>0)")
+        if (statistical) where.append(" AND ${statisticalPredicate(ReimbursementStore.statisticalAmountSql())}")
         where.append(reimbursementWhere(reimbursement))
         if(search.isBlank()) { where.append(" AND r.occurred_at>=? AND r.occurred_at<?");args+=w.start.toString();args+=w.end.toString() }
         else { where.append(" AND (r.merchant LIKE ? ESCAPE '\\' OR r.category LIKE ? ESCAPE '\\' OR r.note LIKE ? ESCAPE '\\' OR r.transaction_id LIKE ? ESCAPE '\\' OR CASE r.source WHEN 'OCR' THEN '摇一摇' WHEN 'IMAGE' THEN '图片导入' WHEN 'MANUAL' THEN '手动' WHEN 'SMS' THEN '自动 · 短信' WHEN 'NOTIFICATION' THEN '自动 · 通知' END LIKE ? ESCAPE '\\')")
             val term="%"+search.replace("\\","\\\\").replace("%","\\%").replace("_","\\_")+"%";repeat(5){args+=term} }
         if(direction.isNotBlank()) { where.append(if(direction=="EXPENSE")" AND (r.direction=? OR r.direction IS NULL)" else " AND r.direction=?");args+=direction }
         if(tag.isNotEmpty()) { where.append(" AND r.state='POSTED' AND instr(r.tags,?)>0");args+=BillTags.toStorage(listOf(tag)) }
-        if(category.isNotBlank()) { where.append(" AND r.category=?");args+=category }
-        if(category.isNotBlank())where.append(" AND r.state='POSTED'")
+        // null 表示不按分类筛选，历史账单的空分类仍须精确匹配。
+        if(category!=null) { where.append(" AND r.category=? AND r.state='POSTED'");args+=category }
         if(beforeAt!=null) {
             where.append(" AND (r.occurred_at<? OR (r.occurred_at=? AND r.id<?))")
             args+=beforeAt.toString();args+=beforeAt.toString();args+=beforeId.toString()
@@ -70,6 +87,61 @@ class LedgerReadView(private val store:LedgerStore) {
         return JSONObject().put("records",rows).put("hasMore",more).put("offset",offset).put("limit",limit)
             .put("nextCursor",if(more && last!=null)JSONObject().put("occurredAt",last.getLong("occurredAt")).put("id",last.getLong("id")) else JSONObject.NULL)
     }
+    private fun statisticalPredicate(amount: String) =
+        "r.state='POSTED' AND (r.direction='EXPENSE' OR (r.direction='INCOME' AND $amount>0))"
+
+    fun statistics(from: String, through: String, monthly: Boolean, reimbursement: String): JSONObject {
+        val window = statisticsWindow(from, through)
+        val amount = ReimbursementStore.statisticalAmountSql()
+        val where = "${statisticalPredicate(amount)} AND r.occurred_at>=? AND r.occurred_at<? " +
+            "AND NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=r.id)${reimbursementWhere(reimbursement)}"
+        val args = arrayOf(window.start.toString(), window.end.toString())
+        val totals = JSONObject().put("income", 0).put("expense", 0).put("incomeCount", 0).put("expenseCount", 0)
+        val categories = JSONArray()
+        store.readableDatabase.rawQuery(
+            "SELECT r.direction,r.category,SUM($amount),COUNT(*) FROM records r WHERE $where GROUP BY 1,2 ORDER BY 3 DESC,2", args,
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val direction = cursor.getString(0)
+                val key = if (direction == "INCOME") "income" else "expense"
+                val value = cursor.getLong(2)
+                val count = cursor.getInt(3)
+                totals.put(key, totals.getLong(key) + value).put(key + "Count", totals.getInt(key + "Count") + count)
+                categories.put(JSONObject().put("direction", direction).put("name", cursor.getString(1)).put("amount", value).put("count", count))
+            }
+        }
+        val format = if (monthly) "%Y-%m" else "%Y-%m-%d"
+        val buckets = JSONArray()
+        store.readableDatabase.rawQuery(
+            "SELECT strftime('$format',r.occurred_at/1000,'unixepoch','localtime'),r.direction,SUM($amount),COUNT(*) " +
+                "FROM records r WHERE $where GROUP BY 1,2 ORDER BY 1", args,
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                buckets.put(JSONObject().put("key", cursor.getString(0)).put("direction", cursor.getString(1))
+                    .put("amount", cursor.getLong(2)).put("count", cursor.getInt(3)))
+            }
+        }
+        // 单笔排行按净额倒序，与统计口径一致（含退款抵扣与报销到账）；两个方向各取 6 笔。
+        val top = JSONArray()
+        for (direction in listOf("EXPENSE", "INCOME")) {
+            store.readableDatabase.rawQuery(
+                "SELECT r.id,r.merchant,r.category,r.note,$amount,r.occurred_at FROM records r " +
+                    "WHERE $where AND r.direction=? ORDER BY 5 DESC,r.occurred_at DESC,r.id DESC LIMIT 6",
+                args + direction,
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    top.put(
+                        JSONObject().put("id", cursor.getLong(0)).put("merchant", cursor.getString(1))
+                            .put("category", cursor.getString(2)).put("note", cursor.getString(3))
+                            .put("amount", cursor.getLong(4)).put("occurredAt", cursor.getLong(5))
+                            .put("direction", direction),
+                    )
+                }
+            }
+        }
+        return JSONObject().put("totals", totals).put("categories", categories).put("buckets", buckets).put("top", top)
+    }
+
     fun summary(month:String,reimbursement:String=""):JSONObject {
         val w=window(month);val result=JSONObject().put("month",month)
         val scope=reimbursementWhere(reimbursement)

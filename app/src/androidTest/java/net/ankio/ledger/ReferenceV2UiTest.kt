@@ -50,7 +50,8 @@ class ReferenceV2UiTest {
 
     @Test fun statisticsUsesActualSelectedMonthRecordsForTotalsCountAndBothFilters() {
         val prefix = "V2-${UUID.randomUUID()}"
-        val time = LocalDateTime.of(2097, 7, 15, 12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        // 统计日期选择器限制为不晚于今天，因此用固定历史月份验证真实选择流程。
+        val time = LocalDateTime.of(2017, 7, 15, 12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val created = listOf(
             seed(prefix + " 支出一", "餐饮", 1234, Direction.EXPENSE, time),
             seed(prefix + " 支出二", "交通", 250, Direction.EXPENSE, time + 60_000),
@@ -60,26 +61,38 @@ class ReferenceV2UiTest {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val web = WebUiProbe(scenario)
                 web.ready()
-                web.run("document.querySelector('#month').click();document.querySelector('#month-picker').value='2097-07';document.querySelector('#month-apply').click();document.querySelector('#ledger .bottom-nav button:nth-child(2)').click()")
-                web.await("document.querySelector('#stats').classList.contains('mobile-active') && document.querySelector('#stats-month').textContent.includes('2097年7月')")
-                // Older Android WebViews ignore CSS inset; the ring hole and center must still fill their boxes.
-                web.await("(()=>{const donut=document.querySelector('#donut').getBoundingClientRect(),center=document.querySelector('.donut-center').getBoundingClientRect(),hole=getComputedStyle(document.querySelector('#donut'),':before');return Math.abs(center.width-donut.width)<1 && Math.abs(center.height-donut.height)<1 && parseFloat(hole.width)>100 && parseFloat(hole.height)>100})()")
-                val current = app.store.all().filter { it.state.name == "POSTED" && it.bill.occurredAt.let { at -> java.time.Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).let { d -> d.year==2097 && d.monthValue==7 } } }
+                web.run("""
+                    document.querySelector('#ledger [aria-label=统计]').click();
+                    document.querySelector('#stats-period [data-period=month]').click();
+                    document.querySelector('#stats-range').click();
+                    document.querySelector('#stats-pick-date').value='2017-07-15';
+                    document.querySelector('#stats-pick-apply').click();
+                """.trimIndent())
+                web.await("document.querySelector('#stats').classList.contains('mobile-active') && document.querySelector('#stats-month').textContent==='2017-07-01 至 2017-07-31'")
+                web.run("document.querySelector('#stats-type [data-type=expense]').click()")
+                // 环图随屏宽缩放，检查内孔与圆环的比例，而不是固定像素大小。
+                web.await("(()=>{const donut=document.querySelector('#donut').getBoundingClientRect(),center=document.querySelector('.donut-center').getBoundingClientRect(),hole=getComputedStyle(document.querySelector('#donut'),':before');return donut.width>0 && Math.abs(donut.width-donut.height)<1 && Math.abs(center.width-donut.width)<1 && Math.abs(center.height-donut.height)<1 && Math.abs(parseFloat(hole.width)-donut.width*.625)<1 && Math.abs(parseFloat(hole.height)-donut.height*.625)<1})()")
+                val current = app.store.all().filter { it.state.name == "POSTED" && it.bill.occurredAt.let { at -> java.time.Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).let { d -> d.year==2017 && d.monthValue==7 } } }
                 for ((type, direction) in listOf("expense" to Direction.EXPENSE, "income" to Direction.INCOME)) {
                     val list = current.filter { it.bill.direction == direction }
                     val total = list.sumOf { it.bill.amountCents ?: 0 }
                     web.run("document.querySelector('#stats-type [data-type=\"$type\"]').click()")
                     web.await("document.querySelector('#stats-total').textContent.includes(${quote(money(total))}) && document.querySelector('#stats-count').textContent===${quote("共 ${list.size} 笔")}")
                     for ((category, group) in list.groupBy { it.bill.category }) {
-                        web.await("Array.from(document.querySelectorAll('#ranking .ranking-row')).some(row=>row.textContent.includes(${quote(category)})&&row.textContent.includes(${quote(money(group.sumOf { it.bill.amountCents ?: 0 }))}))")
+                        val cents = group.sumOf { it.bill.amountCents ?: 0 }
+                        web.await("Array.from(document.querySelectorAll('#ranking .ranking-row')).some(row=>row.dataset.rankingCategory===${quote(category)}&&Math.round(Number(row.querySelector('.category-amount').textContent.replace(/[^0-9.]/g,''))*100)===$cents)")
                     }
-                    web.await("document.querySelector('#ranking-type [data-type=\"$type\"]').classList.contains('active')")
                 }
-                web.run("document.querySelector('#ranking-type [data-type=\"expense\"]').click()")
-                web.await("document.querySelector('#ranking-type [data-type=\"expense\"]').classList.contains('active') && document.querySelector('#ranking').textContent.includes('餐饮')")
                 scenario.recreate()
                 web.ready()
-                web.await("document.querySelector('#stats').classList.contains('mobile-active') && document.querySelector('#stats-month').textContent.includes('2097年7月')")
+                web.run("""
+                    document.querySelector('#ledger [aria-label=统计]').click();
+                    document.querySelector('#stats-period [data-period=month]').click();
+                    document.querySelector('#stats-range').click();
+                    document.querySelector('#stats-pick-date').value='2017-07-15';
+                    document.querySelector('#stats-pick-apply').click();
+                """.trimIndent())
+                web.await("document.querySelector('#stats').classList.contains('mobile-active') && document.querySelector('#stats-month').textContent==='2017-07-01 至 2017-07-31'")
             }
         } finally { created.forEach { app.store.delete(it.id) }; app.changed() }
     }
