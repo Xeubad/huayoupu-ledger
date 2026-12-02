@@ -283,7 +283,7 @@ open class ScreenCaptureService:AccessibilityService() {
                 ledger.tasks.diagnose(task,"window_details",windowDetails.toList().takeLast(2).joinToString(" | "))
                 val feedbackTask=task
                 enqueued=ledger.captureQueue.enqueue(task,pkg,automatic,processorFactory) { message,loading ->
-                    feedback(message,loading,if(!loading && message.startsWith("已记账"))ledger.tasks.recordId(feedbackTask) else null)
+                    feedback(message,loading,if(!loading && message.startsWith("已记账"))ledger.tasks.recordId(feedbackTask) else null,automatic)
                 }
                 if(!enqueued)throw RecognitionException("识别任务较多，请稍后重新摇一摇补录")
                 ledger.changed()
@@ -338,13 +338,13 @@ open class ScreenCaptureService:AccessibilityService() {
             if(continuation.isActive)continuation.resumeWithException(RecognitionException("无法获取截图，请检查无障碍状态"))
         }
     }
-    private fun feedback(message:String,loading:Boolean=false,recordId:Long?=null) {
+    private fun feedback(message:String,loading:Boolean=false,recordId:Long?=null,automatic:Boolean=false) {
         ledger.channels.status(message);ledger.changed()
-        if(current===this)banner.show(message,loading,recordId=recordId)
+        if(current===this)banner.show(message,loading,recordId=recordId,automatic=automatic)
     }
     internal fun showReadinessFeedback(message:String) { if(current===this)banner.show(message) }
     /** Also used by disk-backed jobs resumed without a new foreground capture callback. */
-    internal fun showQueuedFeedback(message:String,loading:Boolean,recordId:Long?)=feedback(message,loading,recordId)
+    internal fun showQueuedFeedback(message:String,loading:Boolean,recordId:Long?,automatic:Boolean=false)=feedback(message,loading,recordId,automatic)
     override fun onInterrupt() { cancelAcquisition() }
     private fun releaseConnection() {
         connectionRestore?.cancel();connectionRestore=null

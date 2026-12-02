@@ -19,70 +19,81 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Switch
 import android.content.res.ColorStateList
-import net.ankio.ledger.core.Money
-import net.ankio.ledger.data.LedgerAccount
-import net.ankio.ledger.data.AccountType
 import net.ankio.ledger.ui.MintScrollFrame
 
-/** Account choices expand inline in the successful result's one window. */
-internal class ResultAccountPanel(private val context:Context) {
-    private var root:View?=null
+/** 账户与类别共用结果卡内的列表，避免第二个窗口抢走焦点。 */
+internal class ResultPicker(private val context:Context) {
+    enum class Kind(val tag:String,val currentLabel:String) {
+        ACCOUNT("account","当前账户"), CATEGORY("category","当前类别")
+    }
+    data class Option(val value:String?,val name:String,val detail:String?=null,val icon:String?=null)
+
+    var showing:Kind?=null
+        private set
     private var menu:View?=null
     private var onClose:(()->Unit)?=null
-    val showing get()=menu!=null
-    fun contains(view:View)=root===view
+    private var trigger:View?=null
 
-    fun show(accounts:List<LedgerAccount>,selected:String?,bar:LinearLayout,choose:(String?)->String?,closed:()->Unit):Boolean {
-        close(false)
+    fun show(kind:Kind,choices:List<Option>,selected:String?,bar:LinearLayout,anchor:View,emptyHint:String?=null,
+             choose:(String?)->String?,closed:()->Unit):Boolean {
         val colors=ResultColors(context)
         val target=bar.findViewWithTag<LinearLayout>("account-menu-host") ?: return false
-        if(android.animation.ValueAnimator.areAnimatorsEnabled())android.transition.TransitionManager.beginDelayedTransition(bar.parent as android.view.ViewGroup,android.transition.AutoTransition().apply {duration=200})
-        // Inline list remains inside the same card and owns focus while open.
+        close(false)
+        animate(bar.parent)
         val options=LinearLayout(context).apply {orientation=LinearLayout.VERTICAL;background=colors.background(colors.surface,18)}
-        fun option(uid:String?,name:String,detail:String) {
-            val chosen=uid==selected
+        val list=MintScrollFrame(context).apply {viewport.addView(options);viewport.tag="${kind.tag}-menu-scroll"}
+        for(option in choices) {
+            val chosen=option.value==selected
             val button=LinearLayout(context).apply {
                 orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;isSelected=chosen
-                minimumHeight=colors.dp(40)
+                minimumHeight=colors.dp(if(kind==Kind.ACCOUNT)40 else 48)
                 isFocusable=true;isClickable=true
                 background=colors.ripple(if(chosen)android.graphics.drawable.InsetDrawable(colors.background(if(colors.dark)0xff36594f.toInt() else 0xffe4f6ef.toInt(),12),0,colors.dp(2),0,colors.dp(2)) else null)
                 setPadding(colors.dp(6),0,colors.dp(6),0)
-                contentDescription="$name，$detail"+if(chosen)"，当前账户" else ""
-                tag="account-option:$name"
+                contentDescription=listOfNotNull(option.name,option.detail,kind.currentLabel.takeIf {chosen}).joinToString("，")
+                tag="${kind.tag}-option:${option.name}"
                 setOnClickListener {
-                    if(root!==bar)return@setOnClickListener
-                    val problem=choose(uid)
-                    if(problem==null)close() else {
-                        announceForAccessibility(problem)
+                    // 同一张卡片可能关闭后重开，旧选项不能作用于新一轮选择。
+                    if(menu!==list)return@setOnClickListener
+                    val problem=choose(option.value)
+                    if(menu===list) {
+                        if(problem==null)close() else announceForAccessibility(problem)
                     }
                 }
             }
-            button.addView(colors.accountGlyph(accounts.firstOrNull {it.uid==uid}?.kind?:"custom"),LinearLayout.LayoutParams(colors.dp(18),colors.dp(18)).apply {rightMargin=colors.dp(6)})
+            option.icon?.let {icon ->
+                button.addView(colors.accountGlyph(icon),LinearLayout.LayoutParams(colors.dp(18),colors.dp(18)).apply {rightMargin=colors.dp(6)})
+            }
             val labels=LinearLayout(context).apply {orientation=LinearLayout.VERTICAL;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS}
-            labels.addView(colors.text(name,13,chosen).apply {includeFontPadding=false;setSingleLine();ellipsize=android.text.TextUtils.TruncateAt.MIDDLE;tag="account-name:$name"})
+            labels.addView(colors.text(option.name,13,chosen).apply {includeFontPadding=false;setSingleLine();ellipsize=android.text.TextUtils.TruncateAt.MIDDLE;tag="${kind.tag}-name:${option.name}"})
             button.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
             button.addView(View(context).apply {background=if(chosen)colors.symbol("check") else null;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},
                 LinearLayout.LayoutParams(colors.dp(16),colors.dp(16)).apply {leftMargin=colors.dp(8)})
             options.addView(button,LinearLayout.LayoutParams(-1,-2))
         }
-        accounts.forEach { account ->
-            val balanceLabel=if(account.type==AccountType.LIABILITY)"待还" else "余额"
-            option(account.uid,account.name,"$balanceLabel ¥${Money.display(account.amountCents)}")
-        }
-        option(null,"不关联账户","不调整账户余额")
-        if(accounts.isEmpty())options.addView(colors.text("还没有账户，可在花有谱的资产页添加",14).apply {setTextColor(colors.secondary)})
-        val list=MintScrollFrame(context).apply {viewport.addView(options);viewport.tag="account-menu-scroll"}
+        emptyHint?.let {options.addView(colors.text(it,14).apply {setTextColor(colors.secondary)})}
         val maxHeight=(context.resources.displayMetrics.heightPixels-colors.dp(360)).coerceAtLeast(colors.dp(80)).coerceAtMost(colors.dp(124))
         options.measure(View.MeasureSpec.makeMeasureSpec((bar.width-bar.paddingLeft-bar.paddingRight).coerceAtLeast(colors.dp(180)),View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED))
         target.addView(list,LinearLayout.LayoutParams(-1,options.measuredHeight.coerceAtMost(maxHeight)))
-        root=bar;menu=list;onClose=closed
+        menu=list;showing=kind;onClose=closed;trigger=anchor
         return true
     }
     fun close(notify:Boolean=true) {
-        val callback=onClose;onClose=null
-        if(notify && android.animation.ValueAnimator.areAnimatorsEnabled())(root?.parent as? android.view.ViewGroup)?.let {android.transition.TransitionManager.beginDelayedTransition(it,android.transition.AutoTransition().apply {duration=200})}
-        menu?.let {(it.parent as? android.view.ViewGroup)?.removeView(it)};menu=null;root=null
+        val list=menu ?: return
+        val callback=onClose
+        val anchor=trigger
+        val restoreFocus=notify && list.hasFocus()
+        menu=null;showing=null;onClose=null;trigger=null
+        val host=list.parent as? LinearLayout
+        if(notify)animate(host?.parent?.parent)
+        host?.removeView(list)
+        if(restoreFocus)anchor?.requestFocus()
         if(notify)callback?.invoke()
+    }
+    private fun animate(parent:android.view.ViewParent?) {
+        if(android.animation.ValueAnimator.areAnimatorsEnabled())(parent as? android.view.ViewGroup)?.let {
+            android.transition.TransitionManager.beginDelayedTransition(it,android.transition.AutoTransition().apply {duration=200})
+        }
     }
 }
 

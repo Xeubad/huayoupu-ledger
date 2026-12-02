@@ -314,6 +314,46 @@ class ResultAccountPopupTest {
         while(node!=null) {if(!node.isLaidOut || node.alpha<.99f || node.transitionAlpha<.99f)return false;node=node.parent as? View}
         return view.isShown
     }
+    @Test fun automaticResultCategoryCanBeChangedDirectly() {
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        val app=ApplicationProvider.getApplicationContext<LedgerApp>()
+        val automation=instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+        val resolver=app.contentResolver
+        val previousServices=Settings.Secure.getString(resolver,"enabled_accessibility_services")
+        val previousEnabled=Settings.Secure.getInt(resolver,"accessibility_enabled",0)
+        val now=System.currentTimeMillis()
+        val record=(app.store.ingest(Capture(Source.OCR,"com.tencent.mm","合成分类测试",now),
+            ParsedBill(2250,Direction.EXPENSE,"合成测试商户","其他",now,"SYNTHETIC-${UUID.randomUUID()}",true,"")) as IngestResult.Saved).record
+        var banner:RecognitionBanner?=null
+        automation.adoptShellPermissionIdentity("android.permission.WRITE_SECURE_SETTINGS")
+        try {
+            Settings.Secure.putString(resolver,"enabled_accessibility_services",captureServiceComponent(app).flattenToString())
+            Settings.Secure.putInt(resolver,"accessibility_enabled",1)
+            waitFor { ScreenCaptureService.current!=null }
+            instrumentation.runOnMainSync {
+                banner=ScreenCaptureService::class.java.getDeclaredMethod("getBanner").apply { isAccessible=true }
+                    .invoke(ScreenCaptureService.current!!) as RecognitionBanner
+                banner!!.show("已记账 ¥22.50",recordId=record.id,automatic=true)
+            }
+            waitFor { banner!!.diagnostics().getBoolean("attached") }
+            instrumentation.runOnMainSync {
+                val root=resultRoot(banner!!)
+                assertTrue(root.findViewWithTag<View>("result-category").performClick())
+                assertTrue(banner!!.diagnostics().getBoolean("categoryPanelOpen"))
+                assertTrue(root.findViewWithTag<View>("category-option:交通").performClick())
+                assertFalse(banner!!.diagnostics().getBoolean("categoryPanelOpen"))
+                assertEquals("交通",root.findViewWithTag<android.widget.TextView>("result-category").text.toString())
+            }
+            assertEquals(record.copy(bill=record.bill.copy(category="交通")),app.store.get(record.id))
+        } finally {
+            instrumentation.runOnMainSync { banner?.removeNow() }
+            Settings.Secure.putString(resolver,"enabled_accessibility_services",previousServices)
+            Settings.Secure.putInt(resolver,"accessibility_enabled",previousEnabled)
+            automation.dropShellPermissionIdentity()
+            app.store.delete(record.id)
+        }
+    }
+
     @Test fun accountChoicePausesExpiryAndClosedOrReplacedActionsStayClosed() {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
