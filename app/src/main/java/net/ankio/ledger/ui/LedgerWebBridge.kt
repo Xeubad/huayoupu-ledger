@@ -233,6 +233,8 @@ class LedgerWebBridge(private val activity: MainActivity) {
             .put("tags",JSONArray(BillTags.encode(record.tags))).put("note",record.note).put("amountCents",record.bill.amountCents?:JSONObject.NULL).put("direction",record.bill.direction?.name?:JSONObject.NULL)
             .put("occurredAt",record.bill.occurredAt).put("state",record.state.name).put("source",record.capture.source.name)
             .put("paymentProvider",paymentProvider(record.capture)?:JSONObject.NULL)
+            .put("userProvider",record.userProvider?:JSONObject.NULL)
+            .put("sharedImage",record.capture.source==Source.IMAGE && record.capture.origin=="share")
             .put("refund",record.bill.refund?.let { JSONObject().put("provider",it.provider).put("originalAmountCents",it.originalAmountCents).put("refundedCents",it.refundedCents).put("mode",it.mode).put("refundId",it.refundId?:JSONObject.NULL) }?:JSONObject.NULL))
             .put("rawText",record.capture.text).put("history",JSONArray().apply {
             app.store.captureHistory(id).forEach { item ->
@@ -339,7 +341,15 @@ class LedgerWebBridge(private val activity: MainActivity) {
                     capture = Capture(Source.MANUAL, "manual", "", now),
                     bill = ParsedBill(null, null, "", "其他", now, null, true, ""),
                     state = RecordState.POSTED)
+                val userProvider = if (input.has("userProvider")) {
+                    checkInput(base.capture.source==Source.IMAGE && base.capture.origin=="share" &&
+                        base.state==RecordState.REVIEW && refund==null,"只能在分享截图的确认页设置支付渠道")
+                    string(input,"userProvider",7).also {
+                        checkInput(it in setOf("","wechat","alipay"),"请选择有效的支付渠道")
+                    }.ifEmpty { null }
+                } else base.userProvider
                 val saved = app.store.saveEdited(base.copy(
+                    userProvider = userProvider,
                     bill = base.bill.copy(amountCents = cents, direction = direction,
                         merchant = merchant, category = category, occurredAt = occurredAt,
                         reliable = true, reason = "", timeExplicit = if(original!=null && occurredAt==base.bill.occurredAt)base.bill.timeExplicit else true),
@@ -640,6 +650,14 @@ class LedgerWebBridge(private val activity: MainActivity) {
     }
 
     @JavascriptInterface
+    fun setPaymentDefaultCategory(packageName:String,category:String):String = try {
+        checkInput(packageName in setOf(PaymentApps.WECHAT,PaymentApps.ALIPAY),"不支持的支付应用")
+        checkInput(category.isEmpty() || category in app.store.categoryNames(Direction.EXPENSE),"请选择有效的支出类别")
+        app.channels.setDefaultCategory(packageName,category.ifEmpty { null });app.changed()
+        JSONObject().put("ok",true).toString()
+    } catch(e:Exception) { failure(e.message?:"无法保存默认类别").toString() }
+
+    @JavascriptInterface
     fun repairCapture()=onMain { activity.repairCapture() }
 
     @JavascriptInterface
@@ -655,14 +673,6 @@ class LedgerWebBridge(private val activity: MainActivity) {
             app.changed()
         }
     }
-
-    @JavascriptInterface
-    fun setPaymentDefaultCategory(packageName:String,category:String):String = try {
-        checkInput(packageName in setOf(PaymentApps.WECHAT,PaymentApps.ALIPAY),"不支持的支付应用")
-        checkInput(category.isEmpty() || category in app.store.categoryNames(Direction.EXPENSE),"请选择有效的支出类别")
-        app.channels.setDefaultCategory(packageName,category.ifEmpty { null });app.changed()
-        JSONObject().put("ok",true).toString()
-    } catch(e:Exception) { failure(e.message?:"无法保存默认类别").toString() }
 
     @JavascriptInterface
     fun setScreenshotRetention(days:Int):String = try {
@@ -725,10 +735,10 @@ class LedgerWebBridge(private val activity: MainActivity) {
     fun setupAction(action:String) { if(action in setOf("open","check","close","restricted","back","skip","view:battery","view:autostart","view:task_lock","reset:autostart","reset:task_lock","open:accessibility","open:battery_oem","open:battery","open:task_lock","open:autostart"))onMain { activity.permissionSetup.action(action) } }
 
     @JavascriptInterface
-    fun revokeChannel(key: String) = onMain { activity.revokeChannel(key) }
+    fun setupDefaultCategory(category:String)=onMain { activity.permissionSetup.selectCategory(category) }
 
     @JavascriptInterface
-    fun setupDefaultCategory(category:String)=onMain { activity.permissionSetup.selectCategory(category) }
+    fun revokeChannel(key: String) = onMain { activity.revokeChannel(key) }
 
     @JavascriptInterface
     fun remember(json: String) {

@@ -25,6 +25,7 @@ data class LedgerRecord(
     val requiresReimbursement: Boolean = false,
     val accountUid: String? = null,
     val accountEffect: Long = 0,
+    val userProvider: String? = null,
 ) {
     fun existing() = ExistingBill(id, capture.source, capture.origin, capture.text,
         bill.amountCents, bill.direction, bill.merchant, bill.occurredAt, bill.transactionId, bill.timeExplicit)
@@ -39,7 +40,7 @@ sealed class IngestResult {
 
 data class DeletedRecord(val id:Long,val expiresAt:Long)
 
-class LedgerStore(context: Context, private val name: String = "ledger.db", private val screenshots: ScreenshotStore = ScreenshotStore.get(context)) : SQLiteOpenHelper(context, name, null, 14) {
+class LedgerStore(context: Context, private val name: String = "ledger.db", private val screenshots: ScreenshotStore = ScreenshotStore.get(context)) : SQLiteOpenHelper(context, name, null, 15) {
     internal val reimbursementContext: Context = context.applicationContext
     internal val reimbursementDirectory = java.io.File(context.filesDir, "reimbursement-originals/" + UUID.nameUUIDFromBytes(name.toByteArray()).toString())
     private fun imageOwner(id: Long) = "ledger:$name:$id"
@@ -83,13 +84,17 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         ReimbursementStore.createSchema(db)
         AccountPostings.create(db)
         AccountTransfers.createSchema(db)
+        createShareProviderColumn(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        check(oldVersion in 1..14 && newVersion==15) { "Unsupported database migration $oldVersion → $newVersion" }
         if(oldVersion<13)upgradeLegacy(db,oldVersion,13)
-        check(oldVersion in 1..13 && newVersion==14) { "Unsupported database migration $oldVersion → $newVersion" }
-        AccountPostings.create(db)
-        AccountTransfers.createSchema(db)
+        if(oldVersion<14) {
+            AccountPostings.create(db)
+            AccountTransfers.createSchema(db)
+        }
+        createShareProviderColumn(db)
     }
 
     private fun upgradeLegacy(db:SQLiteDatabase,oldVersion:Int,newVersion:Int) {
@@ -189,6 +194,14 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
 
     /** Read-only resolution for feedback after an already-known capture. */
     fun matchingIdentity(capture:Capture,bill:ParsedBill):LedgerRecord? = identityMatch(readableDatabase,capture,bill)?.let { get(it.id) }
+
+    private fun createShareProviderColumn(db:SQLiteDatabase) {
+        // 用户标注不参与退款、去重或账户匹配，原始支付证据保留在 capture 中。
+        val exists=db.rawQuery("PRAGMA table_info(records)",null).use { c ->
+            generateSequence { if(c.moveToNext())c.getString(1) else null }.any { it=="user_provider" }
+        }
+        if(!exists)db.execSQL("ALTER TABLE records ADD COLUMN user_provider TEXT CHECK(user_provider IS NULL OR (user_provider IN ('wechat','alipay') AND source='IMAGE' AND origin='share'))")
+    }
 
     private fun createRefunds(db: SQLiteDatabase) {
         val columns=db.rawQuery("PRAGMA table_info(records)",null).use { c -> buildSet { while(c.moveToNext())add(c.getString(1)) } }
@@ -599,11 +612,15 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         }
         require(amount <= Money.MAX_CENTS) { "金额过大" }
         require(record.bill.direction != null) { "请选择收入或支出" }
+        require(record.userProvider==null || record.userProvider in setOf("wechat","alipay") &&
+            record.capture.source==Source.IMAGE && record.capture.origin=="share") { "支付渠道无效" }
+        // 仅在确认普通分享草稿时接受渠道标注，后续编辑保留原选择。
+        val userProvider=if(previous?.state==RecordState.REVIEW && previous.bill.refund==null) record.userProvider else previous?.userProvider
         // Category/note edits must not erase the native success-page provenance used by later details.
         val provenance=previous?.takeIf { isAutomaticPayment(it) && it.bill.amountCents==record.bill.amountCents &&
             it.bill.direction==record.bill.direction && it.bill.merchant==record.bill.merchant &&
             it.bill.occurredAt==record.bill.occurredAt && it.bill.timeExplicit==record.bill.timeExplicit }?.reason.orEmpty()
-        val posted = record.copy(accountEffect=previous?.accountEffect ?: 0,identities=previous?.identities ?: record.identities,bill = record.bill.copy(reliable = true, reason = provenance),
+        val posted = record.copy(userProvider=userProvider,accountEffect=previous?.accountEffect ?: 0,identities=previous?.identities ?: record.identities,bill = record.bill.copy(reliable = true, reason = provenance),
             state = RecordState.POSTED, reason = provenance, duplicateId = null)
         val db = writableDatabase
         db.beginTransaction()
@@ -1356,6 +1373,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         put("state", r.state.name); put("reason", r.reason); put("duplicate_id", r.duplicateId)
         put("note", r.note);put("tags",BillTags.toStorage(r.tags))
         put("requires_reimbursement",if(r.requiresReimbursement)1 else 0)
+        put("user_provider",r.userProvider)
         put("account_uid",r.accountUid);put("account_effect",r.accountEffect)
         put("transaction_identities",TransactionIdentities.encode(identities(r)))
         put("refund_provider", r.bill.refund?.provider);put("refund_original", r.bill.refund?.originalAmountCents)
@@ -1374,6 +1392,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
                 number("reliable") == 1L, text("reason"), number("time_explicit") == 1L,
                 optionalText("refund_provider")?.let { RefundInfo(it,number("refund_original"),number("refund_amount"),text("refund_mode"),optionalText("refund_id")) }),
             RecordState.valueOf(text("state")), text("reason"), optionalNumber("duplicate_id"), text("note"),
-            TransactionIdentities.decode(text("transaction_identities")),BillTags.fromStorage(text("tags")),number("requires_reimbursement")==1L,if(c.getColumnIndex("account_uid")>=0)optionalText("account_uid") else null,if(c.getColumnIndex("account_effect")>=0)number("account_effect") else 0)
+            TransactionIdentities.decode(text("transaction_identities")),BillTags.fromStorage(text("tags")),number("requires_reimbursement")==1L,if(c.getColumnIndex("account_uid")>=0)optionalText("account_uid") else null,if(c.getColumnIndex("account_effect")>=0)number("account_effect") else 0,
+            if(c.getColumnIndex("user_provider")>=0)optionalText("user_provider") else null)
     }
 }

@@ -1,5 +1,8 @@
 package net.ankio.ledger
 
+import androidx.test.core.app.ActivityScenario
+import net.ankio.ledger.data.LedgerBackup
+import net.ankio.ledger.ui.MainActivity
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -56,9 +59,19 @@ class ShareImportTest {
             assertEquals(before,postedUids())
             // 图片留在本机识别记录，便于回看
             assertNotNull(app.store.screenshot(result.record.id))
-            // 用户确认后才真正入账
-            app.store.saveEdited(result.record)
-            assertTrue(app.store.all().single { it.id == result.record.id }.state == RecordState.POSTED)
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                val web=WebUiProbe(scenario);web.ready();web.run("openRecord(${result.record.id},true)")
+                web.await("!document.querySelector('#share-provider-field').hidden")
+                web.run("const choice=document.querySelector('#share-provider');choice.value='alipay';choice.dispatchEvent(new Event('change'));submitDraft()")
+                web.await("!document.querySelector('#record-panel').open")
+            }
+            val saved=requireNotNull(app.store.get(result.record.id))
+            assertEquals(RecordState.POSTED,saved.state)
+            assertEquals("alipay",saved.userProvider)
+            assertEquals("share",saved.capture.origin)
+            assertEquals(result.record.bill.category,saved.bill.category)
+            val backup=LedgerBackup.encode(listOf(saved),app.channels,app.store.accounts())
+            assertEquals("alipay",LedgerBackup.decode(backup.byteInputStream()).records.single().userProvider)
             assertEquals(before.size + 1,postedUids().size)
         } finally {
             importer.cancel(); app.store.all().filter { it.uid !in before && it.bill.amountCents==2850L }.forEach { app.store.delete(it.id) }

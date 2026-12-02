@@ -133,6 +133,7 @@ object LedgerBackup {
             put("reliable", r.bill.reliable); put("timeExplicit", r.bill.timeExplicit)
             put("state", r.state.name); put("reason", r.reason)
             put("note", r.note);put("tags",JSONArray(BillTags.encode(r.tags)));put("requiresReimbursement",r.requiresReimbursement)
+            if(r.userProvider!=null)put("userProvider",r.userProvider)
             put("identities",JSONArray(TransactionIdentities.encode(r.identities)))
             put("accountUid",r.accountUid ?: JSONObject.NULL);put("accountEffect",r.accountEffect)
             r.bill.refund?.let { refund -> put("refund",JSONObject().put("provider",refund.provider)
@@ -228,12 +229,17 @@ object LedgerBackup {
             require(state != RecordState.POSTED || amount != null && direction != null) { "已入账记录缺少金额或收支类型" }
             val tags=if(version>=4)BillTags.decode(obj.getJSONArray("tags").toString()) else emptyList()
             val reimbursement=if(version>=5)bool("requiresReimbursement") else BillTags.LEGACY_REIMBURSEMENT in tags
+            val capture=Capture(Source.valueOf(text("source")), text("origin"), text("text", 32_768), positiveTime("receivedAt"))
+            val userProvider=if(obj.isNull("userProvider")) null else text("userProvider",7).also {
+                require(it in setOf("wechat","alipay") && capture.source==Source.IMAGE && capture.origin=="share") { "支付渠道无效" }
+            }
             LedgerRecord(uid = uid,
-                capture = Capture(Source.valueOf(text("source")), text("origin"), text("text", 32_768), positiveTime("receivedAt")),
+                capture = capture,
                 bill = ParsedBill(amount, direction, text("merchant"), text("category"), positiveTime("occurredAt"),
                     if (obj.isNull("transactionId")) null else text("transactionId"), bool("reliable"), text("reason"), bool("timeExplicit"),refund),
                 state = state, reason = text("reason"), note = text("note", 500), tags=tags-BillTags.LEGACY_REIMBURSEMENT,requiresReimbursement=reimbursement,
                 identities=obj.optJSONArray("identities")?.let { TransactionIdentities.decode(it.toString()) } ?: emptyList(),
+                userProvider=userProvider,
                 accountUid=if(version>=6 && !obj.isNull("accountUid"))text("accountUid",36) else null,
                 accountEffect=if(version>=6)integer("accountEffect").also { require(it in -Money.MAX_CENTS..Money.MAX_CENTS) } else 0)
         }

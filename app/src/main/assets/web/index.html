@@ -229,6 +229,10 @@
        <button aria-label="修改交易时间" id="time-label" type="button"></button>
        <input aria-label="交易时间" id="occurred-at" type="hidden"/>
       </div>
+      <label id="share-provider-field" class="reference-field" hidden>
+       <span>支付渠道</span>
+       <select id="share-provider"><option value="">未指定</option><option value="wechat">微信支付</option><option value="alipay">支付宝</option></select>
+      </label>
       <p id="refund-summary" class="refund-summary" hidden=""></p>
       <div class="form-row edit note-row">
        <i class="fa-regular fa-address-book">

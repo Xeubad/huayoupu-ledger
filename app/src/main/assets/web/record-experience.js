@@ -48,7 +48,7 @@ const RecordExperience=(()=>{
    const time=document.createElement('div');time.className='reference-field';time.innerHTML=`<span>${line('clock')}交易时间</span>`;move($('time-label'),time);move($('occurred-at'),time);
    const note=document.querySelector('#import .note-row');
    const reimbursement=$('bill-reimbursement-editor');
-   fields.append(account,category,time);move(reimbursement,fields);move(note,fields);
+   fields.append(account,category);move($('share-provider-field'),fields);fields.append(time);move(reimbursement,fields);move(note,fields);
    document.querySelector('#import .confirm-card').after(fields);
    $('record-account').onclick=()=>AccountExperience.choose($('direction').dataset.value==='INCOME'?'选择存入账户':'选择支出账户',draft.accountUid,uid=>{draft.accountUid=uid;draft.accountSelectionSpecified=true;render();remember()});
    const toggle=document.createElement('button');toggle.id='record-reimbursement-switch';toggle.type='button';toggle.className='reference-switch';toggle.setAttribute('role','switch');toggle.setAttribute('aria-label','标记为待报销');toggle.onclick=()=>{const yes=$('reimbursement-yes').getAttribute('aria-pressed')!=='true';document.querySelectorAll('#bill-reimbursement-editor [data-reimbursement]').forEach(b=>b.setAttribute('aria-pressed',String((b.dataset.reimbursement==='true')===yes)));render();remember()};reimbursement.append(toggle);
