@@ -140,9 +140,19 @@ class ReferenceV2UiTest {
                 fillAccount(web, prefix, "11.11", "LIABILITY")
                 web.await("JSON.parse(LedgerNative.snapshot()).accounts.some(a=>a.id===$id&&a.amountCents===1111&&a.type==='LIABILITY')")
                 web.run("go('assets')")
-                val all = snapshotItems(web, "accounts")
-                val expected = all.sumOf { if(it.getString("type")=="LIABILITY") -it.getLong("amountCents") else it.getLong("amountCents") }
-                web.await("document.querySelector('#net-amount').textContent.includes(${quote(money(expected))})")
+                val includedAccounts = snapshotItems(web, "accounts").filter { it.optBoolean("includedInAssets", true) }
+                val expected = includedAccounts.sumOf {
+                    val cents = it.getLong("amountCents")
+                    if (it.getString("type") == "LIABILITY") -cents else cents
+                }
+                // 负号与数字之间可能有货币符号，去掉排版字符后仍校验实际正负和金额。
+                web.await("""
+                    (()=>{
+                        const text=document.querySelector('#net-amount').textContent;
+                        const amount=text.replace('−','-').replace(/[¥,\s]/g,'');
+                        return /^-?\d+(\.\d+)?${'$'}/.test(amount) && Math.round(Number(amount)*100)===$expected;
+                    })()
+                """.trimIndent())
                 web.run("document.querySelector('#hide-assets').click()")
                 web.await("document.querySelector('#net-amount').textContent.includes('****') && !document.querySelector('[data-account=\"$id\"]').textContent.includes('11.11')")
                 scenario.recreate()
