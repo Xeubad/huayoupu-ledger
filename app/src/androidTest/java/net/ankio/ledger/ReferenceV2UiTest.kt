@@ -123,7 +123,8 @@ class ReferenceV2UiTest {
     }
 
     @Test fun assetsAddEditLiabilityHideAndDeletePersistAcrossRecreation() {
-        val prefix = "V2-${UUID.randomUUID()}"
+        // 新账户有 20 字上限，用短随机后缀避免重跑时撞名。
+        val prefix = "V2-${UUID.randomUUID().toString().take(12)}"
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val web = WebUiProbe(scenario)
             web.ready()
@@ -163,7 +164,14 @@ class ReferenceV2UiTest {
     }
 
     private fun fillAccount(web: WebUiProbe, name: String, amount: String, type: String) {
-        web.run("document.querySelector('#account-name').value=${quote(name)};document.querySelector('#account-description').value='合成测试账户';document.querySelector('#account-amount').value=${quote(amount)};document.querySelector('#account-kind').value='bank';document.querySelector('#account-kind').dispatchEvent(new Event('change'));document.querySelector('#account-type').value=${quote(type)};document.querySelector('#save-account').click()")
+        web.run("""
+            document.querySelector('[data-account-kind=bank]').click();
+            document.querySelector('#account-name').value=${quote(name)};
+            document.querySelector('#account-description').value='合成测试账户';
+            document.querySelector('#account-amount').value=${quote(amount)};
+            document.querySelector('#account-type').value=${quote(type)};
+            document.querySelector('#save-account').click();
+        """.trimIndent())
     }
 
     private fun snapshotItems(web: WebUiProbe, key: String): List<JSONObject> {
