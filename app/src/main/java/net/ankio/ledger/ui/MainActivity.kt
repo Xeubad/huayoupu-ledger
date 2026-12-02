@@ -323,6 +323,7 @@ class MainActivity : Activity() {
         intent.clipData=null
         intent.action=null
         val uri=uris.firstOrNull() ?: run { message("没有收到图片，请重新分享");return }
+        maybeShowSharePinTip()
         if(ledger.importer.state.value==ImageImportState.Working) { message("正在识别，请稍候");return }
         // 上一轮分享可能还停在待确认，新一轮分享要覆盖掉旧的一次性状态
         endShareFlow()
@@ -333,6 +334,14 @@ class MainActivity : Activity() {
         if(taskId==null) { shareFlow=false;message("正在识别，请稍候");return }
         shareTaskId=taskId
         if(uris.size>1) message("已识别第一张，其余 ${uris.size-1} 张本次未处理")
+    }
+
+    /** 首次分享时提示可以把入口固定到分享面板最前；只提示一次，避免每次打断识别。 */
+    private fun maybeShowSharePinTip() {
+        val prefs=getSharedPreferences("share_tip",MODE_PRIVATE)
+        if(prefs.getBoolean("pin_tip",false))return
+        prefs.edit().putBoolean("pin_tip",true).apply()
+        message("在分享面板长按「花有谱识别」可以固定到最前面")
     }
 
     /** 用户确认保存了分享识别的账单：短暂提示后回到分享前的应用。 */
