@@ -156,7 +156,13 @@ class ReimbursementWorkflowTest {
             assertEquals(2,LedgerArchive.restore(target,prepared))
             assertEquals(archived.toString(),restored.backupMetadata().toString())
             expected.forEach {(uid,content)->assertArrayEquals(content,restored.attachmentFile(uid).readBytes())}
-            assertEquals(1200L,LedgerReadView(target).summary("2026-11").getJSONObject("totals").getLong("income"))
+            val view=LedgerReadView(target)
+            assertEquals(1200L,view.summary("2026-11").getJSONObject("totals").getLong("income"))
+            // 历史回款已抵扣 300 分，范围统计和趋势下钻须同步显示净收入。
+            assertEquals(1200L,view.statistics("2026-11-01","2026-11-01",false,"").getJSONObject("totals").getLong("income"))
+            val incomeRows=view.statisticsRecords("2026-11-01","2026-11-01","INCOME",null,null,null,"").getJSONArray("records")
+            assertEquals(1,incomeRows.length())
+            assertEquals(1200L,incomeRows.getJSONObject(0).getLong("statisticalAmountCents"))
             assertFalse(restored.snapshot().has("claims"))
             val selection=restored.exportSnapshot(listOf(expense.uid));assertEquals(1200L,selection.getLong("paidCents"))
             assertFalse(selection.toString().contains("旧费用用途"));assertFalse(selection.toString().contains("历史报销人"))

@@ -83,6 +83,7 @@
 #manual.income-entry .category-grid{min-height:148px;flex-shrink:0;overflow:visible}
 #manual .category-choice{padding:7px 2px;min-height:66px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;background:#f0f3f5;border-radius:17px;font-size:11px;color:#353e4a}
 #manual .category-choice>span{width:30px;height:28px;background:transparent;box-shadow:none;color:#414b58;font-size:23px;border-radius:0;margin:0;min-height:0}#manual .category-choice.active{background:#baf6df;color:#07513e;box-shadow:0 6px 15px #70e7be26}#manual .category-choice.active>span{color:#fff}
+.breakdown-all{margin-top:6px;border-top:1px solid #e8eef1}
 #manual .entry-keyboard{grid-auto-rows:min(7.4vh,58px);flex:0 0 auto;gap:6px;margin-top:7px;padding-top:0;border:0;background:transparent}#manual .entry-keyboard>button{min-height:47px;height:100%;max-height:none;border-radius:14px;background:#ffffffcf;font-size:27px;line-height:1.1}#manual .entry-keyboard .entry-save{height:auto;max-height:none;background:linear-gradient(135deg,#c2ffe6,#9aefd1);color:#114d3b;font-size:17px;font-weight:650;border-radius:20px;padding:8px}
 [hidden]{display:none!important}
 @media(max-width:370px){.preference-controls button{font-size:10px}.preference-surface{gap:3px;padding:5px 3px}.account-detail-toolbar{flex-wrap:wrap;gap:7px}.account-detail-toolbar>div{flex:1;justify-content:space-between}.account-balance-line strong{font-size:25px}#assets .v21-header h1{font-size:23px}#assets #add-account{padding:0 8px;font-size:11px}}
