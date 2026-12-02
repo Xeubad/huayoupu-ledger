@@ -133,12 +133,17 @@ internal class ForkUpdate(private val activity: MainActivity) {
                                 temporary.outputStream().use { output ->
                                     val buffer = ByteArray(64 * 1024)
                                     var total = 0L
+                                    // 5 秒还拿不到 1MB 说明这一路太慢，换源比继续等更快
+                                    val gateDeadline = System.currentTimeMillis() + SPEED_GATE_MS
                                     while (true) {
                                         ensureActive()
                                         val count = input.read(buffer)
                                         if (count < 0) break
                                         total += count
                                         require(total <= 128L * 1024 * 1024)
+                                        if (total < SPEED_GATE_MIN_BYTES && System.currentTimeMillis() > gateDeadline) {
+                                            throw IOException("update source too slow")
+                                        }
                                         checksum.update(buffer, 0, count)
                                         output.write(buffer, 0, count)
                                     }
@@ -249,7 +254,10 @@ internal class ForkUpdate(private val activity: MainActivity) {
 
     companion object {
         const val INSTALL_PERMISSION_REQUEST = 17
-        private const val MANIFEST_TIMEOUT_MS = 5_000L
+        // 清单很小，直连 3 秒拿不到就交给镜像，避免国内网络每次检查都白等
+        private const val MANIFEST_TIMEOUT_MS = 3_000L
+        private const val SPEED_GATE_MS = 5_000L
+        private const val SPEED_GATE_MIN_BYTES = 1L shl 20
         // 回前台时限频，避免切换权限页或短时间切换应用反复联网。
         private var nextAutoCheckAt = 0L
     }

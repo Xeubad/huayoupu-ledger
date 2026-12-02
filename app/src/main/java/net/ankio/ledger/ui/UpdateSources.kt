@@ -11,6 +11,10 @@ import java.net.URL
 
 internal enum class UpdateSource(val host: String) {
     GITHUB("github.com"),
+    // 顺序即下载尝试顺序：先走国内镜像，慢源会在下载阶段被速度门槛踢掉
+    MIRROR_FAST("ghfast.top"),
+    MIRROR_3W("gh.3w.pm"),
+    MIRROR_ISTEED("cors.isteed.cc"),
     MIRROR_ORG("gh-proxy.org"),
     MIRROR_COM("gh-proxy.com");
 
@@ -32,7 +36,7 @@ internal sealed interface UpdateCheck {
 }
 
 internal class UpdateSources(private val releases: String) {
-    private val mirrors = listOf(UpdateSource.MIRROR_ORG, UpdateSource.MIRROR_COM)
+    private val mirrors = UpdateSource.values().filter { it != UpdateSource.GITHUB }
 
     suspend fun check(currentCode: Long, fetch: suspend (UpdateSource, String) -> ForkRelease): UpdateCheck {
         val manifestUrl = "$releases/latest/download/build-info.json"

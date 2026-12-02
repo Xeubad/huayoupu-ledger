@@ -51,12 +51,13 @@ class UpdateSourcesTest {
         val downloaded = sources.download(release) { source, address ->
             tried.add(source.host)
             when (source.host) {
-                "gh-proxy.org" -> throw SocketTimeoutException()
+                "github.com" -> address
                 "gh-proxy.com" -> throw IllegalArgumentException("checksum mismatch")
-                else -> address
+                else -> throw SocketTimeoutException()
             }
         }
-        assertEquals(listOf("gh-proxy.org", "gh-proxy.com", "github.com"), tried)
+        assertEquals(listOf("ghfast.top", "gh.3w.pm", "cors.isteed.cc",
+            "gh-proxy.org", "gh-proxy.com", "github.com"), tried)
         assertEquals("https://github.com/example/ledger/releases/download/v0.5.118-v6/update.apk", downloaded)
     }
 
@@ -69,7 +70,7 @@ class UpdateSourcesTest {
             }
         }.exceptionOrNull()
         assertTrue(failure is CancellationException)
-        assertEquals(listOf("gh-proxy.org"), tried)
+        assertEquals(listOf("ghfast.top"), tried)
     }
 
     @Test fun mirrorPathsAndRedirectsUseOnlyExpectedHttpsHosts() = runBlocking {
@@ -77,14 +78,14 @@ class UpdateSourcesTest {
         sources.download(release) { source, address ->
             mirrorAddress = address
             assertTrue(source.allows(URL("https://release-assets.githubusercontent.com/asset")))
-            assertTrue(source.allows(URL("https://gh-proxy.org/asset")))
-            assertFalse(source.allows(URL("http://gh-proxy.org/asset")))
-            assertFalse(source.allows(URL("https://gh-proxy.org:444/asset")))
-            assertFalse(source.allows(URL("https://user@gh-proxy.org/asset")))
-            assertFalse(source.allows(URL("https://gh-proxy.com/asset")))
-            assertFalse(source.allows(URL("https://gh-proxy.org.example/asset")))
+            assertTrue(source.allows(URL("https://${source.host}/asset")))
+            assertFalse(source.allows(URL("http://${source.host}/asset")))
+            assertFalse(source.allows(URL("https://${source.host}:444/asset")))
+            assertFalse(source.allows(URL("https://user@${source.host}/asset")))
+            assertFalse(source.allows(URL("https://evil.example/asset")))
             assertNull(URL(address).query)
+            address
         }
-        assertEquals("https://gh-proxy.org/https://github.com/example/ledger/releases/download/v0.5.118-v6/update.apk", mirrorAddress)
+        assertEquals("https://ghfast.top/https://github.com/example/ledger/releases/download/v0.5.118-v6/update.apk", mirrorAddress)
     }
 }
