@@ -42,7 +42,7 @@ sealed class IngestResult {
 
 data class DeletedRecord(val id:Long,val expiresAt:Long)
 
-class LedgerStore(context: Context, private val name: String = "ledger.db", private val screenshots: ScreenshotStore = ScreenshotStore.get(context)) : SQLiteOpenHelper(context, name, null, 19) {
+class LedgerStore(context: Context, private val name: String = "ledger.db", private val screenshots: ScreenshotStore = ScreenshotStore.get(context)) : SQLiteOpenHelper(context, name, null, 20) {
     internal val reimbursementContext: Context = context.applicationContext
     private val appContext: Context = context.applicationContext
     internal val reimbursementDirectory = java.io.File(context.filesDir, "reimbursement-originals/" + UUID.nameUUIDFromBytes(name.toByteArray()).toString())
@@ -90,11 +90,11 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         createShareProviderColumn(db)
         CategoryNames.create(db)
         CategoryIcons.create(db)
-        MerchantCategories.create(db)
+        MerchantProfiles.create(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..18 && newVersion==19) { "Unsupported database migration $oldVersion → $newVersion" }
+        check(oldVersion in 1..19 && newVersion==20) { "Unsupported database migration $oldVersion → $newVersion" }
         if(oldVersion<13)upgradeLegacy(db,oldVersion,13)
         if(oldVersion<14) {
             AccountPostings.create(db)
@@ -105,8 +105,8 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         if(oldVersion<16)migrateCategories(db)
         CategoryNames.create(db)
         CategoryIcons.create(db)
-        // v19：商户 → 分类记忆，仅用户修改分类时写入。
-        if(oldVersion<19) MerchantCategories.create(db)
+        // v20：商户分类记忆升级为商户档案，旧表数据迁移后删除。
+        if(oldVersion<20) MerchantProfiles.migrateFromCategories(db)
     }
 
     /**
@@ -1393,18 +1393,51 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         val updated = writableDatabase.update("records", ContentValues().apply { put("category",category) },
             "id=? AND uid=?", arrayOf(id.toString(),uid)) == 1
         // 用户主动改分类即视为学习：记住该商户，下次识别直接命中。
-        if (updated) MerchantNames.key(record.bill.merchant)?.let {
-            MerchantCategories.remember(writableDatabase, it, direction, category)
-        }
+        if (updated) rememberMerchantCategory(record, category)
         return updated
     }
 
     /** 商户记忆与历史统计，供识别阶段决策分类。 */
     fun merchantCategory(merchantKey: String, direction: Direction): String? =
-        MerchantCategories.category(readableDatabase, merchantKey, direction)
+        MerchantProfiles.get(readableDatabase, merchantKey, direction)?.category
+
+    fun merchantProfile(merchantKey: String, direction: Direction): MerchantProfile? =
+        MerchantProfiles.get(readableDatabase, merchantKey, direction)
 
     fun categoryHistory(merchant: String, direction: Direction): Map<String, Int> =
-        MerchantCategories.history(readableDatabase, merchant, direction)
+        MerchantProfiles.history(readableDatabase, merchant, direction)
+
+    /** 最近更新的商户档案，识别时注入提示词。 */
+    fun recentProfiles(direction: Direction, limit: Int = MerchantProfiles.RECENT_LIMIT): List<MerchantProfile> =
+        MerchantProfiles.recent(readableDatabase, direction, limit)
+
+    /** 删除商户档案；已有账单和统计不受影响。 */
+    @Synchronized
+    fun deleteMerchantProfile(merchantKey: String, direction: Direction): Boolean =
+        MerchantProfiles.delete(writableDatabase, merchantKey, direction)
+
+    /** 用户确认入账：写入商户档案，标签和备注一并保留。 */
+    @Synchronized
+    fun rememberMerchant(record: LedgerRecord) {
+        val key = MerchantNames.key(record.bill.merchant) ?: return
+        val direction = record.bill.direction ?: return
+        MerchantProfiles.upsert(writableDatabase, MerchantProfile(
+            merchantKey = key, direction = direction, merchantName = record.bill.merchant,
+            category = record.bill.category, tags = record.tags, note = record.note,
+            source = MerchantProfiles.SOURCE_USER, updatedAt = System.currentTimeMillis()))
+    }
+
+    /** 用户改分类：只更新档案的分类，保留商户名、标签和备注。 */
+    @Synchronized
+    private fun rememberMerchantCategory(record: LedgerRecord, category: String) {
+        val key = MerchantNames.key(record.bill.merchant) ?: return
+        val direction = record.bill.direction ?: return
+        val db = writableDatabase
+        val existing = MerchantProfiles.get(db, key, direction)
+        MerchantProfiles.upsert(db, (existing ?: MerchantProfile(key, direction, record.bill.merchant, category))
+            .copy(merchantName = record.bill.merchant.ifBlank { existing?.merchantName.orEmpty() },
+                category = category, updatedAt = System.currentTimeMillis()))
+    }
 
     fun customCategories(): List<CustomCategory> = readableDatabase.query("custom_categories", null,
         null, null, null, null, "direction ASC, rowid ASC").use { cursor -> buildList {

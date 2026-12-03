@@ -43,6 +43,15 @@ class AutomaticCategoryTest {
                 // 再改一次按最近一次覆盖。
                 assertTrue(store.updateBillCategory(known.id,known.uid,"交通"))
                 assertEquals("交通",store.merchantCategory(merchantKey,Direction.EXPENSE))
+                // 商户档案保留显示名，可列出最近使用的档案。
+                val profile=requireNotNull(store.merchantProfile(merchantKey,Direction.EXPENSE))
+                assertEquals("合成商户",profile.merchantName)
+                assertEquals("交通",profile.category)
+                assertTrue(store.recentProfiles(Direction.EXPENSE).any { it.merchantKey==merchantKey })
+                // 删除只移除档案，不影响已有账单。
+                assertTrue(MerchantProfiles.delete(store.writableDatabase,merchantKey,Direction.EXPENSE))
+                assertNull(store.merchantProfile(merchantKey,Direction.EXPENSE))
+                assertEquals(3,store.all().size)
             }
         } finally { context.deleteDatabase(dbName) }
     }
