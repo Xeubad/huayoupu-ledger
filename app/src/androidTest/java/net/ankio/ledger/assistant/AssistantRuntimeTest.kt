@@ -1,0 +1,178 @@
+package net.ankio.ledger.assistant
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
+import net.ankio.ledger.core.Capture
+import net.ankio.ledger.core.Direction
+import net.ankio.ledger.core.ParsedBill
+import net.ankio.ledger.core.RecordState
+import net.ankio.ledger.core.Source
+import net.ankio.ledger.data.LedgerRecord
+import net.ankio.ledger.data.LedgerStore
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.time.LocalDate
+import java.time.ZoneId
+
+/**
+ * 出站隔离的验收测试：用真实测试账本和可控假传输，
+ * 检查模型实际收到的每一次请求都不含金额、商户、备注或卡片字段。
+ */
+@RunWith(AndroidJUnit4::class)
+class AssistantRuntimeTest {
+    private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private val zone = ZoneId.systemDefault()
+    private fun at(day: String) = LocalDate.parse(day).atStartOfDay(zone).toInstant().toEpochMilli()
+
+    private fun row(day: String, amount: Long, merchant: String, note: String = "") = LedgerRecord(
+        capture = Capture(Source.MANUAL, "runtime-test", "", at(day)),
+        bill = ParsedBill(amount, Direction.EXPENSE, merchant, "餐饮", at(day), null, true, "", true),
+        state = RecordState.POSTED,
+        note = note,
+    )
+
+    /** 记录每次请求并按脚本返回响应。 */
+    private class FakeTransport(private val script: List<JSONObject>) : AssistantTransport {
+        val requests = mutableListOf<JSONObject>()
+        private var index = 0
+        override suspend fun complete(url: String, apiKey: String, body: JSONObject): JSONObject {
+            requests += JSONObject(body.toString())
+            return script.getOrElse(index++) { text("已完成") }
+        }
+
+        companion object {
+            fun toolCall(name: String, arguments: String, id: String = "call_1") = JSONObject().put(
+                "choices", org.json.JSONArray().put(JSONObject().put("message", JSONObject()
+                    .put("role", "assistant").put("content", JSONObject.NULL)
+                    .put("tool_calls", org.json.JSONArray().put(JSONObject()
+                        .put("id", id).put("type", "function")
+                        .put("function", JSONObject().put("name", name).put("arguments", arguments))))))
+            )
+            fun text(content: String) = JSONObject().put(
+                "choices", org.json.JSONArray().put(JSONObject().put("message", JSONObject()
+                    .put("role", "assistant").put("content", content)))
+            )
+            fun error(message: String) = JSONObject().put("error", JSONObject().put("message", message))
+        }
+    }
+
+    private fun withStore(block: (LedgerStore) -> Unit) {
+        val name = "runtime-${System.nanoTime()}.db"
+        val store = LedgerStore(context, name)
+        try {
+            block(store)
+        } finally {
+            store.close()
+            context.deleteDatabase(name)
+        }
+    }
+
+    /** 工具调用后，第二次请求只能看到受控状态，看不到金额、商户或备注。 */
+    @Test
+    fun toolResultOnlyExposesStatus() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 123456, "秘密商户", "私密备注")))
+        val transport = FakeTransport(listOf(
+            FakeTransport.toolCall("ledger_summary", """{"from":"2026-11-01","through":"2026-11-30"}"""),
+            FakeTransport.text("已为你查到，结果见下方卡片"),
+        ))
+        val cards = mutableListOf<JSONObject>()
+        val result = runBlocking {
+            AssistantRuntime(AssistantQueryService(store, zone), transport).run(
+                baseUrl = "https://example.test/v1",
+                apiKey = "test-key",
+                model = "test-model",
+                question = "这个月花了多少",
+                onCard = { cards += it },
+            )
+        }
+        assertEquals("ok", result.status)
+        assertEquals(1, cards.size)
+        assertEquals(123456L, cards[0].getJSONObject("totals").getLong("expense"))
+        assertEquals(2, transport.requests.size)
+
+        // 第一次请求：只有用户问句与工具声明。
+        val first = transport.requests[0].toString()
+        assertTrue("first=$first", first.contains("这个月花了多少"))
+        assertFalse("first=$first", first.contains("秘密商户"))
+        assertFalse("first=$first", first.contains("私密备注"))
+        assertFalse("first=$first", first.contains("123456"))
+
+        // 第二次请求：工具结果只剩 status。
+        val second = transport.requests[1].toString()
+        assertTrue("second=$second", second.contains("status"))
+        assertFalse("second=$second", second.contains("123456"))
+        assertFalse("second=$second", second.contains("秘密商户"))
+        assertFalse("second=$second", second.contains("私密备注"))
+        assertFalse("second=$second", second.contains("calculatedAt"))
+        assertFalse("second=$second", second.contains("totals"))
+    }
+
+    /** 历史回放只带问句与状态，不带上一轮的卡片数字。 */
+    @Test
+    fun replayHistoryExcludesLedgerNumbers() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 987654, "秘密商户")))
+        val transport = FakeTransport(listOf(FakeTransport.text("好的")))
+        runBlocking {
+            AssistantRuntime(AssistantQueryService(store, zone), transport).run(
+                baseUrl = "https://example.test/v1",
+                apiKey = "test-key",
+                model = "test-model",
+                question = "那上个月呢",
+                history = listOf("这个月花了多少" to "ok"),
+                onCard = {},
+            )
+        }
+        val sent = transport.requests.single().toString()
+        assertTrue(sent.contains("这个月花了多少"))
+        assertTrue(sent.contains("那上个月呢"))
+        assertFalse(sent.contains("987654"))
+    }
+
+    /** 解释生成失败时，已产出的卡片仍然可用。 */
+    @Test
+    fun explanationFailureKeepsCard() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 4500, "商户A")))
+        val transport = FakeTransport(listOf(
+            FakeTransport.toolCall("ledger_summary", """{"from":"2026-11-01","through":"2026-11-30"}"""),
+            FakeTransport.error("rate limited"),
+        ))
+        val cards = mutableListOf<JSONObject>()
+        val result = runBlocking {
+            AssistantRuntime(AssistantQueryService(store, zone), transport).run(
+                baseUrl = "https://example.test/v1", apiKey = "k", model = "m",
+                question = "这个月花了多少", onCard = { cards += it },
+            )
+        }
+        assertEquals("failed", result.status)
+        assertEquals(1, cards.size)
+        assertEquals(4500L, cards[0].getJSONObject("totals").getLong("expense"))
+    }
+
+    /** 模型尝试写账本时，工具拒绝且账本不变。 */
+    @Test
+    fun writeAttemptIsRejected() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 1000, "商户A")))
+        val before = store.readableDatabase.rawQuery("SELECT COUNT(*) FROM records", null).use { it.moveToFirst(); it.getInt(0) }
+        val transport = FakeTransport(listOf(
+            FakeTransport.toolCall("ledger_summary", """{"from":"2026-11-01","through":"2026-11-30"}"""),
+            FakeTransport.text("没有找到可修改的账单"),
+        ))
+        runBlocking {
+            AssistantRuntime(AssistantQueryService(store, zone), transport).run(
+                baseUrl = "https://example.test/v1", apiKey = "k", model = "m",
+                question = "帮我删掉昨天那笔", onCard = {},
+            )
+        }
+        val after = store.readableDatabase.rawQuery("SELECT COUNT(*) FROM records", null).use { it.moveToFirst(); it.getInt(0) }
+        assertEquals(before, after)
+        // 第一次请求里只有四个只读工具，没有写入工具。
+        val tools = transport.requests[0].getJSONArray("tools")
+        val names = (0 until tools.length()).map { tools.getJSONObject(it).getJSONObject("function").getString("name") }
+        assertEquals(setOf("ledger_summary", "ledger_breakdown", "ledger_compare", "ledger_list"), names.toSet())
+    }
+}

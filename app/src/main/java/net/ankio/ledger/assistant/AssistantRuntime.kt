@@ -1,0 +1,104 @@
+package net.ankio.ledger.assistant
+
+import com.google.adk.kt.agents.LlmAgent
+import com.google.adk.kt.agents.RunConfig
+import com.google.adk.kt.agents.StreamingMode
+import com.google.adk.kt.runners.InMemoryRunner
+import com.google.adk.kt.sessions.SessionKey
+import com.google.adk.kt.types.Content
+import com.google.adk.kt.types.Part
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+
+/** 一轮运行的结果；卡片已在运行过程中通过回调交给本地页面。 */
+data class AssistantResult(
+    val status: String,
+    val explanation: String = "",
+    val error: String = "",
+)
+
+/**
+ * 一轮对话的编排：构造 Agent、限定预算、收集本地卡片、把纯文本解释回传。
+ * 每轮使用独立 ADK 会话，历史只以“用户问题 + 受控状态”的摘要重新注入。
+ */
+class AssistantRuntime(
+    private val queryService: AssistantQueryService,
+    private val transport: AssistantTransport,
+) {
+    suspend fun run(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        question: String,
+        history: List<Pair<String, String>> = emptyList(),
+        onCard: (JSONObject) -> Unit,
+    ): AssistantResult {
+        val toolsUsed = AtomicInteger(0)
+        val lastStatus = arrayOf("ok")
+        val tools = AssistantTools.all(queryService) { card -> onCard(card) }.map { tool ->
+            object : com.google.adk.kt.tools.FunctionTool(tool.name, tool.description) {
+                override fun declaration() = tool.declaration()
+                override suspend fun execute(ctx: com.google.adk.kt.tools.ToolContext, args: Map<String, Any?>): Any {
+                    // 工具调用次数硬上限：超出后不再查账，直接回不可用。
+                    if (toolsUsed.incrementAndGet() > MAX_TOOL_CALLS) return mapOf("status" to "unavailable")
+                    val result = tool.execute(ctx, args)
+                    (result as? Map<*, *>)?.get("status")?.let { lastStatus[0] = it.toString() }
+                    return result
+                }
+            }
+        }
+        val agent = LlmAgent.builder()
+            .name(AGENT_NAME)
+            .model(AssistantModel(transport, baseUrl, apiKey, model, tools.map { it.declaration() }))
+            .instruction(AssistantPrompt.INSTRUCTION)
+            .tools(tools)
+            .build()
+        val runner = InMemoryRunner(agent, APP_NAME)
+        try {
+            val sessionId = UUID.randomUUID().toString()
+            runner.sessionService.createSession(SessionKey(APP_NAME, USER_ID, sessionId))
+            val prompt = replay(history, question)
+            // 45 秒总预算覆盖所有模型请求与工具调用；取消时由调用方取消协程。
+            val events = withTimeout(TIMEOUT_MS) {
+                runner.runAsync(
+                    APP_NAME, USER_ID, sessionId,
+                    Content(role = "user", parts = listOf(Part(text = prompt))),
+                    emptyMap(),
+                    RunConfig(streamingMode = StreamingMode.NONE, maxLlmCalls = MAX_LLM_CALLS),
+                ).toList()
+            }
+            val error = events.firstNotNullOfOrNull { it.errorMessage?.takeIf(String::isNotBlank) }
+            if (error != null) return AssistantResult(status = "failed", error = error)
+            val explanation = events.mapNotNull { event -> event.content?.parts?.mapNotNull { it.text }?.joinToString("") }
+                .joinToString("").trim()
+            return AssistantResult(status = lastStatus[0], explanation = explanation)
+        } finally {
+            runner.close()
+        }
+    }
+
+    /** 可回放上下文只保留用户问句与受控状态，裁剪到最近 6 个完整轮次。 */
+    private fun replay(history: List<Pair<String, String>>, question: String): String {
+        if (history.isEmpty()) return question
+        val recent = history.takeLast(MAX_HISTORY_TURNS)
+        return buildString {
+            appendLine("最近对话（仅供理解追问，不包含任何金额数据）：")
+            for ((q, status) in recent) appendLine("- 用户：$q（结果：$status）")
+            appendLine()
+            append("本轮问题：$question")
+        }
+    }
+
+    private companion object {
+        const val APP_NAME = "huayoupu_ledger"
+        const val AGENT_NAME = "ledger_assistant"
+        const val USER_ID = "local"
+        const val TIMEOUT_MS = 45_000L
+        const val MAX_LLM_CALLS = 4
+        const val MAX_TOOL_CALLS = 6
+        const val MAX_HISTORY_TURNS = 6
+    }
+}

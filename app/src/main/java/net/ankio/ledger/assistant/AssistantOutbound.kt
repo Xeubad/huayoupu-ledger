@@ -1,0 +1,170 @@
+package net.ankio.ledger.assistant
+
+import com.google.adk.kt.models.LlmRequest
+import com.google.adk.kt.models.LlmResponse
+import com.google.adk.kt.types.Content
+import com.google.adk.kt.types.FunctionCall
+import com.google.adk.kt.types.Part
+import com.google.adk.kt.types.Schema
+import com.google.adk.kt.types.Type
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.coroutines.coroutineContext
+
+/**
+ * 出站序列化的唯一入口。所有请求都从 ADK 的 [LlmRequest] 按白名单字段重新构造，
+ * 不直接序列化框架对象，避免把本地卡片、候选或数据库记录带出去。
+ */
+object AssistantOutbound {
+    private val MESSAGE_KEYS = setOf("role", "content", "tool_calls", "tool_call_id")
+
+    /** 工具结果只允许回传固定状态，其余键（金额、笔数、分组）在出站前再裁剪一次。 */
+    val TOOL_RESULT_KEYS = setOf("status")
+
+    fun request(model: String, request: LlmRequest, declarations: List<com.google.adk.kt.types.FunctionDeclaration>): JSONObject {
+        val body = JSONObject().put("model", model).put("temperature", 0)
+        val messages = JSONArray()
+        for (content in request.contents) messages.put(message(content))
+        body.put("messages", messages)
+        val tools = JSONArray()
+        for (declaration in declarations) {
+            tools.put(JSONObject().put("type", "function").put("function", function(declaration)))
+        }
+        if (tools.length() > 0) body.put("tools", tools)
+        body.put("stream", false)
+        return body
+    }
+
+    private fun message(content: Content): JSONObject {
+        val role = when (content.role) {
+            "model" -> "assistant"
+            "function", "tool" -> "tool"
+            else -> "user"
+        }
+        val texts = content.parts.mapNotNull { it.text?.takeIf(String::isNotBlank) }
+        val calls = content.parts.mapNotNull { it.functionCall }
+        val results = content.parts.mapNotNull { it.functionResponse }
+        return when {
+            results.isNotEmpty() -> JSONObject()
+                .put("role", "tool")
+                .put("tool_call_id", results.first().id ?: results.first().name)
+                .put("content", JSONObject(scopedResult(results.first().response)).toString())
+            calls.isNotEmpty() -> JSONObject()
+                .put("role", "assistant")
+                .put("content", texts.joinToString("\n"))
+                .put("tool_calls", JSONArray().apply {
+                    for (call in calls) put(JSONObject()
+                        .put("id", call.id ?: call.name)
+                        .put("type", "function")
+                        .put("function", JSONObject().put("name", call.name).put("arguments", JSONObject(call.args).toString())))
+                })
+            else -> JSONObject().put("role", role).put("content", texts.joinToString("\n"))
+        }
+    }
+
+    /** 只剩 [TOOL_RESULT_KEYS] 中的键；防御工具实现意外返回额外字段。 */
+    private fun scopedResult(response: Map<String, Any?>): Map<String, Any?> =
+        response.filterKeys { it in TOOL_RESULT_KEYS }
+
+    private fun function(declaration: com.google.adk.kt.types.FunctionDeclaration): JSONObject =
+        JSONObject()
+            .put("name", declaration.name)
+            .put("description", declaration.description ?: "")
+            .put("parameters", schema(declaration.parameters))
+
+    fun schema(schema: Schema?): JSONObject {
+        val out = JSONObject()
+        if (schema == null) return out.put("type", "object").put("properties", JSONObject())
+        out.put("type", schema.type?.name?.lowercase() ?: "object")
+        schema.description?.let { out.put("description", it) }
+        schema.properties?.takeIf { it.isNotEmpty() }?.let { properties ->
+            out.put("properties", JSONObject().apply {
+                properties.forEach { (key, value) -> put(key, schema(value)) }
+            })
+        }
+        schema.items?.let { out.put("items", schema(it)) }
+        schema.required?.takeIf { it.isNotEmpty() }?.let { out.put("required", JSONArray(it)) }
+        schema.enum?.takeIf { it.isNotEmpty() }?.let { out.put("enum", JSONArray(it)) }
+        return out
+    }
+
+    /** 校验出站 body：只允许白名单键，字符串不得为空对象占位符。 */
+    fun validate(body: JSONObject) {
+        require(body.keys().asSequence().all { it in setOf("model", "messages", "tools", "temperature", "stream") }) {
+            "出站请求包含未允许的字段"
+        }
+        val messages = body.getJSONArray("messages")
+        for (i in 0 until messages.length()) {
+            val message = messages.getJSONObject(i)
+            require(message.keys().asSequence().all { it in MESSAGE_KEYS }) { "出站消息包含未允许的字段" }
+            require(!message.has("name")) { "出站消息不得携带名称" }
+        }
+    }
+
+    /** 把 OpenAI 兼容响应转成 ADK 的 LlmResponse；工具调用与文本都走 Part。 */
+    fun response(raw: JSONObject): LlmResponse {
+        raw.optJSONObject("error")?.let { error ->
+            return LlmResponse.builder().errorMessage(error.optString("message", "模型服务返回错误")).build()
+        }
+        val message = raw.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+        val parts = mutableListOf<Part>()
+        // OpenAI 兼容响应在没有文本时把 content 设为 null，不能当成字符串 "null" 发回去。
+        message?.opt("content")?.takeIf { it != JSONObject.NULL }?.toString()?.trim()
+            ?.takeIf { it.isNotEmpty() && it != "null" }?.let { parts += Part(text = it) }
+        message?.optJSONArray("tool_calls")?.let { calls ->
+            for (i in 0 until calls.length()) {
+                val call = calls.optJSONObject(i) ?: continue
+                val fn = call.optJSONObject("function") ?: continue
+                val args = runCatching { JSONObject(fn.optString("arguments", "{}")) }.getOrDefault(JSONObject())
+                parts += Part(functionCall = FunctionCall(
+                    name = fn.optString("name"),
+                    args = args.keys().asSequence().associateWith { args.get(it) },
+                    id = call.optString("id").takeIf { it.isNotBlank() },
+                ))
+            }
+        }
+        return LlmResponse.builder().content(Content(role = "model", parts = parts)).build()
+    }
+}
+
+/** 传输层可注入假实现，测试不需要真实网络。 */
+fun interface AssistantTransport {
+    suspend fun complete(url: String, apiKey: String, body: JSONObject): JSONObject
+}
+
+/** 零依赖 HTTP 实现；超时同时覆盖连接与读取，取消时中断协程。 */
+class HttpAssistantTransport(private val timeoutMs: Int = 30_000) : AssistantTransport {
+    override suspend fun complete(url: String, apiKey: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
+        val parsed = URL(url)
+        require(parsed.protocol == "http" || parsed.protocol == "https") { "仅支持 HTTP 或 HTTPS 地址" }
+        val connection = (parsed.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("Authorization", "Bearer $apiKey")
+        }
+        try {
+            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            coroutineContext.ensureActive()
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val text = stream?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
+            coroutineContext.ensureActive()
+            if (code !in 200..299) throw AssistantHttpException(code, text.take(200))
+            JSONObject(text)
+        } finally {
+            connection.disconnect()
+        }
+    }
+}
+
+/** 保留状态码，界面据此区分认证失败、限流和超时。 */
+class AssistantHttpException(val code: Int, val body: String) : Exception("HTTP $code")
