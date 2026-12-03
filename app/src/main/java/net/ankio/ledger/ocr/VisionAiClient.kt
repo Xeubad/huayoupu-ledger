@@ -11,7 +11,6 @@ import java.io.BufferedReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Instant
-import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
@@ -161,8 +160,9 @@ class VisionAiClient(private val transport: VisionAiTransport = HttpVisionAiTran
         for (pattern in TIME_ONLY_PATTERNS) {
             runCatching {
                 val time = LocalTime.parse(text, DateTimeFormatter.ofPattern(pattern))
-                var at = LocalDate.ofInstant(Instant.ofEpochMilli(receivedAt), ZoneId.systemDefault())
-                    .atTime(time).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                // 用 LocalDateTime 取当天日期，避免 LocalDate#ofInstant 需要 API 34。
+                var at = LocalDateTime.ofInstant(Instant.ofEpochMilli(receivedAt), ZoneId.systemDefault())
+                    .with(time).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
                 // 例如 23:58 的截图在次日 00:05 导入，补全到今天会晚于识别时刻，应落在昨天。
                 if (at > receivedAt + CLOCK_SKEW) at -= 86_400_000L
                 at
