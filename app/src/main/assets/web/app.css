@@ -258,6 +258,12 @@ input[inputmode="decimal"]:focus,.entry-number input:focus{outline:none;box-shad
 .category-manager-row .sheet-row-label>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .category-manager-row button,.category-manager-tools button{min-height:48px}
 .category-manager-row>button[data-category-edit],.category-manager-tools button{color:var(--primary,#268c76);padding-inline:8px;flex:none}
-.category-manager-row>button[data-built="false"]{color:#b35b62}
+#category-delete{color:#b35b62;min-height:44px;padding-inline:4px}
+.category-icon-picker{border:0;padding:0;margin:12px 0;min-inline-size:0}
+.category-icon-picker legend{padding:0;margin-bottom:8px;font-size:14px;color:var(--ink)}
+.category-icon-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.category-icon-grid button{min-height:48px;padding:4px 0;display:grid;place-content:center;justify-items:center;gap:3px;border:1px solid var(--line,#dce9e4);border-radius:8px;background:var(--surface,#fff);color:var(--ink);font-size:17px}
+.category-icon-grid button span{font-size:11px}
+.category-icon-grid button[aria-pressed="true"]{border-color:var(--primary,#268c76);color:var(--primary,#268c76);background:var(--mint-soft,#e6f6ef)}
 .category-manager-tools{display:flex;justify-content:flex-end}
 .category-manager-children{padding-inline-start:20px}

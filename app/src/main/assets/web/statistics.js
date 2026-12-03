@@ -264,7 +264,7 @@ function drawStatisticsCategories(summary,range,direction){
  }).join(',')+')':'var(--surface-2, #e6edf2)';
  $('donut-labels').innerHTML=statisticsDonutLabels(labels);
  $('chart-labels').innerHTML=visible.map((row,i)=>`<div class="legend-row"><i class="dot" style="background:${chartColors[i]}" aria-hidden="true"></i><span>${escapeText(displayName(row))}</span><span>${percentage(row)}%</span></div>`).join('')||'<span class="muted small">暂无分类数据</span>';
- $('ranking').innerHTML=ranked.map(row=>`<button type="button" data-ranking-category="${escapeText(row.name)}" class="category-row ranking-row">${categoryBadge(row.name)}<span class="category-middle ranking-info"><span class="ranking-line"><span class="category-name">${escapeText(displayName(row))}</span><span class="percentage">${percentage(row)}%</span></span><span class="ranking-scale"><span class="ranking-bar" aria-hidden="true"><i style="width:${percentage(row)}%"></i></span><span class="ranking-meta">${row.count} 笔</span></span></span><span class="category-amount">${statisticsMoney(row.amount)}</span><span class="chevron" aria-hidden="true">›</span></button>`).join('')||'<div class="empty-state">本期暂无这类账单</div>';
+ $('ranking').innerHTML=ranked.map(row=>`<button type="button" data-ranking-category="${escapeText(row.name)}" class="category-row ranking-row">${categoryBadge(row.name,direction)}<span class="category-middle ranking-info"><span class="ranking-line"><span class="category-name">${escapeText(displayName(row))}</span><span class="percentage">${percentage(row)}%</span></span><span class="ranking-scale"><span class="ranking-bar" aria-hidden="true"><i style="width:${percentage(row)}%"></i></span><span class="ranking-meta">${row.count} 笔</span></span></span><span class="category-amount">${statisticsMoney(row.amount)}</span><span class="chevron" aria-hidden="true">›</span></button>`).join('')||'<div class="empty-state">本期暂无这类账单</div>';
  $('ranking').querySelectorAll('[data-ranking-category]').forEach((button,index)=>{
   const row=ranked[index];
   button.onclick=()=>openCategoryBreakdown(summary,row,range,direction);
@@ -315,7 +315,7 @@ function drawStatisticsTop(summary,range,direction){
   const category=String(row.category||'').trim()||'未分类';
   // 副标题优先商户，其次备注，都没有时退回发生日期，避免出现空行。
   const detail=String(row.merchant||'').trim()||String(row.note||'').trim()||localTime(row.occurredAt).slice(5,10).replace('-','.');
-  return `<button type="button" class="stats-top-row" data-top-record="${row.id}"><span class="stats-top-rank" aria-hidden="true">${index+1}</span>${categoryBadge(category)}<span class="stats-top-info"><span class="category-name">${escapeText(categoryLabel(category,row.direction))}</span><small>${escapeText(detail)}</small></span><span class="category-amount">${statisticsMoney(row.amount)}</span><span class="chevron" aria-hidden="true">›</span></button>`;
+  return `<button type="button" class="stats-top-row" data-top-record="${row.id}"><span class="stats-top-rank" aria-hidden="true">${index+1}</span>${categoryBadge(category,row.direction)}<span class="stats-top-info"><span class="category-name">${escapeText(categoryLabel(category,row.direction))}</span><small>${escapeText(detail)}</small></span><span class="category-amount">${statisticsMoney(row.amount)}</span><span class="chevron" aria-hidden="true">›</span></button>`;
  }).join('');
  root.querySelectorAll('[data-top-record]').forEach(button=>{
   button.onclick=()=>{

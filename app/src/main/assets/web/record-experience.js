@@ -67,7 +67,7 @@ const RecordExperience=(()=>{
   const symbol=a?.kind==='wechat'?'<i class="fa-brands fa-weixin record-wechat" aria-hidden="true"></i>':a?AccountExperience.symbol(a):line('card');
   const accountText=usesDefaultOnSave()?'保存时使用默认账户':accountLabel(draft.accountUid)+(isDefault?' (默认)':'');
   $('record-account').innerHTML='<span class="record-select-surface">'+symbol+`<span class="record-select-value">${escapeText(accountText)}</span>`+line('down')+'</span>';$('record-account').disabled=working;
-  const categoryValue=$('category').dataset.value,categoryIcon=iconForCategory(categoryValue);$('category').innerHTML='<span class="record-select-surface">'+(categoryIcon?icon(categoryIcon):line('bolt'))+`<span class="record-select-value">${escapeText(categoryLabel(categoryValue,$('direction').dataset.value))}</span>`+line('down')+'</span>';
+  const categoryValue=$('category').dataset.value,categoryIcon=iconForCategory(categoryValue,$('direction').dataset.value);$('category').innerHTML='<span class="record-select-surface">'+(categoryIcon?icon(categoryIcon):line('bolt'))+`<span class="record-select-value">${escapeText(categoryLabel(categoryValue,$('direction').dataset.value))}</span>`+line('down')+'</span>';
   $('record-account-label').textContent=income?'存入账户':'支出账户';
   $('record-reimbursement-switch').setAttribute('aria-checked',$('reimbursement-yes').getAttribute('aria-pressed'));$('record-reimbursement-switch').disabled=working;
   const reimbursementLabel=document.querySelector('#bill-reimbursement-editor>span');if(reimbursementLabel._recordOriginalHTML==null)reimbursementLabel._recordOriginalHTML=reimbursementLabel.innerHTML;reimbursementLabel.innerHTML=line('receipt')+'标记为待报销';
