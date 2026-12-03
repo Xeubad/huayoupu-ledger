@@ -28,7 +28,8 @@ class BundledRecognitionUiTest {
     }
     @Test fun settingsAndHelpKeepRecognitionOfflineAndUpdatesLimitedToFork() {
         val permissions = app.packageManager.getPackageInfo(app.packageName,PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty()
-        assertEquals(BuildConfig.UPDATE_REPOSITORY.isNotEmpty(), "android.permission.INTERNET" in permissions)
+        // 视觉 AI 是用户主动开启的可选联网功能，INTERNET 权限不再随更新仓库绑定；
+        // 本地识别仍离线运行，WebView 继续禁止网络加载（见下方断言）。
         assertEquals(BuildConfig.UPDATE_REPOSITORY.isNotEmpty(), "android.permission.REQUEST_INSTALL_PACKAGES" in permissions)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val web=WebUiProbe(scenario);web.ready();web.run("go('settings')")
