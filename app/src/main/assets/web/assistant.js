@@ -143,16 +143,17 @@ const AssistantScreen = (() => {
     const state = turn.state || 'completed';
     const status = turn.status || '';
     const cards = turn.cards || [];
+    // 每条说明带错误标记，失败文案单独着色，其余保持中性灰。
     const notes = [];
-    if (state === 'running') notes.push(statusText('running'));
-    else if (state === 'interrupted') notes.push('本轮已停止');
-    else if (state === 'failed') notes.push(turn.error || '查询失败，可重试');
-    else if (status && status !== 'ok') notes.push(statusText(status));
-    if (turn.explanation) notes.push(turn.explanation);
+    if (state === 'running') notes.push({ text: statusText('running') });
+    else if (state === 'interrupted') notes.push({ text: '本轮已停止' });
+    else if (state === 'failed') notes.push({ text: turn.error || '查询失败，可重试', error: true });
+    else if (status && status !== 'ok') notes.push({ text: statusText(status) });
+    if (turn.explanation) notes.push({ text: turn.explanation });
     return `<div class="asst-turn">
       <div class="asst-question">${escapeHtml(turn.question || '')}</div>
       <div class="asst-answer">
-        ${notes.map((text) => `<p class="asst-note">${escapeHtml(text)}</p>`).join('')}
+        ${notes.map((note) => `<p class="asst-note${note.error ? ' is-error' : ''}">${escapeHtml(note.text)}</p>`).join('')}
         ${cards.map(renderCard).join('')}
       </div>
     </div>`;
@@ -223,7 +224,7 @@ const AssistantScreen = (() => {
     sendButton.hidden = busy;
     stopButton.hidden = !busy;
     sendButton.disabled = !allowed || busy;
-    input.placeholder = allowed ? '用一句话查账，例如：这个月外卖花了多少' : '先开启账本助手并同意发送对话';
+    input.placeholder = allowed ? '问一句，例如：这个月外卖花了多少' : '先在下方开启并同意发送';
     // 只有进入正常对话态才把输入框吸到底部，设置面板展开时保持文档流。
     el('asst-composer').classList.toggle('sticky', allowed);
   }
