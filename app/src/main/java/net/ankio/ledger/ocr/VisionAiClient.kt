@@ -152,13 +152,15 @@ class VisionAiClient(private val transport: VisionAiTransport = HttpVisionAiTran
             runCatching {
                 LocalDateTime.parse(text, DateTimeFormatter.ofPattern(pattern))
                     .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-            }.getOrNull()?.takeIf { it in MIN_TIME..(receivedAt + 5 * 60_000L) }?.let { return it }
+            }.getOrNull()?.takeIf { it in MIN_TIME..(receivedAt + FUTURE_TOLERANCE) }?.let { return it }
         }
         return null
     }
 
     private companion object {
         const val MIN_TIME = 946_656_000_000L
+        // 支付截图的时间通常早于识别时刻；留 24 小时余量，避免设备时钟偏差误判为无效时间。
+        const val FUTURE_TOLERANCE = 24 * 60 * 60_000L
         val TRANSACTION_ID = Regex("[A-Za-z0-9_-]{8,64}")
         val TIME_PATTERNS = listOf(
             "yyyy-MM-dd HH:mm:ss",
