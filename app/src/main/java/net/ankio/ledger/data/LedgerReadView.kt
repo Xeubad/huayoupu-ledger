@@ -59,6 +59,7 @@ class LedgerReadView(private val store:LedgerStore) {
             where.append(" AND ${CategoryCatalog.matchesSql("r.category")} AND r.state='POSTED'")
             args+=category;args+=category;args+=category
         }
+
         if(beforeAt!=null) {
             where.append(" AND (r.occurred_at<? OR (r.occurred_at=? AND r.id<?))")
             args+=beforeAt.toString();args+=beforeAt.toString();args+=beforeId.toString()
@@ -107,12 +108,14 @@ class LedgerReadView(private val store:LedgerStore) {
         val subcategories = JSONArray()
         // direction to 一级 -> [金额, 笔数]；一级排行由完整分类聚合而来，保持同一统计口径。
         val parentTotals = LinkedHashMap<Pair<String, String>, LongArray>()
+
         store.readableDatabase.rawQuery(
             "SELECT r.direction,r.category,SUM($amount),COUNT(*) FROM records r WHERE $where GROUP BY 1,2 ORDER BY 3 DESC,2", args,
         ).use { cursor ->
             while (cursor.moveToNext()) {
                 val direction = cursor.getString(0)
                 val name = cursor.getString(1)
+
                 val key = if (direction == "INCOME") "income" else "expense"
                 val value = cursor.getLong(2)
                 val count = cursor.getInt(3)
@@ -129,6 +132,7 @@ class LedgerReadView(private val store:LedgerStore) {
             categories.put(JSONObject().put("direction", key.first).put("name", key.second)
                 .put("amount", agg[0]).put("count", agg[1].toInt()))
         }
+
         val format = if (monthly) "%Y-%m" else "%Y-%m-%d"
         val buckets = JSONArray()
         store.readableDatabase.rawQuery(
@@ -159,6 +163,7 @@ class LedgerReadView(private val store:LedgerStore) {
             }
         }
         return JSONObject().put("totals", totals).put("categories", categories).put("subcategories", subcategories).put("buckets", buckets).put("top", top)
+
     }
 
     fun summary(month:String,reimbursement:String=""):JSONObject {

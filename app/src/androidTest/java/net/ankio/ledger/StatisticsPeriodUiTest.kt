@@ -10,6 +10,7 @@ import android.webkit.WebView
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+
 import net.ankio.ledger.core.Capture
 import net.ankio.ledger.core.Direction
 import net.ankio.ledger.core.ParsedBill
@@ -56,6 +57,7 @@ class StatisticsPeriodUiTest {
             file.outputStream().use { output -> input.copyTo(output) }
         }
     }
+
 
     private fun expense(date: String, amount: Long, state: RecordState = RecordState.POSTED,
                         hour: Int = 12, minute: Int = 0, direction: Direction = Direction.EXPENSE,
@@ -303,6 +305,7 @@ class StatisticsPeriodUiTest {
                 """.trimIndent()))
                 assertTrue(geometry.toString(), geometry.getBoolean("valid"))
                 capture("balance", scenario, ui)
+
                 assertEquals("false", ui.text("String(document.querySelector('#ranking').hidden)"))
                 ui.run("document.querySelector('#stats-type [data-type=balance]').click()")
                 assertEquals("−¥ 40", ui.text("document.querySelector('#analysis-total').textContent.trim()"))

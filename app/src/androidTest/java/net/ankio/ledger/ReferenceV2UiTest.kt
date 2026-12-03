@@ -124,8 +124,9 @@ class ReferenceV2UiTest {
     }
 
     @Test fun assetsAddEditLiabilityHideAndDeletePersistAcrossRecreation() {
-        // 账户名上限 20 字符（account-experience.js nameLimit），前缀取短 UUID。
-        val prefix = "V2-${UUID.randomUUID().toString().take(8)}"
+        // 新账户有 20 字上限，用短随机后缀避免重跑时撞名。
+        val prefix = "V2-${UUID.randomUUID().toString().take(12)}"
+
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val web = WebUiProbe(scenario)
             web.ready()
@@ -141,11 +142,20 @@ class ReferenceV2UiTest {
                 fillAccount(web, prefix, "11.11", "LIABILITY")
                 web.await("JSON.parse(LedgerNative.snapshot()).accounts.some(a=>a.id===$id&&a.amountCents===1111&&a.type==='LIABILITY')")
                 web.run("go('assets')")
-                val all = snapshotItems(web, "accounts")
-                val expected = all.sumOf { if(it.getString("type")=="LIABILITY") -it.getLong("amountCents") else it.getLong("amountCents") }
-                // 净资产为负时前端渲染的是 U+2212「−」加绝对值，这里同时核对金额与符号。
-                val expectedText = money(Math.abs(expected))
-                web.await("document.querySelector('#net-amount').textContent.includes(${quote(expectedText)}) && document.querySelector('#net-amount').textContent.includes('−')===${expected < 0}")
+                val includedAccounts = snapshotItems(web, "accounts").filter { it.optBoolean("includedInAssets", true) }
+                val expected = includedAccounts.sumOf {
+                    val cents = it.getLong("amountCents")
+                    if (it.getString("type") == "LIABILITY") -cents else cents
+                }
+                // 负号与数字之间可能有货币符号，去掉排版字符后仍校验实际正负和金额。
+                web.await("""
+                    (()=>{
+                        const text=document.querySelector('#net-amount').textContent;
+                        const amount=text.replace('−','-').replace(/[¥,\s]/g,'');
+                        return /^-?\d+(\.\d+)?${'$'}/.test(amount) && Math.round(Number(amount)*100)===$expected;
+                    })()
+                """.trimIndent())
+
                 web.run("document.querySelector('#hide-assets').click()")
                 web.await("document.querySelector('#net-amount').textContent.includes('****') && !document.querySelector('[data-account=\"$id\"]').textContent.includes('11.11')")
                 scenario.recreate()
@@ -167,7 +177,14 @@ class ReferenceV2UiTest {
     }
 
     private fun fillAccount(web: WebUiProbe, name: String, amount: String, type: String) {
-        web.run("document.querySelector('#account-name').value=${quote(name)};document.querySelector('#account-description').value='合成测试账户';document.querySelector('#account-amount').value=${quote(amount)};document.querySelector('#account-kind').value='bank';document.querySelector('#account-kind').dispatchEvent(new Event('change'));document.querySelector('#account-type').value=${quote(type)};document.querySelector('#save-account').click()")
+        web.run("""
+            document.querySelector('[data-account-kind=bank]').click();
+            document.querySelector('#account-name').value=${quote(name)};
+            document.querySelector('#account-description').value='合成测试账户';
+            document.querySelector('#account-amount').value=${quote(amount)};
+            document.querySelector('#account-type').value=${quote(type)};
+            document.querySelector('#save-account').click();
+        """.trimIndent())
     }
 
     private fun snapshotItems(web: WebUiProbe, key: String): List<JSONObject> {

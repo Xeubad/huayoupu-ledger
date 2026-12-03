@@ -165,6 +165,7 @@ function readStatistics(range){
  }
  if(native)throw Error('统计读取失败');
  const totals={income:0,expense:0,incomeCount:0,expenseCount:0}, categories=new Map(), subcategories=new Map(), buckets=new Map();
+
  const rows=statsRecords(range), top=[];
  for(const row of rows){
   const type=row.direction==='INCOME'?'income':'expense', amount=statisticalAmount(row);
@@ -173,6 +174,7 @@ function readStatistics(range){
   // 排行按一级聚合；完整分类另存一份，点开一级时用来展开二级。
   const parent=String(row.category||'').split('/')[0];
   for(const [groups,value] of [[categories,parent],[buckets,bucket]]){
+
    const id=JSON.stringify([row.direction,value]);
    const entry=groups.get(id)||{direction:row.direction,name:value,key:value,amount:0,count:0};
    entry.amount+=amount;entry.count++;groups.set(id,entry);
@@ -180,6 +182,7 @@ function readStatistics(range){
   const subKey=JSON.stringify([row.direction,row.category]);
   const sub=subcategories.get(subKey)||{direction:row.direction,name:row.category,parent,amount:0,count:0};
   sub.amount+=amount;sub.count++;subcategories.set(subKey,sub);
+
  }
  // 与原生查询保持同序：先按净额倒序，再按时间倒序。
  for(const direction of ['EXPENSE','INCOME']){
@@ -189,6 +192,7 @@ function readStatistics(range){
     amount:statisticalAmount(row),occurredAt:row.occurredAt,direction})));
  }
  return {totals,categories:[...categories.values()].sort((a,b)=>b.amount-a.amount),subcategories:[...subcategories.values()].sort((a,b)=>b.amount-a.amount),buckets:[...buckets.values()],top};
+
 }
 function statisticsMoney(cents){return `${cents<0?'−':''}¥ ${money(Math.abs(cents||0))}`}
 function drawPeriodStats(){
@@ -254,6 +258,7 @@ function drawStatisticsCategories(summary,range,direction){
  const percentage=row=>(row.amount/(total||1)*100).toFixed(0);
  let end=0;
  const displayName=row=>categoryLabel(row.name,direction).trim()||'未分类';
+
  const labels=[];
  $('donut').style.background=total?'conic-gradient('+visible.map((row,i)=>{
   const start=end;
@@ -286,6 +291,7 @@ function openCategoryBreakdown(summary,row,range,direction){
  const all=document.querySelector('[data-breakdown-all]');
  if(all)all.onclick=()=>{closeSheet();showStatisticsDetails(name,range,direction,row.name,row.count,row.amount)};
 }
+
 function statisticsDonutLabels(labels){
  const sides=[[],[]];
  for(const label of labels){
@@ -316,6 +322,7 @@ function drawStatisticsTop(summary,range,direction){
   // 副标题优先商户，其次备注，都没有时退回发生日期，避免出现空行。
   const detail=String(row.merchant||'').trim()||String(row.note||'').trim()||localTime(row.occurredAt).slice(5,10).replace('-','.');
   return `<button type="button" class="stats-top-row" data-top-record="${row.id}"><span class="stats-top-rank" aria-hidden="true">${index+1}</span>${categoryBadge(category,row.direction)}<span class="stats-top-info"><span class="category-name">${escapeText(categoryLabel(category,row.direction))}</span><small>${escapeText(detail)}</small></span><span class="category-amount">${statisticsMoney(row.amount)}</span><span class="chevron" aria-hidden="true">›</span></button>`;
+
  }).join('');
  root.querySelectorAll('[data-top-record]').forEach(button=>{
   button.onclick=()=>{
@@ -404,6 +411,7 @@ function showStatisticsDetails(title,range,direction,category,count,amount){
     group.cursor=result.nextCursor;group.more=result.hasMore;
    }else{
     group.rows=statsRecords(range).filter(row=>(category===null||row.category===category||String(row.category).startsWith(category+'/'))&&row.direction===group.direction)
+
      .sort((a,b)=>b.occurredAt-a.occurredAt||b.id-a.id);
     group.more=false;
    }
