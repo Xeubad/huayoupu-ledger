@@ -104,13 +104,14 @@ class AssistantSessionStore(context: Context) {
     }
 
     private fun read(id: String): JSONObject? {
-        cache[id]?.let { return JSONObject(it.toString()) }
+        cache[id]?.takeIf { it.optInt("version", 0) == VERSION }?.let { return JSONObject(it.toString()) }
         val file = runCatching { file(id) }.getOrNull() ?: return null
         if (!file.isFile) return null
         return runCatching { JSONObject(file.readText()) }
             .getOrNull()
             ?.takeIf { it.optInt("version", 0) == VERSION }
             ?.also { cache[id] = JSONObject(it.toString()) }
+            ?: null
     }
 
     private fun write(session: JSONObject) {
