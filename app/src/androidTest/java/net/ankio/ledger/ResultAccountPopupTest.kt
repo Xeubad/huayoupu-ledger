@@ -361,9 +361,13 @@ class ResultAccountPopupTest {
         val now=System.currentTimeMillis()
         val record=(app.store.ingest(Capture(Source.OCR,"com.tencent.mm","合成分类测试",now),
             ParsedBill(2250,Direction.EXPENSE,"合成测试商户","餐饮",now,"SYNTHETIC-${UUID.randomUUID()}",true,"")) as IngestResult.Saved).record
+        val path="交通/打车租车"
+        val originalIcon=app.store.categoryIcons().firstOrNull { it.direction==Direction.EXPENSE && it.path==path }?.icon
         var banner:RecognitionBanner?=null
         automation.adoptShellPermissionIdentity("android.permission.WRITE_SECURE_SETTINGS")
         try {
+            app.store.editCategory(Direction.EXPENSE,path,null,"house")
+            val expected=(app.getDrawable(R.drawable.category_house) as android.graphics.drawable.BitmapDrawable).bitmap
             Settings.Secure.putString(resolver,"enabled_accessibility_services",captureServiceComponent(app).flattenToString())
             Settings.Secure.putInt(resolver,"accessibility_enabled",1)
             waitFor { ScreenCaptureService.current!=null }
@@ -399,6 +403,8 @@ class ResultAccountPopupTest {
             // 使用真实触摸滑动和点击，不能靠点击屏外 View 来假定用户能换到其他组。
             val chosen=swipeToCategory(automation,panel,"交通/打车租车")
             assertTrue("从餐饮滑动后须实际移动列表",scroll.scrollY>initialScroll)
+            val chosenIcon=chosen.findViewWithTag<android.widget.ImageView>("category-icon").drawable as android.graphics.drawable.BitmapDrawable
+            assertTrue("二级选项使用自定义图标",expected.sameAs(chosenIcon.bitmap))
             tapVisible(automation,chosen)
             instrumentation.runOnMainSync {
                 assertTrue(chosen.isSelected)
@@ -417,7 +423,10 @@ class ResultAccountPopupTest {
             waitFor { !banner!!.diagnostics().getBoolean("categoryPanelOpen") }
             instrumentation.runOnMainSync {
                 val root=resultRoot(banner!!)
-                assertEquals("交通/打车租车",root.findViewWithTag<android.widget.TextView>("result-category").text.toString())
+                val category=root.findViewWithTag<android.widget.TextView>("result-category")
+                assertEquals(path,category.text.toString())
+                val icon=category.compoundDrawablesRelative.first() as android.graphics.drawable.BitmapDrawable
+                assertTrue("保存后结果卡回显自定义图标",expected.sameAs(icon.bitmap))
             }
             assertEquals(record.copy(bill=record.bill.copy(category="交通/打车租车")),app.store.get(record.id))
             SystemClock.sleep(350)
@@ -432,6 +441,7 @@ class ResultAccountPopupTest {
             Settings.Secure.putString(resolver,"enabled_accessibility_services",previousServices)
             Settings.Secure.putInt(resolver,"accessibility_enabled",previousEnabled)
             automation.dropShellPermissionIdentity()
+            app.store.editCategory(Direction.EXPENSE,path,null,originalIcon)
             app.store.delete(record.id)
         }
     }
