@@ -136,10 +136,10 @@ const AssistantScreen = (() => {
     });
   }
 
-  /** 滚动容器是整页 .screen，不是日志区，进入时定位到最新一轮。 */
+  /** 聊天布局下滚动容器是日志区，进入时定位到最新一轮。 */
   function scrollBottom() {
-    const screen = el('assistant');
-    if (screen) screen.scrollTop = screen.scrollHeight;
+    const log = el('asst-log');
+    if (log) log.scrollTop = log.scrollHeight;
   }
 
   function renderTurn(turn) {
@@ -228,8 +228,8 @@ const AssistantScreen = (() => {
     stopButton.hidden = !busy;
     sendButton.disabled = !allowed || busy;
     input.placeholder = allowed ? '问一句…' : '先在下方开启并同意发送';
-    // 只有进入正常对话态才把输入框吸到底部，设置面板展开时保持文档流。
-    el('asst-composer').classList.toggle('sticky', allowed);
+    // 设置面板展开时允许整页滚动；授权后才切到「日志滚动 + 底部输入栏」。
+    el('assistant').classList.toggle('setup-open', !allowed);
   }
 
   function drawSetup() {

@@ -4,7 +4,17 @@
   border-radius:10px;background:#16866c;color:#fff;font-size:14px;font-weight:600;letter-spacing:.2px}
 
 /* 必须带 .mobile-active，否则会覆盖 app.css 的 .screen{display:none}，导致本页始终显示。 */
-.screen-assistant.mobile-active{display:flex;flex-direction:column;gap:14px;padding-bottom:150px}
+/* 整页固定高度、只有对话区滚动，输入栏才能像聊天软件一样钉在屏幕底部。 */
+.screen-assistant.mobile-active{display:flex;flex-direction:column;gap:12px;height:100%;overflow:hidden;
+  background:#fff;padding:14px 16px max(10px,env(safe-area-inset-bottom))}
+/* 设置面板展开时没有对话可钉，退回整页滚动，避免配置项被裁掉。 */
+.screen-assistant.mobile-active.setup-open{height:auto;min-height:100%;overflow-y:auto}
+/* 顶部标题与会话条不参与收缩，否则会被日志区挤扁。 */
+.screen-assistant .v21-header,.screen-assistant .asst-setup{flex-shrink:0}
+/* 聊天页的标题是导航不是主视觉：压到一行，把空间让给对话。 */
+.screen-assistant .v21-header{padding:0 0 2px;min-height:0}
+.screen-assistant .v21-header h1{font-size:21px;font-weight:700;letter-spacing:0;margin:0 0 1px}
+.screen-assistant .v21-header .subtitle{font-size:12.5px;color:#9aa1ab;letter-spacing:0;line-height:1.5}
 
 /* 顶部操作：文字按钮，不抢标题。 */
 .asst-header-actions{display:flex;gap:2px;align-items:center}
@@ -28,37 +38,40 @@
 .asst-actions button:first-child{background:#16866c;border-color:#16866c;color:#fff}
 .asst-actions button:active{background:#f2f4f6}
 
-/* 会话：横向文字标签，选中用底色而不是描边胶囊。 */
-.asst-sessions{display:flex;gap:6px;overflow-x:auto;padding:0 0 2px;flex-shrink:0;scrollbar-width:none}
+/* 会话：一排浅底 chip，只有当前项着色，不做卡片。 */
+.asst-sessions{display:flex;gap:6px;overflow-x:auto;padding:0 0 1px;flex-shrink:0;scrollbar-width:none}
 .asst-sessions::-webkit-scrollbar{display:none}
-.asst-session{display:flex;flex-direction:column;flex-shrink:0;gap:3px;min-width:104px;max-width:160px;
-  padding:8px 11px;border-radius:9px;background:transparent;text-align:left;border:1px solid transparent}
-.asst-session.active{background:#fff;border-color:#e6e8eb}
-.asst-session-title{flex-shrink:0;font-size:13px;font-weight:500;color:#15181d;white-space:nowrap;
+.asst-session{display:flex;align-items:center;gap:6px;flex-shrink:0;max-width:200px;
+  padding:6px 12px;border-radius:16px;background:#f2f4f6;text-align:left;border:0}
+.asst-session.active{background:#e7f2ee}
+.asst-session-title{flex-shrink:0;font-size:12.5px;font-weight:500;color:#5b6472;white-space:nowrap;
   overflow:hidden;text-overflow:ellipsis}
-.asst-session-time{font-size:11px;color:#9aa1ab;font-variant-numeric:tabular-nums}
-.asst-session.active .asst-session-time{color:#16866c}
+.asst-session.active .asst-session-title{color:#12735c;font-weight:600}
+/* 日期退成后缀，不再单独占一行。 */
+.asst-session-time{font-size:11px;color:#a6acb6;font-variant-numeric:tabular-nums;flex-shrink:0}
+.asst-session.active .asst-session-time{color:#63a994}
 .asst-badge{font-size:10.5px;color:#16866c}
 
 /* 对话区：助手回复不套气泡，直接用文本和卡片。 */
-/* 底部留白要让内容高于吸底输入栏，否则最后一轮会被输入栏压住。 */
-.asst-log{min-height:220px;display:flex;flex-direction:column;gap:18px;padding:2px 0 120px}
-.asst-empty{display:flex;flex-direction:column;gap:6px;padding:6px 2px 0}
-.asst-empty p{margin:0 0 4px;font-size:13px;color:#9aa1ab}
-.asst-empty button{align-self:flex-start;padding:8px 0;background:none;color:#16866c;
-  font-size:14px;text-align:left;border-bottom:1px solid transparent}
-.asst-empty button:active{border-bottom-color:#16866c66}
+/* 只有这里滚动：flex:1 撑满剩余高度，min-height:0 是让它在 flex 列里真正可滚的关键。 */
+.asst-log{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:18px;padding:2px 0 8px}
+/* 空态居中，建议问句做成浅底 chip，和对话里的会话条同一语言。 */
+.asst-empty{display:flex;flex-direction:column;gap:9px;margin:auto 0;align-items:center;padding:12px 0}
+.asst-empty p{margin:0 0 5px;font-size:13px;color:#9aa1ab}
+.asst-empty button{padding:9px 17px;border-radius:18px;background:#f2f4f6;color:#3f4650;
+  font-size:13.5px;text-align:center}
+.asst-empty button:active{background:#e6e9ec}
 
 .asst-turn{display:flex;flex-direction:column;gap:10px}
 .asst-question{align-self:flex-end;max-width:82%;padding:9px 13px;border-radius:12px 12px 3px 12px;
   background:#eceef1;color:#15181d;font-size:14px;line-height:1.55}
 .asst-answer{display:flex;flex-direction:column;gap:9px;align-self:flex-start;width:100%}
-.asst-note{margin:0;font-size:13.5px;color:#5b6472;line-height:1.7}
+.asst-note{margin:0;font-size:14.5px;color:#3f4650;line-height:1.75}
 .asst-note.is-error{color:#a34a3a}
 
-/* 结果卡：白纸 + 细线，不做色块仪表盘。 */
-.asst-card{display:flex;flex-direction:column;gap:12px;padding:14px 15px;border:1px solid #e6e8eb;
-  border-radius:12px;background:#fff}
+/* 结果卡：浅灰底、无描边，和白页面拉开一层，不做色块仪表盘。 */
+.asst-card{display:flex;flex-direction:column;gap:12px;padding:14px 16px;border:0;
+  border-radius:14px;background:#f6f7f9}
 .asst-card-head{font-size:11.5px;color:#9aa1ab;line-height:1.5;letter-spacing:.1px;
   font-variant-numeric:tabular-nums}
 .asst-summary{display:flex;align-items:stretch}
@@ -84,15 +97,15 @@
 .asst-detail:active{background:#f2f4f6}
 
 /* 输入区：单行输入 + 实心按钮，和入口按钮同一语言。 */
-.asst-composer{display:flex;gap:8px;align-items:flex-end;padding:10px 0}
-.asst-composer.sticky{position:sticky;bottom:88px;z-index:3;background:var(--page,#f4f6fa);
-  box-shadow:0 -18px 16px -16px #15181d14;padding:10px 0 12px}
-.asst-composer textarea{flex:1 1 auto;min-width:0;resize:none;max-height:112px;padding:11px 13px;border-radius:10px;
-  border:1px solid #e0e3e8;background:#fff;font-size:14px;line-height:1.5;color:#15181d}
+/* 固定在 flex 列尾部，不再靠 sticky 悬空。 */
+.asst-composer{flex:0 0 auto;display:flex;gap:8px;align-items:flex-end;padding:8px 0 0}
+.asst-composer textarea{flex:1 1 auto;min-width:0;resize:none;max-height:112px;padding:13px 16px;border-radius:23px;
+  border:1px solid #e6e8eb;background:#fff;font-size:15px;line-height:1.45;color:#15181d;
+  box-shadow:0 2px 10px #15181d08}
 .asst-composer textarea:focus{outline:none;border-color:#16866c;box-shadow:0 0 0 3px #16866c1a}
 .asst-composer textarea:disabled{background:#f2f4f6;color:#9aa1ab}
-.asst-composer .primary{flex:0 0 auto;padding:11px 18px;border-radius:10px;background:#16866c;color:#fff;
-  font-size:14px;font-weight:600}
+.asst-composer .primary{flex:0 0 auto;padding:13px 18px;border-radius:23px;border:1px solid transparent;background:#16866c;color:#fff;
+  font-size:14.5px;font-weight:600}
 .asst-composer .primary:disabled{background:#c9d2cf;color:#fff}
-.asst-composer button:not(.primary){flex:0 0 auto;padding:11px 18px;border-radius:10px;border:1px solid #e0e3e8;
+.asst-composer button:not(.primary){flex:0 0 auto;padding:13px 18px;border-radius:23px;border:1px solid #e6e8eb;
   background:#fff;color:#a34a3a;font-weight:600}
