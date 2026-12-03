@@ -35,6 +35,10 @@ class VisionAiShotProbe {
                 "!/(OCR|识别模型|API Key|远端|云端)/i.test(document.querySelector('#settings').textContent)"
             ))
             web.run("document.querySelector('#settings').scrollTop=1e5")
+            // 等首轮状态恢复结束后再确认页面，避免恢复逻辑把页面切回首页。
+            web.await("visionAi && visionAi.enabled===true")
+            SystemClock.sleep(800)
+            web.run("go('settings')")
             SystemClock.sleep(600)
             instrumentation.uiAutomation.executeShellCommand(
                 "screencap -p /sdcard/Download/vision-ai-entry.png"
