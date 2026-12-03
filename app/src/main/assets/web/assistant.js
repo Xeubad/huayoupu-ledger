@@ -1,0 +1,355 @@
+/* 账本助手页面：结果卡与逐笔明细只在本地渲染，原生层只把受控状态发给模型。 */
+const AssistantScreen = (() => {
+  const bridge = window.LedgerNative;
+  let snapshot = null;
+  let session = null;
+  let currentId = null;
+  let poller = null;
+  let pollDeadline = 0;
+  let busy = false;
+
+  const el = (id) => document.getElementById(id);
+  const money = (cents) => {
+    const value = Number(cents || 0);
+    const sign = value < 0 ? '−' : '';
+    const abs = Math.abs(value);
+    return `${sign}¥${Math.floor(abs / 100).toLocaleString()}.${String(abs % 100).padStart(2, '0')}`;
+  };
+  const day = (ms) => localTime(ms).slice(0, 10);
+
+  /* ---------- 数据 ---------- */
+
+  function readSnapshot() {
+    snapshot = JSON.parse(bridge.assistantSnapshot());
+    return snapshot;
+  }
+  function readSession(id) {
+    const raw = JSON.parse(bridge.assistantSession(id));
+    return raw && raw.ok !== false ? raw : null;
+  }
+
+  function ensureSession() {
+    const list = snapshot?.sessions || [];
+    if (currentId && list.some((item) => item.id === currentId)) return currentId;
+    currentId = list[0]?.id || null;
+    if (!currentId) {
+      const created = JSON.parse(bridge.assistantNew());
+      currentId = created.ok ? created.session.id : null;
+    }
+    return currentId;
+  }
+
+  /* ---------- 渲染 ---------- */
+
+  function open() {
+    readSnapshot();
+    ensureSession();
+    session = currentId ? readSession(currentId) : null;
+    draw();
+    startPolling();
+  }
+
+  function close() {
+    stopPolling();
+  }
+
+  function startPolling() {
+    stopPolling();
+    poller = setInterval(() => {
+      if (typeof page !== 'undefined' && page !== 'assistant') {
+        stopPolling();
+        return;
+      }
+      const before = busy;
+      readSnapshot();
+      const running = !!snapshot.runningSession;
+      busy = running;
+      if (running || before) {
+        session = currentId ? readSession(currentId) : null;
+        drawLog();
+        drawComposer();
+      }
+      if (!running && Date.now() > pollDeadline) stopPolling();
+    }, 900);
+  }
+
+  function stopPolling() {
+    if (poller) clearInterval(poller);
+    poller = null;
+  }
+
+  function draw() {
+    if (!snapshot) return;
+    drawList();
+    drawLog();
+    drawComposer();
+    drawSetup();
+  }
+
+  function drawList() {
+    const box = el('asst-sessions');
+    if (!box) return;
+    const items = snapshot.sessions || [];
+    box.innerHTML = items.length === 0
+      ? '<p class="muted small">还没有对话</p>'
+      : items.map((item) => `
+        <button type="button" class="asst-session${item.id === currentId ? ' active' : ''}" data-id="${item.id}">
+          <span class="asst-session-title">${escapeHtml(item.title || '新对话')}</span>
+          ${item.running ? '<span class="asst-badge">进行中</span>' : ''}
+          <span class="asst-session-time">${day(item.updatedAt)}</span>
+        </button>`).join('');
+    box.querySelectorAll('.asst-session').forEach((button) => {
+      button.onclick = () => {
+        currentId = button.dataset.id;
+        session = readSession(currentId);
+        drawList();
+        drawLog();
+        drawComposer();
+      };
+    });
+  }
+
+  function drawLog() {
+    const box = el('asst-log');
+    if (!box) return;
+    const turns = session?.turns || [];
+    if (turns.length === 0) {
+      box.innerHTML = `<div class="asst-empty">
+        <p>试试这样问：</p>
+        <button type="button" data-q="这个月外卖花了多少">这个月外卖花了多少</button>
+        <button type="button" data-q="和上个月比呢">和上个月比呢</button>
+        <button type="button" data-q="这个月支出按分类排行">这个月支出按分类排行</button>
+      </div>`;
+      box.querySelectorAll('[data-q]').forEach((b) => (b.onclick = () => send(b.dataset.q)));
+      return;
+    }
+    box.innerHTML = turns.map(renderTurn).join('');
+    box.querySelectorAll('[data-detail]').forEach((button) => {
+      button.onclick = () => openDetail(JSON.parse(button.dataset.detail));
+    });
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function renderTurn(turn) {
+    const state = turn.state || 'completed';
+    const status = turn.status || '';
+    const cards = turn.cards || [];
+    const notes = [];
+    if (state === 'running') notes.push(statusText('running'));
+    else if (state === 'interrupted') notes.push('本轮已停止');
+    else if (state === 'failed') notes.push(turn.error || '查询失败，可重试');
+    else if (status && status !== 'ok') notes.push(statusText(status));
+    if (turn.explanation) notes.push(turn.explanation);
+    return `<div class="asst-turn">
+      <div class="asst-question">${escapeHtml(turn.question || '')}</div>
+      <div class="asst-answer">
+        ${notes.map((text) => `<p class="asst-note">${escapeHtml(text)}</p>`).join('')}
+        ${cards.map(renderCard).join('')}
+      </div>
+    </div>`;
+  }
+
+  function renderCard(card) {
+    const filters = (card.filters || []).map((f) => `${f.label}：${f.value}`).join(' · ');
+    const detail = escapeHtml(JSON.stringify(card.detail || {}));
+    const head = `<div class="asst-card-head">${escapeHtml(filters)}</div>`;
+    let body = '';
+    if (card.kind === 'summary') {
+      const t = card.totals || {};
+      body = `<div class="asst-summary">
+        ${stat('收入', money(t.income), `${t.incomeCount} 笔`)}
+        ${stat('支出', money(t.expense), `${t.expenseCount} 笔`)}
+        ${stat('结余', money(t.balance), '')}
+      </div>`;
+    } else if (card.kind === 'breakdown') {
+      body = (card.rows || []).map((row, i) => `<div class="asst-row">
+        <span class="asst-rank">${i + 1}</span>
+        <span class="asst-name">${escapeHtml(row.name)}</span>
+        <span class="asst-amount">${money(row.amount)}</span>
+        <span class="asst-count">${row.count} 笔</span>
+      </div>`).join('');
+    } else if (card.kind === 'compare') {
+      const ratio = card.ratio == null ? '' : `${(card.ratio * 100).toFixed(1)}%`;
+      body = `<div class="asst-summary">
+        ${stat('本期', money(card.current), `${card.from} 至 ${card.through}`)}
+        ${stat('对比期', money(card.base), `${card.baseFrom} 至 ${card.baseThrough}`)}
+        ${stat('差额', money(card.delta), ratio)}
+      </div>`;
+    } else if (card.kind === 'list') {
+      body = (card.rows || []).map((row) => `<div class="asst-row">
+        <span class="asst-name">${escapeHtml(row.merchant || '未填写商户')}</span>
+        <span class="asst-sub">${escapeHtml(row.category || '')} · ${day(row.occurredAt)}</span>
+        <span class="asst-amount">${money(row.amount)}</span>
+      </div>`).join('');
+    }
+    return `<div class="asst-card">${head}${body}
+      <button type="button" class="asst-detail" data-detail="${detail}">在统计中查看明细</button>
+    </div>`;
+  }
+
+  function stat(label, value, sub) {
+    return `<div class="asst-stat"><span>${escapeHtml(label)}</span><strong>${value}</strong><small>${escapeHtml(sub || '')}</small></div>`;
+  }
+
+  function statusText(status) {
+    return {
+      running: '正在查询…',
+      ok: '已为你查到，结果见下方卡片',
+      no_match: '这段时间没有符合条件的账单',
+      needs_clarification: '条件有歧义，请补充说明',
+      invalid_filter: '条件无效，请调整后再问',
+      unsupported: '这个请求超出只读查账范围',
+      unavailable: '本地查询暂时不可用',
+      failed: '查询失败，可重试',
+    }[status] || '';
+  }
+
+  function drawComposer() {
+    const allowed = !!snapshot?.allowed;
+    const input = el('asst-question');
+    const sendButton = el('asst-send');
+    const stopButton = el('asst-stop');
+    if (!input) return;
+    input.disabled = !allowed || busy;
+    sendButton.hidden = busy;
+    stopButton.hidden = !busy;
+    sendButton.disabled = !allowed || busy;
+    input.placeholder = allowed ? '用一句话查账，例如：这个月外卖花了多少' : '先开启账本助手并同意发送对话';
+    // 只有进入正常对话态才把输入框吸到底部，设置面板展开时保持文档流。
+    el('asst-composer').classList.toggle('sticky', allowed);
+  }
+
+  function drawSetup() {
+    const box = el('asst-setup');
+    if (!box) return;
+    if (snapshot?.allowed) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    const config = snapshot || {};
+    box.innerHTML = `
+      <p class="asst-warn">助手默认关闭。开启后，你的问题、必要对话上下文和工具状态会发送到你在 AI 设置中填写的服务地址；金额、笔数、备注和截图始终只留在手机。</p>
+      <label class="asst-field"><input type="checkbox" id="asst-enabled" ${config.enabled ? 'checked' : ''}> 开启账本助手</label>
+      <label class="asst-field"><input type="checkbox" id="asst-consent" ${config.chatConsent ? 'checked' : ''}> 我同意把对话发送到该服务地址</label>
+      <label class="asst-field">助手文本模型<input id="asst-model" value="${escapeHtml(config.model || '')}" placeholder="例如 gpt-4o-mini"></label>
+      <p class="muted small">服务地址：${escapeHtml(config.baseUrl || '未配置，请先在 AI 设置中填写')}</p>
+      <div class="asst-actions">
+        <button type="button" id="asst-save">保存</button>
+        <button type="button" id="asst-test">测试连接</button>
+        <button type="button" id="asst-probe">测试工具能力</button>
+        <button type="button" id="asst-open-ai">打开发送设置</button>
+      </div>
+      <p class="muted small" id="asst-test-result">${escapeHtml(config.testResult || '')}</p>`;
+    el('asst-save').onclick = saveSetup;
+    el('asst-test').onclick = () => test(false);
+    el('asst-probe').onclick = () => test(true);
+    el('asst-open-ai').onclick = () => go('vision-ai');
+  }
+
+  /* ---------- 交互 ---------- */
+
+  function saveSetup() {
+    const result = JSON.parse(bridge.saveAssistant(JSON.stringify({
+      enabled: el('asst-enabled').checked,
+      chatConsent: el('asst-consent').checked,
+      model: el('asst-model').value.trim(),
+    })));
+    if (result.ok === false) {
+      el('asst-test-result').textContent = result.error || '保存失败';
+      return;
+    }
+    readSnapshot();
+    draw();
+  }
+
+  function test(withTools) {
+    el('asst-test-result').textContent = '测试中…';
+    bridge.testAssistant(withTools);
+    setTimeout(() => {
+      readSnapshot();
+      if (el('asst-test-result')) el('asst-test-result').textContent = snapshot?.testResult || '测试中…';
+    }, 1200);
+    setTimeout(() => {
+      readSnapshot();
+      if (el('asst-test-result')) el('asst-test-result').textContent = snapshot?.testResult || '';
+    }, 4000);
+  }
+
+  function send(question) {
+    const text = (question ?? el('asst-question').value).trim();
+    if (!text) return;
+    if (!currentId) ensureSession();
+    const result = JSON.parse(bridge.assistantAsk(currentId, text));
+    if (result.ok === false) {
+      el('asst-question').value = '';
+      notify(result.error || '发送失败');
+      return;
+    }
+    el('asst-question').value = '';
+    busy = true;
+    session = readSession(currentId);
+    drawLog();
+    drawComposer();
+    pollDeadline = Date.now() + 60_000;
+    startPolling();
+  }
+
+  function stop() {
+    bridge.assistantCancel();
+    busy = false;
+    readSnapshot();
+    session = currentId ? readSession(currentId) : null;
+    drawLog();
+    drawComposer();
+  }
+
+  function newSession() {
+    const created = JSON.parse(bridge.assistantNew());
+    if (!created.ok) return;
+    currentId = created.session.id;
+    session = created.session;
+    readSnapshot();
+    draw();
+  }
+
+  function removeSession() {
+    if (!currentId) return;
+    if (!confirm('删除这个会话？历史卡片会一起删除。')) return;
+    bridge.assistantDelete(currentId);
+    currentId = null;
+    readSnapshot();
+    ensureSession();
+    session = currentId ? readSession(currentId) : null;
+    draw();
+  }
+
+  /** 跳转统计页并按卡片实际区间重算，方便核对来源记录。 */
+  function openDetail(detail) {
+    if (!detail || !detail.from || !detail.through) return;
+    if (typeof statsType !== 'undefined' && detail.direction) {
+      statsType = detail.direction === 'INCOME' ? 'income' : 'expense';
+    }
+    go('stats');
+    StatisticsPeriod.setCustom(detail.from, detail.through);
+  }
+
+  function bind() {
+    el('asst-send').onclick = () => send();
+    el('asst-stop').onclick = stop;
+    el('asst-new').onclick = newSession;
+    el('asst-remove').onclick = removeSession;
+    el('asst-question').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        send();
+      }
+    });
+  }
+
+  function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+
+  return { open, close, bind };
+})();

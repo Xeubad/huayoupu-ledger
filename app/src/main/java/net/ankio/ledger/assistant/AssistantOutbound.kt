@@ -72,7 +72,7 @@ object AssistantOutbound {
     private fun scopedResult(response: Map<String, Any?>): Map<String, Any?> =
         response.filterKeys { it in TOOL_RESULT_KEYS }
 
-    private fun function(declaration: com.google.adk.kt.types.FunctionDeclaration): JSONObject =
+    fun function(declaration: com.google.adk.kt.types.FunctionDeclaration): JSONObject =
         JSONObject()
             .put("name", declaration.name)
             .put("description", declaration.description ?: "")

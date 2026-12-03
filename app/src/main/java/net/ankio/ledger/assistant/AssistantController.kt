@@ -1,0 +1,126 @@
+package net.ankio.ledger.assistant
+
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import net.ankio.ledger.LedgerApp
+import net.ankio.ledger.ledger
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * 助手在本机的唯一运行入口：全应用同时最多一轮，
+ * 负责授权检查、历史裁剪、卡片收集与轮次落盘。
+ */
+class AssistantController(private val app: LedgerApp) {
+    val settings by lazy { AssistantSettings(app) }
+    val sessions by lazy { AssistantSessionStore(app) }
+    private val query by lazy { AssistantQueryService(app.store) }
+    // 测试可替换为假传输。
+    @Volatile var transport: AssistantTransport = HttpAssistantTransport()
+
+    @Volatile private var job: Job? = null
+    @Volatile var runningSession: String? = null
+        private set
+
+    val isRunning: Boolean get() = job?.isActive == true
+
+    fun cancel() {
+        job?.cancel()
+        job = null
+        runningSession = null
+        app.changed()
+    }
+
+    /** 启动一轮；返回错误文案表示未能开始。 */
+    @Synchronized fun ask(sessionId: String, question: String): String? {
+        val text = question.trim()
+        if (text.isEmpty()) return "请输入问题"
+        if (text.length > MAX_QUESTION) return "问题过长"
+        if (isRunning) return "正在查询，请稍候"
+        val shared = app.visionSettings
+        if (!settings.allows(shared)) return "请先在设置中开启账本助手并同意发送对话"
+        val config = settings.config()
+        val service = shared.config()
+        val apiKey = shared.apiKey() ?: return "API Key 无法读取，请重新填写"
+        val session = sessions.load(sessionId) ?: return "会话不存在"
+        val index = sessions.startTurn(sessionId, text)
+        if (index < 0) return "会话不存在"
+
+        // 追问继承：取最近一轮已完成查询的条件，条件只在本地使用。
+        val previous = lastCarry(session)
+        val history = history(session)
+        val cards = JSONArray()
+        runningSession = sessionId
+        job = app.scope.launch {
+            val result = try {
+                AssistantRuntime(query, transport).run(
+                    baseUrl = service.baseUrl,
+                    apiKey = apiKey,
+                    model = config.model,
+                    question = text,
+                    history = history,
+                    previous = previous,
+                    onCard = { card -> cards.put(card) },
+                )
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                AssistantResult(status = "failed", error = error.message ?: "查询失败")
+            }
+            val state = when {
+                result.status == "failed" -> "failed"
+                else -> "completed"
+            }
+            sessions.finishTurn(sessionId, index, JSONObject()
+                .put("question", text)
+                .put("state", state)
+                .put("status", result.status)
+                .put("cards", cards)
+                .put("explanation", result.explanation)
+                .put("error", result.error)
+                .put("createdAt", System.currentTimeMillis()))
+            runningSession = null
+            job = null
+            app.changed()
+        }
+        app.changed()
+        return null
+    }
+
+    /** 取消后本轮标记为已中断，晚到结果不会写回。 */
+    fun interrupt(sessionId: String) {
+        val session = sessions.load(sessionId) ?: return
+        val turns = session.optJSONArray("turns") ?: return
+        if (turns.length() == 0) return
+        val last = turns.optJSONObject(turns.length() - 1) ?: return
+        if (last.optString("state") != "running") return
+        sessions.finishTurn(sessionId, turns.length() - 1, JSONObject(last.toString()).put("state", "interrupted"))
+    }
+
+    /** 可回放上下文：只保留问句与受控状态。 */
+    private fun history(session: JSONObject): List<Pair<String, String>> {
+        val turns = session.optJSONArray("turns") ?: return emptyList()
+        return (0 until turns.length()).mapNotNull { i ->
+            val turn = turns.optJSONObject(i) ?: return@mapNotNull null
+            if (turn.optString("state") != "completed") return@mapNotNull null
+            turn.optString("question").takeIf { it.isNotBlank() }?.let { it to turn.optString("status", "ok") }
+        }
+    }
+
+    /** 最近一轮卡片里保存的继承条件。 */
+    private fun lastCarry(session: JSONObject): JSONObject? {
+        val turns = session.optJSONArray("turns") ?: return null
+        for (i in turns.length() - 1 downTo 0) {
+            val turn = turns.optJSONObject(i) ?: continue
+            if (turn.optString("state") != "completed") continue
+            val cards = turn.optJSONArray("cards") ?: continue
+            val card = cards.optJSONObject(cards.length() - 1) ?: continue
+            card.optJSONObject("detail")?.optJSONObject("carry")?.let { return it }
+        }
+        return null
+    }
+
+    private companion object {
+        const val MAX_QUESTION = 500
+    }
+}

@@ -946,6 +946,135 @@ class LedgerWebBridge(private val activity: MainActivity) {
         }
     }
 
+    // ---- 账本助手 ----
+
+    /** 助手配置、会话列表与运行状态；服务凭据只给掩码状态。 */
+    @JavascriptInterface
+    fun assistantSnapshot(): String = JSONObject().apply {
+        val config = app.assistant.settings.config()
+        val service = app.visionSettings.config()
+        put("enabled", config.enabled)
+        put("chatConsent", config.chatConsent)
+        put("model", config.model)
+        put("consentBaseUrl", config.consentBaseUrl)
+        put("baseUrl", service.baseUrl)
+        put("provider", service.provider)
+        put("hasApiKey", service.hasApiKey)
+        put("apiKeyBroken", app.visionSettings.apiKeyBroken())
+        put("allowed", app.assistant.settings.allows(app.visionSettings))
+        put("runningSession", app.assistant.runningSession ?: JSONObject.NULL)
+        put("testing", app.assistantTesting)
+        put("testResult", app.assistantTestResult)
+        put("sessions", org.json.JSONArray(app.assistant.sessions.sessions()))
+    }.toString()
+
+    /** 单个会话全文，含历史卡片快照；断网也能读。 */
+    @JavascriptInterface
+    fun assistantSession(id: String): String = try {
+        app.assistant.sessions.load(id)?.toString() ?: failure("会话不存在").toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "会话读取失败").toString()
+    }
+
+    @JavascriptInterface
+    fun assistantNew(): String = try {
+        JSONObject().put("ok", true).put("session", app.assistant.sessions.create()).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "新建会话失败").toString()
+    }
+
+    @JavascriptInterface
+    fun assistantAsk(sessionId: String, question: String): String = try {
+        checkInput(question.length <= 1000, "问题过长")
+        val error = app.assistant.ask(sessionId, question)
+        if (error == null) JSONObject().put("ok", true).toString()
+        else failure(error).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "发送失败").toString()
+    }
+
+    @JavascriptInterface
+    fun assistantCancel(): String = try {
+        app.assistant.runningSession?.let(app.assistant::interrupt)
+        app.assistant.cancel()
+        JSONObject().put("ok", true).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "取消失败").toString()
+    }
+
+    @JavascriptInterface
+    fun assistantDelete(id: String): String = try {
+        app.assistant.sessions.delete(id)
+        app.changed()
+        JSONObject().put("ok", true).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "删除失败").toString()
+    }
+
+    @JavascriptInterface
+    fun assistantClear(): String = try {
+        app.assistant.cancel()
+        app.assistant.sessions.clear()
+        app.changed()
+        JSONObject().put("ok", true).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "清空失败").toString()
+    }
+
+    /** 助手授权与模型单独保存，服务地址和 Key 仍由视觉设置管理。 */
+    @JavascriptInterface
+    fun saveAssistant(json: String): String = try {
+        checkInput(json.length <= 4096, "配置过大")
+        val input = JSONObject(json)
+        val enabled = input.optBoolean("enabled", false)
+        val consent = input.optBoolean("chatConsent", false)
+        checkInput(!enabled || consent, "请先同意对话发送说明")
+        val model = input.optString("model", "").trim()
+        val service = app.visionSettings.config()
+        if (enabled) {
+            checkInput(service.baseUrl.isNotBlank(), "请先在 AI 设置中填写服务地址")
+            checkInput(app.visionSettings.apiKey() != null, "请先在 AI 设置中填写 API Key")
+            checkInput(model.isNotBlank(), "请填写助手使用的文本模型")
+        }
+        app.assistant.settings.save(enabled, consent, model, service.baseUrl)
+        app.changed()
+        JSONObject().put("ok", true).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "助手设置保存失败").toString()
+    }
+
+    /** 连接测试与工具能力探针分开反馈；探针只用固定合成输入，不查询账本。 */
+    @JavascriptInterface
+    fun testAssistant(withTools: Boolean) = onMain {
+        if (app.assistantTesting) return@onMain
+        val config = app.assistant.settings.config()
+        val service = app.visionSettings.config()
+        val apiKey = app.visionSettings.apiKey()
+        if (apiKey == null || service.baseUrl.isBlank() || config.model.isBlank()) {
+            app.assistantTestResult = "请先填写服务地址、助手模型和 API Key"
+            app.changed(); return@onMain
+        }
+        app.assistantTesting = true; app.assistantTestResult = ""; app.changed()
+        app.scope.launch {
+            val body = JSONObject().put("model", config.model).put("temperature", 0)
+                .put("messages", org.json.JSONArray().put(JSONObject().put("role", "user")
+                    .put("content", if (withTools) "查询本月支出" else "ping")))
+            if (withTools) {
+                body.put("tools", org.json.JSONArray(net.ankio.ledger.assistant.AssistantTools.declarations().map {
+                    JSONObject().put("type", "function").put("function", net.ankio.ledger.assistant.AssistantOutbound.function(it))
+                }))
+            }
+            app.assistantTestResult = runCatching {
+                app.assistant.transport.complete(service.baseUrl.trimEnd('/') + "/chat/completions", apiKey, body)
+            }.fold(
+                { if (withTools) "模型支持工具调用" else "连接成功" },
+                { it.message ?: "测试失败" },
+            )
+            app.assistantTesting = false
+            app.changed()
+        }
+    }
+
     private fun checkInput(valid: Boolean, message: String) {
         if (!valid) throw InvalidInput(message)
     }

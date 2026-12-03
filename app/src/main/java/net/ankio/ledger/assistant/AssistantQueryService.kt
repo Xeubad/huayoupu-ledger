@@ -158,8 +158,15 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
     // ---- 条件解析 ----
 
     private fun filters(args: JSONObject, previous: JSONObject?, selection: JSONObject?): Filters {
-        // 追问：未显式给出的键沿用上一轮已确认的条件；新话题由调用方传 null previous。
-        val merged = JSONObject(previous?.toString() ?: "{}")
+        // 追问沿用上一轮条件；若模型给出了不同的日期区间，视为新话题，从空条件开始。
+        val explicitPeriod = args.has("from") || args.has("through") || args.has("period")
+        val samePeriod = previous != null && (
+            (args.optString("from") == previous.optString("from") && args.optString("through") == previous.optString("through")) ||
+                (args.optString("period").isNotEmpty() && args.optString("period") == previous.optString("period"))
+            )
+        val merged = if (previous != null && (!explicitPeriod || samePeriod)) {
+            JSONObject(previous.toString())
+        } else JSONObject()
         selection?.optJSONObject("filters")?.let { picked -> pickInto(merged, picked) }
         for (key in args.keys()) {
             if (key in ARG_KEYS) merged.put(key, args.get(key))
@@ -389,6 +396,16 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
         .put("amountMin", f.amountMin ?: JSONObject.NULL).put("amountMax", f.amountMax ?: JSONObject.NULL)
         .put("tags", JSONArray(f.tags)).put("reimbursement", f.reimbursement)
         .put("state", if (f.reviewOnly) "review" else "posted")
+        // 下一轮追问的继承源：只含用户可见条件，不含内部标识。
+        .put("carry", JSONObject()
+            .put("from", f.from.toString()).put("through", f.through.toString())
+            .put("direction", if (f.direction.isEmpty()) "" else f.direction.lowercase())
+            .put("category", f.category ?: "").put("merchant", f.merchant ?: "")
+            .put("account", f.accountName ?: "")
+            .put("amountMin", f.amountMin ?: JSONObject.NULL)
+            .put("amountMax", f.amountMax ?: JSONObject.NULL)
+            .put("tags", JSONArray(f.tags)).put("reimbursement", f.reimbursement)
+            .put("state", if (f.reviewOnly) "review" else ""))
 
     private fun queryJson(f: Filters) = JSONObject().put("from", f.from.toString()).put("through", f.through.toString())
 

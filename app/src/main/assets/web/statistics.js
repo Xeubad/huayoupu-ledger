@@ -146,7 +146,14 @@ const StatisticsPeriod = (() => {
    };
   });
  }
- return {range,render,label,buckets,bind,comparison,renderTrend};
+ // 助手结果卡“查看明细”：把卡片实际区间设成自定义范围，再重画统计页。
+ function setCustom(from,through){
+  if(!validDate(from)||!validDate(through)||from>through)return false;
+  type='custom';selections.custom=[from,through];save();
+  if(typeof page!=='undefined'&&page==='stats')drawStats();
+  return true;
+ }
+ return {range,render,label,buckets,bind,comparison,renderTrend,setCustom};
 })();
 
 function statsRecords(range){

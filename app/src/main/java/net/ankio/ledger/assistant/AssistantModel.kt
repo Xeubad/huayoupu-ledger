@@ -38,18 +38,17 @@ class AssistantModel(
  * 精确金额、笔数和分组交给本地按钮渲染，绝不进入模型上下文。
  */
 class LedgerTool(
-    private val toolName: String,
-    private val toolDescription: String,
-    private val parameters: Schema,
+    private val declaration: FunctionDeclaration,
     private val service: AssistantQueryService,
+    /** 上一轮已确认的条件，仅用于本地合并，不会进入出站内容。 */
+    private val previous: JSONObject?,
     private val onCard: (JSONObject) -> Unit,
-) : FunctionTool(name = toolName, description = toolDescription) {
+) : FunctionTool(name = declaration.name, description = declaration.description ?: "") {
 
-    override fun declaration(): FunctionDeclaration =
-        FunctionDeclaration(name = toolName, description = toolDescription, parameters = parameters)
+    override fun declaration(): FunctionDeclaration = declaration
 
     override suspend fun execute(ctx: ToolContext, args: Map<String, Any?>): Any {
-        val result = service.execute(toolName, JSONObject(args))
+        val result = service.execute(declaration.name, JSONObject(args), previous)
         // 卡片只在本地消费，调用方负责展示与持久化。
         result.optJSONObject("card")?.let(onCard)
         return mapOf("status" to result.optString("status", "unavailable"))
@@ -74,53 +73,48 @@ object AssistantTools {
     private val tags = array("账单标签，可多个")
     private val reimbursement = Schema(type = Type.STRING, description = "报销属性：required 或 notRequired", enum = listOf("required", "notRequired"))
 
-    private fun schema(required: List<String> = emptyList(), extra: Map<String, Schema> = emptyMap()): Schema = Schema(
+    private fun schema(extra: Map<String, Schema> = emptyMap()): Schema = Schema(
         type = Type.OBJECT,
         properties = linkedMapOf(
             "period" to period, "from" to from, "through" to through,
             "direction" to direction, "category" to category, "merchant" to merchant, "account" to account,
             "amountMin" to amountMin, "amountMax" to amountMax, "tags" to tags, "reimbursement" to reimbursement,
         ) + extra,
-        required = required,
     )
 
-    fun summary(service: AssistantQueryService, onCard: (JSONObject) -> Unit) = LedgerTool(
-        "ledger_summary", "查询一个统计周期的收入、支出、结余或笔数。",
-        schema(extra = mapOf("metric" to Schema(type = Type.STRING, enum = listOf("amount", "count", "both"), description = "指标：金额、笔数或两者"))),
-        service, onCard,
+    /** 工具声明不依赖账本，连接测试和工具能力探针可复用同一份。 */
+    fun declarations(): List<FunctionDeclaration> = listOf(
+        FunctionDeclaration(
+            "ledger_summary", "查询一个统计周期的收入、支出、结余或笔数。",
+            schema(mapOf("metric" to Schema(type = Type.STRING, enum = listOf("amount", "count", "both"), description = "指标：金额、笔数或两者"))),
+        ),
+        FunctionDeclaration(
+            "ledger_breakdown", "按分类或商户分组排行，返回各组金额与笔数。",
+            schema(mapOf(
+                "groupBy" to Schema(type = Type.STRING, enum = listOf("category", "merchant"), description = "分组维度"),
+                "limit" to Schema(type = Type.INTEGER, description = "返回条数，1 到 10"),
+            )),
+        ),
+        FunctionDeclaration(
+            "ledger_compare", "对比两个周期的金额或笔数，返回差额与可选比例。",
+            schema(mapOf(
+                "metric" to Schema(type = Type.STRING, enum = listOf("amount", "count"), description = "对比指标"),
+                "baseFrom" to string("对比起始日期 yyyy-MM-dd"),
+                "baseThrough" to string("对比结束日期 yyyy-MM-dd"),
+            )),
+        ),
+        FunctionDeclaration(
+            "ledger_list", "列出符合条件的账单，可按最近或金额排序；查询待确认账单时传 state=review。",
+            schema(mapOf(
+                "sort" to Schema(type = Type.STRING, enum = listOf("latest", "amount"), description = "排序方式"),
+                "limit" to Schema(type = Type.INTEGER, description = "返回条数，1 到 20"),
+                "state" to Schema(type = Type.STRING, enum = listOf("review"), description = "传 review 时只查待确认账单"),
+            )),
+        ),
     )
 
-    fun breakdown(service: AssistantQueryService, onCard: (JSONObject) -> Unit) = LedgerTool(
-        "ledger_breakdown", "按分类或商户分组排行，返回各组金额与笔数。",
-        schema(extra = mapOf(
-            "groupBy" to Schema(type = Type.STRING, enum = listOf("category", "merchant"), description = "分组维度"),
-            "limit" to Schema(type = Type.INTEGER, description = "返回条数，1 到 10"),
-        )),
-        service, onCard,
-    )
-
-    fun compare(service: AssistantQueryService, onCard: (JSONObject) -> Unit) = LedgerTool(
-        "ledger_compare", "对比两个周期的金额或笔数，返回差额与可选比例。",
-        schema(extra = mapOf(
-            "metric" to Schema(type = Type.STRING, enum = listOf("amount", "count"), description = "对比指标"),
-            "baseFrom" to string("对比起始日期 yyyy-MM-dd"),
-            "baseThrough" to string("对比结束日期 yyyy-MM-dd"),
-        )),
-        service, onCard,
-    )
-
-    fun list(service: AssistantQueryService, onCard: (JSONObject) -> Unit) = LedgerTool(
-        "ledger_list", "列出符合条件的账单，可按最近或金额排序；查询待确认账单时传 state=review。",
-        schema(extra = mapOf(
-            "sort" to Schema(type = Type.STRING, enum = listOf("latest", "amount"), description = "排序方式"),
-            "limit" to Schema(type = Type.INTEGER, description = "返回条数，1 到 20"),
-            "state" to Schema(type = Type.STRING, enum = listOf("review"), description = "传 review 时只查待确认账单"),
-        )),
-        service, onCard,
-    )
-
-    fun all(service: AssistantQueryService, onCard: (JSONObject) -> Unit) =
-        listOf(summary(service, onCard), breakdown(service, onCard), compare(service, onCard), list(service, onCard))
+    fun all(service: AssistantQueryService, previous: JSONObject?, onCard: (JSONObject) -> Unit) =
+        declarations().map { LedgerTool(it, service, previous, onCard) }
 }
 
 /** 助手人设：只查账、不编数字、状态含义固定。 */

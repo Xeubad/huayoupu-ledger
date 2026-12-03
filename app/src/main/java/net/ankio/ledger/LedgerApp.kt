@@ -49,6 +49,8 @@ class LedgerApp : Application() {
                     result.bill?.let { store.repairMerchantLabel(record.id,it,result.merchantIcon) }
                 }
             }
+            // 上次进程在运行中被终止：把未完成的助手轮次标记为已中断。
+            runCatching { assistant.sessions.recoverInterrupted() }
             store.discardRejectedDrafts().forEach { (id,message) -> tasks.skipRefundReceipt(id,message) }
             store.discardStandaloneRefundReceipts().forEach { tasks.skipRefundReceipt(it) }
             store.reconcilePendingRefunds().forEach { (from,to) -> tasks.reassignRecord(from,to) }
@@ -73,10 +75,14 @@ class LedgerApp : Application() {
     val captureHealth by lazy { net.ankio.ledger.capture.CaptureHealth(this) }
     val recognitionSession by lazy { RecognitionSession(this) }
     val visionSettings by lazy { VisionAiSettings(this) }
+    val assistant by lazy { net.ankio.ledger.assistant.AssistantController(this) }
     val visionClient by lazy { VisionAiClient() }
     // 设置页的连通性测试结果；只在内存中保留，重启后清空。
     @Volatile var visionTesting = false
     @Volatile var visionTestResult = ""
+    // 助手连接测试与工具探针结果；只在内存中保留。
+    @Volatile var assistantTesting = false
+    @Volatile var assistantTestResult = ""
     // 识别阶段只读分类建议：商户档案 > 历史统计，合法值由账本下发（含自定义分类）。
     val recognizer by lazy {
         OcrClient(this, categoryMemory = CategoryMemory { merchant, direction ->

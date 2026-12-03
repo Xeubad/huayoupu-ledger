@@ -16,6 +16,7 @@
   <link href="bill-labels.css" rel="stylesheet"/>
   <link href="bill-report.css" rel="stylesheet"/>
   <link href="statistics.css" rel="stylesheet"/>
+  <link rel="stylesheet" href="assistant.css"/>
   <link href="ui-pickers.css" rel="stylesheet"/>
   <link href="ui-scroll.css" rel="stylesheet"/>
   <link href="account-experience.css" rel="stylesheet"/>
@@ -536,6 +537,10 @@
       </div>
      </div>
     </header>
+    <button type="button" class="assistant-entry" onclick="go('assistant')">
+     <i aria-hidden="true" class="fa-solid fa-wand-magic-sparkles"></i>
+     账本助手
+    </button>
     <div class="segmented stats-period" id="stats-period" role="group" aria-label="统计周期">
      <button type="button" data-period="week">周</button>
      <button type="button" data-period="month" class="active" aria-pressed="true">月</button>
@@ -639,6 +644,30 @@
       </span>
      </button>
     </nav>
+   </section>
+   <section aria-label="账本助手" class="screen app screen-assistant" id="assistant">
+    <header class="v21-header">
+     <div>
+      <h1>
+       账本助手
+      </h1>
+      <div class="subtitle">
+       用一句话查账，数字只留在手机
+      </div>
+     </div>
+     <div class="asst-header-actions">
+      <button type="button" id="asst-new" aria-label="新建对话">新建</button>
+      <button type="button" id="asst-remove" aria-label="删除当前对话">删除</button>
+     </div>
+    </header>
+    <div class="asst-setup" id="asst-setup" hidden></div>
+    <div class="asst-sessions" id="asst-sessions"></div>
+    <div class="asst-log" id="asst-log"></div>
+    <div class="asst-composer" id="asst-composer">
+     <textarea id="asst-question" rows="1" placeholder="用一句话查账，例如：这个月外卖花了多少"></textarea>
+     <button type="button" class="primary" id="asst-send">发送</button>
+     <button type="button" id="asst-stop" hidden>停止</button>
+    </div>
    </section>
    <section aria-label="资产" class="screen app screen-assets" id="assets">
     <header class="v21-header">
@@ -758,8 +787,10 @@
    <script src="account-experience.js"></script>
    <script src="record-experience.js"></script>
    <script src="statistics.js"></script>
+   <script src="assistant.js"></script>
    <script src="app.js">
   </script>
   <script src="permission.js"></script>
+  <script>if(window.AssistantScreen)AssistantScreen.bind();</script>
  </body>
 </html>

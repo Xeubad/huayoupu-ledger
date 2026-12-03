@@ -34,11 +34,12 @@ class AssistantRuntime(
         model: String,
         question: String,
         history: List<Pair<String, String>> = emptyList(),
+        previous: JSONObject? = null,
         onCard: (JSONObject) -> Unit,
     ): AssistantResult {
         val toolsUsed = AtomicInteger(0)
         val lastStatus = arrayOf("ok")
-        val tools = AssistantTools.all(queryService) { card -> onCard(card) }.map { tool ->
+        val tools = AssistantTools.all(queryService, previous) { card -> onCard(card) }.map { tool ->
             object : com.google.adk.kt.tools.FunctionTool(tool.name, tool.description) {
                 override fun declaration() = tool.declaration()
                 override suspend fun execute(ctx: com.google.adk.kt.tools.ToolContext, args: Map<String, Any?>): Any {

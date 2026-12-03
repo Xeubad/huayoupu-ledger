@@ -1,0 +1,133 @@
+package net.ankio.ledger.assistant
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * 会话、轮次和本地卡片快照的本机存储。整份会话一个 JSON 文件，
+ * 版本号便于以后迁移；删除会话时卡片与回放上下文一并删除。
+ */
+class AssistantSessionStore(context: Context) {
+    private val directory = File(context.applicationContext.filesDir, "assistant").apply { mkdirs() }
+    // 并发读写下的小缓存，避免每次列表都解析全部文件。
+    private val cache = ConcurrentHashMap<String, JSONObject>()
+
+    fun sessions(): List<JSONObject> = directory.listFiles { file -> file.extension == "json" }
+        .orEmpty()
+        .mapNotNull { file -> read(file.nameWithoutExtension) }
+        .sortedByDescending { it.optLong("updatedAt", 0) }
+        .map { session ->
+            JSONObject()
+                .put("id", session.getString("id"))
+                .put("title", session.optString("title"))
+                .put("createdAt", session.optLong("createdAt"))
+                .put("updatedAt", session.optLong("updatedAt"))
+                .put("running", session.optJSONArray("turns")?.let { turns ->
+                    (0 until turns.length()).any { turns.optJSONObject(it)?.optString("state") == "running" }
+                } ?: false)
+        }
+
+    @Synchronized fun create(title: String = ""): JSONObject {
+        val now = System.currentTimeMillis()
+        val session = JSONObject()
+            .put("version", VERSION)
+            .put("id", UUID.randomUUID().toString())
+            .put("title", title.take(40))
+            .put("createdAt", now)
+            .put("updatedAt", now)
+            .put("turns", JSONArray())
+        write(session)
+        return session
+    }
+
+    fun load(id: String): JSONObject? = read(id)
+
+    /** 运行中轮次先落盘，进程被杀后可恢复为「已中断」。 */
+    @Synchronized fun startTurn(id: String, question: String): Int {
+        val session = read(id) ?: return -1
+        val turns = session.getJSONArray("turns")
+        val index = turns.length()
+        turns.put(JSONObject()
+            .put("question", question)
+            .put("state", "running")
+            .put("createdAt", System.currentTimeMillis()))
+        if (session.optString("title").isBlank()) session.put("title", question.take(40))
+        session.put("updatedAt", System.currentTimeMillis())
+        write(session)
+        return index
+    }
+
+    @Synchronized fun finishTurn(id: String, index: Int, turn: JSONObject) {
+        val session = read(id) ?: return
+        val turns = session.getJSONArray("turns")
+        if (index !in 0 until turns.length()) return
+        turns.put(index, turn)
+        session.put("updatedAt", System.currentTimeMillis())
+        write(session)
+    }
+
+    @Synchronized fun delete(id: String) {
+        cache.remove(id)
+        file(id).delete()
+    }
+
+    /** 清空全部会话，卡片与回放上下文在同一个文件里一起删除。 */
+    @Synchronized fun clear() {
+        cache.clear()
+        directory.listFiles()?.forEach { it.delete() }
+    }
+
+    /** 上次进程在运行中被终止：按轮次标记为已中断，用户可手动重试。 */
+    @Synchronized fun recoverInterrupted() {
+        for (file in directory.listFiles { f -> f.extension == "json" }.orEmpty()) {
+            val session = read(file.nameWithoutExtension) ?: continue
+            val turns = session.optJSONArray("turns") ?: continue
+            var changed = false
+            for (i in 0 until turns.length()) {
+                val turn = turns.optJSONObject(i) ?: continue
+                if (turn.optString("state") == "running") {
+                    turn.put("state", "interrupted")
+                    changed = true
+                }
+            }
+            if (changed) write(session)
+        }
+    }
+
+    private fun file(id: String): File {
+        require(SAFE_ID.matches(id)) { "会话标识无效" }
+        return File(directory, "$id.json")
+    }
+
+    private fun read(id: String): JSONObject? {
+        cache[id]?.let { return JSONObject(it.toString()) }
+        val file = runCatching { file(id) }.getOrNull() ?: return null
+        if (!file.isFile) return null
+        return runCatching { JSONObject(file.readText()) }
+            .getOrNull()
+            ?.takeIf { it.optInt("version", 0) == VERSION }
+            ?.also { cache[id] = JSONObject(it.toString()) }
+    }
+
+    private fun write(session: JSONObject) {
+        val id = session.getString("id")
+        val file = file(id)
+        // 先写临时文件再改名，避免写入中断留下半份 JSON。
+        val temp = File(directory, "$id.tmp")
+        temp.writeText(session.toString())
+        if (!temp.renameTo(file)) {
+            file.writeText(session.toString())
+            temp.delete()
+        }
+        cache[id] = JSONObject(session.toString())
+    }
+
+    private companion object {
+        const val VERSION = 1
+        val SAFE_ID = Regex("[A-Za-z0-9-]{8,64}")
+    }
+}
