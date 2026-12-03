@@ -154,7 +154,8 @@ class LedgerInteractionTest {
             assertEquals("true",web.value("iconForCategory('餐饮美食')==='utensils' && iconForCategory('母婴亲子')==='baby' && iconForCategory('高速代扣')==='road' && iconForCategory('城市停车服务')==='square-parking'"))
             assertEquals("true",web.value("categoryBadge('自建长分类').includes('自') && categoryBadge('<未知>').includes('&lt;')"))
             web.run("go('settings')")
-            assertEquals("true",web.value("Boolean(document.querySelectorAll('#settings [data-payment-app]').length===2 && document.querySelectorAll('#settings .account-preferences>button').length===3 && document.querySelector('#settings #bill-report-entry') && document.querySelectorAll('#settings .shake .step').length===3 && document.querySelector('#settings .shake-illustration') && !document.querySelector('#settings .eco') && document.querySelector('#settings-help') && !document.querySelector('#model-info'))"))
+            // 入口逐项断言，避免新增入口时被按钮总数卡住；分类管理是本分支新增的主入口。
+            assertEquals("true",web.value("Boolean(document.querySelectorAll('#settings [data-payment-app]').length===2 && document.querySelectorAll('#settings .account-preferences>button').length>=3 && document.querySelector('#settings #bill-report-entry') && document.querySelector('#settings #category-management-entry') && document.querySelectorAll('#settings .shake .step').length===3 && document.querySelector('#settings .shake-illustration') && !document.querySelector('#settings .eco') && document.querySelector('#settings-help') && !document.querySelector('#model-info'))"))
             web.run("document.querySelector('#settings-help').click()")
             web.await("document.querySelector('#sheet').open && document.querySelector('#sheet-content').textContent.includes('支付成功') && document.querySelector('#sheet-content').textContent.includes('摇一摇')")
         }
