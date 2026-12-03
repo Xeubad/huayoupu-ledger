@@ -92,6 +92,14 @@ class MintDialog(val context: Context, title: String, subtitle: String = "") {
     fun label(value: String, parent: LinearLayout = content) {
         parent.addView(text(value,13,MUTED,true).apply { setPadding(0,dp(14),0,dp(7)) })
     }
+    /** 更新日志条目；更新弹窗与关于页共用，空列表时不占位。 */
+    fun notes(items: List<String>, title: String = "本次更新") {
+        if (items.isEmpty()) return
+        label(title)
+        items.forEach { item ->
+            content.addView(text("·  $item",14,INK).apply { setPadding(dp(4),dp(2),0,dp(2)) })
+        }
+    }
     fun button(value: String, primary: Boolean = false) = Button(context).apply {
         text = value; textSize = 14f; isAllCaps = false; minHeight = dp(48); minimumHeight = dp(48)
         setPadding(dp(12),dp(8),dp(12),dp(8)); setTextColor(if(primary)Color.WHITE else GREEN)

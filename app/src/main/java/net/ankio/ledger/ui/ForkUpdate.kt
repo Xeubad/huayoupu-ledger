@@ -23,7 +23,13 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 
-internal data class ForkRelease(val version: String, val code: Long, val filename: String, val sha256: String) {
+internal data class ForkRelease(
+    val version: String,
+    val code: Long,
+    val filename: String,
+    val sha256: String,
+    val notes: List<String> = emptyList()
+) {
     companion object {
         fun parse(json: JSONObject, packageName: String): ForkRelease {
             require(json.getString("package") == packageName && json.getString("abi") == "arm64-v8a" && json.getBoolean("signed"))
@@ -35,7 +41,11 @@ internal data class ForkRelease(val version: String, val code: Long, val filenam
             require(filename == "huayoupu-$version-arm64-v8a.apk")
             val sha256 = json.getString("sha256")
             require(Regex("[0-9a-f]{64}").matches(sha256))
-            return ForkRelease(version, code, filename, sha256)
+            // 日志只是说明文字，格式异常时丢弃条目，不能因此让整个更新不可用。
+            val notes = json.optJSONArray("notes")?.let { array ->
+                ReleaseNotes.sanitize((0 until array.length()).mapNotNull { array.opt(it) as? String })
+            }.orEmpty()
+            return ForkRelease(version, code, filename, sha256, notes)
         }
     }
 }
@@ -109,7 +119,10 @@ internal class ForkUpdate(private val activity: MainActivity) {
     private fun showRelease(release: ForkRelease) {
         sheet?.dismiss()
         sheet = MintDialog(activity, "发现新版本", release.version).apply {
-            content.addView(text("下载并安装新版会保留本地账本。", 14, MintDialog.MUTED))
+            notes(release.notes)
+            content.addView(text("下载并安装新版会保留本地账本。", 14, MintDialog.MUTED).apply {
+                setPadding(0, if (release.notes.isEmpty()) 0 else dp(12), 0, 0)
+            })
             action("下载并安装", true) { dismiss(); download(release) }
             action("稍后") { dismiss() }
             show()

@@ -6,6 +6,30 @@ val forkRelease = providers.gradleProperty("ledgerFork").orNull == "true"
 val ledgerAbi = providers.gradleProperty("ledgerAbi").getOrElse("arm64-v8a")
 require(ledgerAbi in listOf("arm64-v8a", "x86_64")) { "Unsupported ledger ABI" }
 
+// 关于页的更新日志与发布脚本共用 .github/FORK_RELEASE_NOTES.md，只取当前版本小节。
+// 用 fileContents 声明文件输入，配置缓存能正确跟踪发行说明的变化。
+val releaseNotesText = providers.fileContents(
+    rootProject.layout.projectDirectory.file(".github/FORK_RELEASE_NOTES.md")
+).asText
+
+fun releaseNotesLiteral(version: String): String {
+    val lines = releaseNotesText.orNull?.lines() ?: return "\"\""
+    val start = lines.indexOfFirst { it.trim() == "## 花有谱 $version" }
+    if (start < 0) return "\"\""
+    // 标题和条目之间通常空一行，从第一条列表项开始，遇到空行结束。
+    val section = lines.drop(start + 1)
+    val first = section.indexOfFirst { it.startsWith("- ") }
+    if (first < 0) return "\"\""
+    val notes = section.drop(first).takeWhile { it.startsWith("- ") }
+        .map { it.removePrefix("- ").replace("**", "").replace(Regex("\\s+"), " ").trim() }
+        .filter { it.isNotEmpty() }
+        .take(6)
+        .map { it.take(120) }
+    // 条目用 Java 的 \u001F 转义连接，运行时再切开；引号和反斜杠需转义才能成为合法字面量。
+    val body = notes.joinToString("\\u001F") { it.replace("\\", "\\\\").replace("\"", "\\\"") }
+    return "\"$body\""
+}
+
 val webProtectionDirectory = rootProject.layout.projectDirectory.dir("tools/web-protection")
 val installReleaseWebTools by tasks.registering(Exec::class) {
     description = "Installs the locked, build-time-only JavaScript protection tool."
@@ -60,10 +84,13 @@ android {
         minSdk = 30
         targetSdk = 36
         // Fork 与官方共用同一套版本号格式，只有更新渠道不同。
+        val versionNameValue = if (forkRelease) "0.5.121-v6" else "0.5.114-v6"
         versionCode = if (forkRelease) 128 else 120
-        versionName = if (forkRelease) "0.5.121-v6" else "0.5.114-v6"
+        versionName = versionNameValue
         // 更新源随发行渠道固定，避免 fork 包误拉取官方签名的安装包。
         buildConfigField("String", "UPDATE_REPOSITORY", if (forkRelease) "\"zxbdzh/huayoupu-ledger\"" else "\"\"")
+        // 关于页展示当前版本更新日志；与发布脚本读同一份发行说明，缺失时留空即可。
+        buildConfigField("String", "RELEASE_NOTES", releaseNotesLiteral(versionNameValue))
         buildConfigField("String", "LOCAL_OCR_ENGINE", "\"paddle-v6-tiny\"")
         buildConfigField("String", "LOCAL_OCR_LABEL", "\"PaddleOCR V6 Tiny\"")
         testInstrumentationRunner = providers.gradleProperty("ledgerTestRunner").getOrElse("androidx.test.runner.AndroidJUnitRunner")

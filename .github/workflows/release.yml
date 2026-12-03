@@ -88,6 +88,31 @@ jobs:
           grep -Fx "Signer #1 certificate SHA-256 digest: $expected_cert" verified-signature.txt
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "${apk[0]}" > apk-badging.txt
           if grep -q 'application-debuggable' apk-badging.txt; then echo 'Refusing to publish a debuggable APK'; exit 1; fi
+      - name: Attach release notes to update manifest
+        if: github.repository == 'zxbdzh/huayoupu-ledger'
+        run: |
+          python - <<'PY'
+          import json, os, pathlib
+          version = os.environ['RELEASE_TAG'][1:]
+          lines = pathlib.Path('.github/FORK_RELEASE_NOTES.md').read_text(encoding='utf-8').splitlines()
+          start = next((i for i, line in enumerate(lines) if line.strip() == f'## 花有谱 {version}'), None)
+          assert start is not None, '发行说明缺少当前版本标题'
+          section = lines[start + 1:]
+          first = next((i for i, line in enumerate(section) if line.startswith('- ')), None)
+          assert first is not None, '发行说明缺少更新日志条目'
+          notes = []
+          for line in section[first:]:
+              if not line.startswith('- '):
+                  break
+              note = ' '.join(line[2:].replace('**', '').split())
+              if note:
+                  notes.append(note)
+          assert 1 <= len(notes) <= 6, '发行说明需要 1 到 6 条更新日志'
+          assert all(len(note) <= 120 for note in notes), '单条更新日志超过 120 字'
+          metadata = json.loads(pathlib.Path('release/build-info.json').read_text(encoding='utf-8'))
+          metadata['notes'] = notes
+          pathlib.Path('release/build-info.json').write_text(json.dumps(metadata, indent=2) + '\n', encoding='utf-8')
+          PY
       - name: Publish downloadable APK and matching source
         run: |
           set -euo pipefail
