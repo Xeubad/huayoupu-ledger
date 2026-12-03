@@ -65,7 +65,9 @@ class AssistantController(private val app: LedgerApp) {
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
-                AssistantResult(status = "failed", error = error.message ?: "查询失败")
+                // 原始异常只进日志，页面只看到受控文案，避免把传输层术语暴露给用户。
+                android.util.Log.w("Assistant", "查询失败", error)
+                AssistantResult(status = "failed", error = "查询中断，请重试")
             }
             val state = when {
                 result.status == "failed" -> "failed"

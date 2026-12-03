@@ -35,6 +35,8 @@ const AssistantScreen = (() => {
     if (!currentId) {
       const created = JSON.parse(bridge.assistantNew());
       currentId = created.ok ? created.session.id : null;
+      // 新建后重读列表，否则首次进入会显示「还没有对话」。
+      if (currentId) readSnapshot();
     }
     return currentId;
   }
@@ -46,6 +48,7 @@ const AssistantScreen = (() => {
     ensureSession();
     session = currentId ? readSession(currentId) : null;
     draw();
+    scrollBottom();
     startPolling();
   }
 
@@ -66,6 +69,7 @@ const AssistantScreen = (() => {
       busy = running;
       if (running || before) {
         session = currentId ? readSession(currentId) : null;
+        drawList();
         drawLog();
         drawComposer();
       }
@@ -127,7 +131,12 @@ const AssistantScreen = (() => {
     box.querySelectorAll('[data-detail]').forEach((button) => {
       button.onclick = () => openDetail(JSON.parse(button.dataset.detail));
     });
-    box.scrollTop = box.scrollHeight;
+  }
+
+  /** 滚动容器是整页 .screen，不是日志区，进入时定位到最新一轮。 */
+  function scrollBottom() {
+    const screen = el('assistant');
+    if (screen) screen.scrollTop = screen.scrollHeight;
   }
 
   function renderTurn(turn) {

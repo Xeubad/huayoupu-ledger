@@ -2,7 +2,8 @@
 .assistant-entry{display:flex;align-items:center;gap:8px;margin:2px 10px 14px;padding:11px 16px;border-radius:16px;
   background:linear-gradient(135deg,#48baa3,#16866c);color:#fff;font-weight:600;letter-spacing:.3px;
   box-shadow:0 7px 15px #318c7938}
-.screen-assistant{display:flex;flex-direction:column;gap:12px;padding-bottom:150px}
+/* 必须带 .mobile-active，否则会覆盖 app.css 的 .screen{display:none}，导致本页始终显示。 */
+.screen-assistant.mobile-active{display:flex;flex-direction:column;gap:12px;padding-bottom:150px}
 .asst-header-actions{display:flex;gap:8px}
 .asst-header-actions button{padding:7px 13px;border-radius:12px;background:#ffffffd9;color:#16866c;font-size:14px;font-weight:600}
 .asst-setup{padding:16px;border-radius:20px;background:#ffffffd9;display:flex;flex-direction:column;gap:10px}
@@ -14,14 +15,15 @@
 .asst-actions{display:flex;flex-wrap:wrap;gap:8px}
 .asst-actions button{padding:8px 12px;border-radius:12px;background:#eef2f8;color:#33405a;font-size:14px}
 .asst-actions button:first-child{background:#16866c;color:#fff}
-.asst-sessions{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 6px}
-.asst-session{display:flex;flex-direction:column;gap:2px;min-width:126px;max-width:168px;padding:9px 12px;border-radius:14px;
+/* flex 列布局里不收缩，否则标题会被压成 0 高度。 */
+.asst-sessions{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 6px;flex-shrink:0}
+.asst-session{display:flex;flex-direction:column;flex-shrink:0;gap:2px;min-width:126px;max-width:168px;padding:9px 12px;border-radius:14px;
   background:#ffffffd9;text-align:left;border:1px solid transparent}
 .asst-session.active{border-color:#2aa68d;background:#eaf7f3}
-.asst-session-title{font-size:13px;font-weight:600;color:#1b2434;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.asst-session-title{flex-shrink:0;font-size:13px;font-weight:600;color:#1b2434;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .asst-session-time{font-size:11px;color:#8b93a6}
 .asst-badge{font-size:10px;color:#16866c}
-.asst-log{min-height:240px;display:flex;flex-direction:column;gap:14px;padding:4px 2px}
+.asst-log{min-height:240px;display:flex;flex-direction:column;gap:14px;padding:4px 2px 96px}
 .asst-empty{display:flex;flex-direction:column;gap:8px;color:#7d8599;font-size:14px;padding:20px 6px}
 .asst-empty button{align-self:flex-start;padding:8px 13px;border-radius:12px;background:#ffffffd9;color:#16866c;font-size:13px}
 .asst-turn{display:flex;flex-direction:column;gap:8px}

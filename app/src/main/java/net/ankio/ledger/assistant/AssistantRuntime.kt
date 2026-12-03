@@ -72,7 +72,11 @@ class AssistantRuntime(
                 ).toList()
             }
             val error = events.firstNotNullOfOrNull { it.errorMessage?.takeIf(String::isNotBlank) }
-            if (error != null) return AssistantResult(status = "failed", error = error)
+            if (error != null) {
+                // 上游错误只进日志，页面看到受控状态；卡片已由工具回调渲染，保持不变。
+                android.util.Log.w("Assistant", "ADK 事件错误: $error，事件数=${events.size}")
+                return AssistantResult(status = "failed", error = "解释没有返回，可查看下方卡片或重试")
+            }
             val explanation = events.mapNotNull { event -> event.content?.parts?.mapNotNull { it.text }?.joinToString("") }
                 .joinToString("").trim()
             return AssistantResult(status = lastStatus[0], explanation = explanation)
