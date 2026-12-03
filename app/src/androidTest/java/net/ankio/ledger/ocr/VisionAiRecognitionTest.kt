@@ -4,6 +4,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import net.ankio.ledger.core.Direction
 import net.ankio.ledger.core.ParsedBill
+import net.ankio.ledger.data.CategoryResolver
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -80,19 +81,41 @@ class VisionAiRecognitionTest {
     }
 
     @Test
-    fun automaticPathNeverCallsVision() = runBlocking {
+    fun automaticPathUsesVisionOnlyWhenMemoryMisses() = runBlocking {
         settings.save(true, true, "custom", "https://example.invalid/v1", "model", 0, "key")
         var calls = 0
         val localBill = ParsedBill(1234L, Direction.EXPENSE, "本地商户", "其他", 1_800_000_000_000L, null, true, "")
         val backend = RecognitionBackend { _, _, _, _, _, _ -> RecognitionResult("本地原文", localBill, engine = "local") }
         val vision = VisionAiClient(VisionAiTransport { _, _, _ ->
             calls++
-            """{"choices":[]}"""
+            """{"choices":[{"message":{"content":"{\"is_bill\":true,\"amount\":\"12.34\",\"direction\":\"expense\",\"merchant\":\"本地商户\",\"category\":\"餐饮\",\"occurred_at\":\"2026-12-03 13:25:00\"}"}}]}"""
         })
+        // 自动路径没有记忆时允许调用模型补分类。
         val result = OcrClient(context, backend, vision, settings)
             .recognizePrepared(byteArrayOf(1, 2, 3), origin = "payment_auto:com.tencent.mm")
+        assertEquals(1, calls)
+        assertEquals("vision_ai", result.engine)
+        assertEquals("餐饮", result.bill?.category)
+        assertEquals(CategoryResolver.AI, result.categorySource)
+    }
+
+    @Test
+    fun automaticPathSkipsVisionWhenMemoryHits() = runBlocking {
+        settings.save(true, true, "custom", "https://example.invalid/v1", "model", 0, "key")
+        var calls = 0
+        val localBill = ParsedBill(1234L, Direction.EXPENSE, "本地商户", "其他", 1_800_000_000_000L, null, true, "")
+        val backend = RecognitionBackend { _, _, _, _, _, _ -> RecognitionResult("本地原文", localBill, engine = "local") }
+        val vision = VisionAiClient(VisionAiTransport { _, _, _ -> calls++; """{"choices":[]}""" })
+        val memory = CategoryMemory { _, _ ->
+            CategoryMemory.Suggestion("餐饮", emptyMap(), listOf("餐饮", "其他支出"))
+        }
+        val result = OcrClient(context, backend, vision, settings, memory)
+            .recognizePrepared(byteArrayOf(1, 2, 3), origin = "payment_auto:com.tencent.mm")
+        // 记忆命中直接归类，节省一次模型调用。
         assertEquals(0, calls)
         assertEquals("local", result.engine)
+        assertEquals("餐饮", result.bill?.category)
+        assertEquals(CategoryResolver.MEMORY, result.categorySource)
     }
 
     @Test

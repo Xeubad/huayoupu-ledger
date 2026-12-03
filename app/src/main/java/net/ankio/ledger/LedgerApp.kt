@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import net.ankio.ledger.capture.ChannelSettings
 import net.ankio.ledger.ocr.RecognitionSession
 import net.ankio.ledger.ocr.OcrClient
+import net.ankio.ledger.ocr.CategoryMemory
 import net.ankio.ledger.ocr.VisionAiClient
 import net.ankio.ledger.ocr.VisionAiSettings
 import net.ankio.ledger.capture.ImageImporter
@@ -75,7 +76,17 @@ class LedgerApp : Application() {
     // 设置页的连通性测试结果；只在内存中保留，重启后清空。
     @Volatile var visionTesting = false
     @Volatile var visionTestResult = ""
-    val recognizer by lazy { OcrClient(this) }
+    // 识别阶段只读分类建议：商户记忆 > 历史统计，合法值由账本下发（含自定义分类）。
+    val recognizer by lazy {
+        OcrClient(this, categoryMemory = CategoryMemory { merchant, direction ->
+            val name = merchant.trim().takeIf { it.isNotEmpty() }
+            CategoryMemory.Suggestion(
+                memory = name?.let(MerchantNames::key)?.let { store.merchantCategory(it, direction) },
+                history = name?.let { store.categoryHistory(it, direction) }.orEmpty(),
+                categories = store.categoryNames(direction),
+            )
+        })
+    }
     val importer by lazy { ImageImporter(this) }
     val coordinator by lazy { CaptureCoordinator(this) }
     fun changed() { revision.value = System.nanoTime() }

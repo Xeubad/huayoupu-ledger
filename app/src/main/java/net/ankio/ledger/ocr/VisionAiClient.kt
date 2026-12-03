@@ -22,6 +22,8 @@ data class VisionBill(
     val amountCents: Long?,
     val direction: Direction?,
     val merchant: String,
+    /** 模型建议的分类，调用方仍需按本地目录校验；不确定时为 null。 */
+    val category: String?,
     val occurredAt: Long?,
     val transactionId: String?,
     val refund: RefundInfo?,
@@ -40,8 +42,14 @@ fun interface VisionAiTransport {
  */
 class VisionAiClient(private val transport: VisionAiTransport = HttpVisionAiTransport()) {
     /** 返回 null 表示模型明确判定不是账单；网络或格式错误抛异常，由调用方回退本地识别。 */
-    suspend fun recognize(image: ByteArray, config: VisionAiConfig, apiKey: String, receivedAt: Long): VisionBill? {
-        val body = requestBody(config.model, image)
+    suspend fun recognize(
+        image: ByteArray,
+        config: VisionAiConfig,
+        apiKey: String,
+        receivedAt: Long,
+        categories: List<String> = emptyList(),
+    ): VisionBill? {
+        val body = requestBody(config.model, image, categories)
         var attempt = 0
         var lastError: Exception? = null
         while (attempt <= config.retries) {
@@ -65,7 +73,7 @@ class VisionAiClient(private val transport: VisionAiTransport = HttpVisionAiTran
 
     private fun endpoint(baseUrl: String) = baseUrl.trimEnd('/') + "/chat/completions"
 
-    private fun requestBody(model: String, image: ByteArray): String {
+    private fun requestBody(model: String, image: ByteArray, categories: List<String>): String {
         val data = Base64.getEncoder().encodeToString(image)
         return JSONObject()
             .put("model", model)
@@ -74,11 +82,16 @@ class VisionAiClient(private val transport: VisionAiTransport = HttpVisionAiTran
             .put("messages", JSONArray().put(JSONObject()
                 .put("role", "user")
                 .put("content", JSONArray()
-                    .put(JSONObject().put("type", "text").put("text", PROMPT))
+                    .put(JSONObject().put("type", "text").put("text", prompt(categories)))
                     .put(JSONObject().put("type", "image_url")
                         .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$data"))))))
             .toString()
     }
+
+    /** 分类列表由账本下发（含自定义），模型只能原样选择，避免编造不存在的分类。 */
+    private fun prompt(categories: List<String>): String =
+        PROMPT + if (categories.isEmpty()) "" else
+            "\n可选分类（只能原样选择其中一个；都不合适就填空字符串）：\n" + categories.joinToString("、")
 
     private fun parse(response: String, receivedAt: Long): VisionBill? {
         // OpenAI 兼容响应把模型输出放在 choices[0].message.content；少数实现直接返回 JSON。
@@ -96,6 +109,7 @@ class VisionAiClient(private val transport: VisionAiTransport = HttpVisionAiTran
             else -> null
         }
         val merchant = json.optString("merchant").trim()
+        val category = json.optString("category").trim().takeIf { it.isNotEmpty() && it != "null" }
         val occurredAt = parseTime(json.optString("occurred_at"), receivedAt)
         val transactionId = json.optString("transaction_id").trim()
             .takeIf { TRANSACTION_ID.matches(it) && it.any { c -> c != '0' } }
@@ -117,7 +131,7 @@ class VisionAiClient(private val transport: VisionAiTransport = HttpVisionAiTran
             if (merchant.isBlank()) add("商户不明确")
             if (occurredAt == null) add("时间不明确")
         }
-        return VisionBill(amount, direction, merchant, occurredAt, transactionId, refund, reasons.joinToString("；"), response)
+        return VisionBill(amount, direction, merchant, category, occurredAt, transactionId, refund, reasons.joinToString("；"), response)
     }
 
     /** 从模型输出中提取第一个完整 JSON 对象；容忍 Markdown 代码块和前后说明。 */
@@ -194,6 +208,7 @@ class VisionAiClient(private val transport: VisionAiTransport = HttpVisionAiTran
               "amount": "实付金额，只填数字和最多两位小数，不带货币符号",
               "direction": "expense" 或 "income",
               "merchant": "商户或收款方名称，没有则空字符串",
+              "category": "从可选分类列表中选一个最接近的，原样返回；不确定则空字符串",
               "occurred_at": "交易时间，优先页面上的下单、支付或完成时间，格式 yyyy-MM-dd HH:mm:ss；页面没有明确时间时，取屏幕顶部状态栏显示的时间，只填 HH:mm 或 HH:mm:ss，不要猜日期；都没有则空字符串",
               "transaction_id": "订单号或交易号，没有则空字符串",
               "refund": null 或 {"provider":"wechat|alipay|unknown","original_amount":"原付金额","refunded_amount":"已退金额","refund_id":"退款单号或空字符串"},

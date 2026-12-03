@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 import java.time.LocalDate
@@ -50,6 +51,29 @@ class VisionAiClientTest {
             .atTime(13, 25).atZone(zone).toInstant().toEpochMilli()
         assertEquals(expected, bill!!.occurredAt)
         assertFalse(bill.reason.contains("时间不明确"))
+    }
+
+    @Test
+    fun `parses category suggestion for the resolver`() = runBlocking {
+        val bill = client { openAi("""{"is_bill":true,"amount":"16.58","direction":"expense","merchant":"朴大叔拌饭","category":"餐饮/日常用餐","occurred_at":"2026-12-03 13:25:00"}""") }
+            .recognize(byteArrayOf(1), VisionAiConfig(model = "test"), "key", receivedAt, listOf("餐饮", "餐饮/日常用餐"))
+        assertEquals("餐饮/日常用餐", bill!!.category)
+    }
+
+    @Test
+    fun `blank category becomes null`() = runBlocking {
+        val bill = client { openAi("""{"is_bill":true,"amount":"1","direction":"expense","merchant":"店","category":"","occurred_at":"2026-12-03 13:25:00"}""") }
+            .recognize(byteArrayOf(1), VisionAiConfig(model = "test"), "key", receivedAt)
+        assertNull(bill!!.category)
+    }
+
+    @Test
+    fun `prompt lists allowed categories`() = runBlocking {
+        var body = ""
+        val client = VisionAiClient(VisionAiTransport { _, _, value -> body = value; openAi("""{"is_bill":false}""") })
+        client.recognize(byteArrayOf(1), VisionAiConfig(model = "test"), "key", receivedAt, listOf("餐饮", "交通"))
+        // 分类列表必须原样进入提示词，模型才能只从账本已有的值里选。
+        assertTrue(body.contains("餐饮、交通"))
     }
 
     @Test

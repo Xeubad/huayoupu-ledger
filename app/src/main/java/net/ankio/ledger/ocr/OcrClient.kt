@@ -5,6 +5,24 @@ import android.graphics.Bitmap
 import kotlinx.coroutines.CancellationException
 import net.ankio.ledger.core.Direction
 import net.ankio.ledger.core.ParsedBill
+import net.ankio.ledger.data.CategoryCatalog
+import net.ankio.ledger.data.CategoryResolver
+
+/**
+ * 识别阶段向账本询问分类建议。真实实现查商户记忆和历史统计；
+ * 不注入时退回内置分类列表，仅做合法性校验。
+ */
+fun interface CategoryMemory {
+    fun suggest(merchant: String, direction: Direction): Suggestion
+
+    data class Suggestion(val memory: String?, val history: Map<String, Int>, val categories: List<String>)
+
+    companion object {
+        val builtIn = CategoryMemory { _, direction ->
+            Suggestion(null, emptyMap(), CategoryCatalog.builtInNames(direction))
+        }
+    }
+}
 
 /**
  * 统一识别入口。本地 OCR 始终执行，用于商户图标定位和零成本回退；
@@ -18,6 +36,7 @@ class OcrClient(
     },
     private val vision: VisionAiClient = VisionAiClient(),
     private val visionSettings: VisionAiSettings = VisionAiSettings(context),
+    private val categoryMemory: CategoryMemory = CategoryMemory.builtIn,
 ) {
     suspend fun recognize(bitmap: Bitmap, onPrepared: (ByteArray) -> Unit = {}, stillAllowed: () -> Boolean = { true }): RecognitionResult =
         recognizePrepared(prepareScreenshot(bitmap), onPrepared, stillAllowed)
@@ -38,7 +57,10 @@ class OcrClient(
         if (visionFirst) {
             var visionError: Exception? = null
             val bill = try {
-                vision.recognize(image, config, apiKey!!, System.currentTimeMillis())
+                // 方向未知时把收支两套分类都交给模型，由模型按截图自行选择。
+                val categories = (categoryMemory.suggest("", Direction.EXPENSE).categories +
+                    categoryMemory.suggest("", Direction.INCOME).categories).distinct()
+                vision.recognize(image, config, apiKey!!, System.currentTimeMillis(), categories)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -55,12 +77,24 @@ class OcrClient(
             return merge(local, bill)
         }
         val local = backend.recognize(image, onPrepared, stillAllowed, livePaymentAt, expenseOnly, origin)
-        // 自动记账、实时成功页和已判定跳过的页面永不走云端。
-        if (!cloudAllowed || local.skipReason != null) return local
+        // 已判定跳过的页面不再花成本；自动记账只有在记忆/历史都没命中时才允许模型补分类。
+        if (local.skipReason != null) return local
+        val automatic = expenseOnly || origin.startsWith("payment_auto")
+        val automaticDecision = if (automatic) categoryDecision(local.bill, null) else null
+        val memoryHit = automaticDecision?.source.let { it == CategoryResolver.MEMORY || it == CategoryResolver.HISTORY }
+        val automaticCloud = automatic && !memoryHit && visionSettings.allowsAutomaticCategory(origin)
+        if (!cloudAllowed && !automaticCloud) {
+            // 记忆/历史命中时直接采用决策分类，不再调用模型。
+            return if (memoryHit && local.bill != null) local.copy(
+                bill = local.bill?.copy(category = automaticDecision!!.category),
+                categorySource = automaticDecision!!.source,
+            ) else local
+        }
         val key = apiKey ?: return local
         return try {
-            val bill = vision.recognize(image, config, key, System.currentTimeMillis())
-                ?: return fallback(local, "模型判断不是账单")
+            val bill = vision.recognize(
+                image, config, key, System.currentTimeMillis(), categoryHint(local.bill).categories,
+            ) ?: return fallback(local, "模型判断不是账单")
             if (!stillAllowed()) throw CancellationException("识别已停止")
             merge(local, bill)
         } catch (cancelled: CancellationException) {
@@ -68,6 +102,20 @@ class OcrClient(
         } catch (error: Exception) {
             fallback(local, (error as? RecognitionException)?.userMessage ?: "视觉 AI 不可用，已回退本地识别")
         }
+    }
+
+    private fun categoryHint(bill: ParsedBill?): CategoryMemory.Suggestion =
+        bill?.let { categoryMemory.suggest(it.merchant, it.direction ?: Direction.EXPENSE) }
+            ?: CategoryMemory.Suggestion(null, emptyMap(), emptyList())
+
+    /** 商户记忆或历史统计已能给出结论时，自动路径不再调用模型。 */
+    private fun categoryDecision(bill: ParsedBill?, aiSuggestion: String?): CategoryResolver.Decision? {
+        bill ?: return null
+        val hint = categoryHint(bill)
+        return CategoryResolver.resolve(
+            bill.direction ?: Direction.EXPENSE, hint.memory, hint.history, aiSuggestion, bill.category,
+            hint.categories.toSet(),
+        )
     }
 
     fun prepareScreenshot(bitmap: Bitmap): ByteArray {
@@ -105,14 +153,18 @@ class OcrClient(
             bill.reason.takeIf { it.isNotBlank() }?.let(::add)
             if (amountMismatch) add("金额与本地识别不一致")
         }.joinToString("；")
+        // 分类按 记忆 > 历史 > AI > 本地规则 决策，模型建议必须能在本地分类树中找到。
+        val decision = categoryDecision(localBill, bill.category) ?: CategoryResolver.Decision(
+            localBill?.category ?: "其他",
+            CategoryResolver.FALLBACK,
+        )
         return RecognitionResult(
             rawText = local.rawText,
             bill = ParsedBill(
                 amountCents = bill.amountCents,
                 direction = bill.direction ?: Direction.EXPENSE.takeIf { bill.amountCents != null },
                 merchant = merchant,
-                // 分类仍按本地规则推断；本地没有结果时落到“其他”，由用户确认。
-                category = localBill?.category?.takeIf { it.isNotBlank() } ?: "其他",
+                category = decision.category,
                 occurredAt = bill.occurredAt ?: localBill?.occurredAt ?: System.currentTimeMillis(),
                 transactionId = bill.transactionId,
                 reliable = reliable,
@@ -128,6 +180,7 @@ class OcrClient(
             // 模型给出可靠账单时忽略本地「不像账单」的判定，否则分享订单页仍会被跳过。
             skipReason = if (reliable) null else local.skipReason,
             engine = "vision_ai",
+            categorySource = decision.source,
         )
     }
 }

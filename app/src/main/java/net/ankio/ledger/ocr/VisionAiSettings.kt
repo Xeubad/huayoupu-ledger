@@ -55,6 +55,14 @@ class VisionAiSettings(context: Context) {
             visionCapabilityEnabled()
     }
 
+    /** 自动记账的分类补全：商户记忆未命中时允许模型参与，仅用于给出分类。 */
+    fun allowsAutomaticCategory(origin: String): Boolean {
+        val current = config()
+        return origin.startsWith("payment_auto") && current.enabled && current.consent &&
+            current.baseUrl.isNotBlank() && current.model.isNotBlank() && apiKey() != null &&
+            visionCapabilityEnabled()
+    }
+
     @Synchronized fun save(
         enabled: Boolean,
         consent: Boolean,
