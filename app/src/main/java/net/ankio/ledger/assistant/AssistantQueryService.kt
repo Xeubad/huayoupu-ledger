@@ -1,0 +1,432 @@
+package net.ankio.ledger.assistant
+
+import net.ankio.ledger.data.BillTags
+import net.ankio.ledger.data.CategoryCatalog
+import net.ankio.ledger.data.LedgerStore
+import net.ankio.ledger.data.ReimbursementStore
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import java.time.temporal.TemporalAdjusters
+
+/**
+ * 助手专用的只读查账服务：四个工具共用一套统计口径，精确数字只落在 [JSONObject] 卡片里，
+ * 交给模型的只有 [status]。所有参数都先校验再拼进参数化 SQL，不接受任意表达式。
+ */
+class AssistantQueryService(private val store: LedgerStore, private val zone: ZoneId = ZoneId.systemDefault()) {
+
+    /** 解析后的筛选条件；只在本地流转，不进入任何出站内容。 */
+    private data class Filters(
+        val from: LocalDate,
+        val through: LocalDate,
+        val direction: String = "",
+        val category: String? = null,
+        val merchant: String? = null,
+        val accountUid: String? = null,
+        val accountName: String? = null,
+        val amountMin: Long? = null,
+        val amountMax: Long? = null,
+        val tags: List<String> = emptyList(),
+        val reimbursement: String = "",
+        val reviewOnly: Boolean = false,
+    ) {
+        fun labels(): JSONArray = JSONArray().apply {
+            put(JSONObject().put("label", "日期").put("value", "$from 至 $through"))
+            if (direction.isNotEmpty()) put(JSONObject().put("label", "方向").put("value", if (direction == "INCOME") "收入" else "支出"))
+            category?.let { put(JSONObject().put("label", "分类").put("value", it)) }
+            merchant?.let { put(JSONObject().put("label", "商户").put("value", it)) }
+            accountName?.let { put(JSONObject().put("label", "账户").put("value", it)) }
+            if (amountMin != null || amountMax != null) {
+                val text = when {
+                    amountMin != null && amountMax != null -> "¥${centsText(amountMin)} - ¥${centsText(amountMax)}"
+                    amountMin != null -> "≥ ¥${centsText(amountMin)}"
+                    else -> "≤ ¥${centsText(amountMax!!)}"
+                }
+                put(JSONObject().put("label", "金额").put("value", text))
+            }
+            if (tags.isNotEmpty()) put(JSONObject().put("label", "标签").put("value", tags.joinToString("、")))
+            if (reimbursement.isNotEmpty()) put(JSONObject().put("label", "报销").put("value", if (reimbursement == "required") "需要报销" else "不需要报销"))
+            if (reviewOnly) put(JSONObject().put("label", "范围").put("value", "待确认账单"))
+        }
+    }
+
+    /** 工具入口；[previous] 用于追问继承，[selection] 用于消歧后继续原查询。 */
+    fun execute(tool: String, arguments: JSONObject, previous: JSONObject? = null, selection: JSONObject? = null): JSONObject = try {
+        when (tool) {
+            "ledger_summary" -> summary(arguments, previous, selection)
+            "ledger_breakdown" -> breakdown(arguments, previous, selection)
+            "ledger_compare" -> compare(arguments, previous, selection)
+            "ledger_list" -> list(arguments, previous, selection)
+            // 写入类或未知工具一律拒绝，账本保持只读。
+            else -> status("unsupported").put("message", "只能查询账单，不能修改账本")
+        }
+    } catch (error: IllegalArgumentException) {
+        status("invalid_filter").put("message", error.message ?: "查询条件无效")
+    } catch (error: Exception) {
+        status("unavailable").put("message", "本地查询暂时不可用")
+    }
+
+    private fun summary(args: JSONObject, previous: JSONObject?, selection: JSONObject?): JSONObject {
+        val f = filters(args, previous, selection)
+        val metric = args.optString("metric", "both").takeIf { it in setOf("amount", "count", "both") }
+            ?: throw IllegalArgumentException("指标只能是金额、笔数或两者")
+        val totals = totals(f)
+        if (totals.expenseCount + totals.incomeCount == 0) return noMatch(f)
+        val card = JSONObject().put("kind", "summary").put("from", f.from.toString()).put("through", f.through.toString())
+            .put("filters", f.labels()).put("metric", metric)
+            .put("calculatedAt", System.currentTimeMillis())
+            .put("totals", JSONObject().put("income", totals.income).put("expense", totals.expense)
+                .put("balance", totals.income - totals.expense)
+                .put("incomeCount", totals.incomeCount).put("expenseCount", totals.expenseCount))
+            .put("detail", detailArgs(f))
+        return ok(f, card)
+    }
+
+    private fun breakdown(args: JSONObject, previous: JSONObject?, selection: JSONObject?): JSONObject {
+        val f = filters(args, previous, selection)
+        val groupBy = args.optString("groupBy", "category")
+        if (groupBy !in setOf("category", "merchant")) throw IllegalArgumentException("只能按分类或商户分组")
+        val limit = args.optInt("limit", 10).also { if (it !in 1..10) throw IllegalArgumentException("分组条数需在 1 到 10 之间") }
+        val rows = group(f, groupBy, limit)
+        if (rows.length() == 0) return noMatch(f)
+        val card = JSONObject().put("kind", "breakdown").put("groupBy", groupBy)
+            .put("from", f.from.toString()).put("through", f.through.toString())
+            .put("filters", f.labels()).put("calculatedAt", System.currentTimeMillis())
+            .put("rows", rows).put("detail", detailArgs(f))
+        return ok(f, card)
+    }
+
+    private fun compare(args: JSONObject, previous: JSONObject?, selection: JSONObject?): JSONObject {
+        val f = filters(args, previous, selection)
+        val metric = args.optString("metric", "amount")
+        if (metric !in setOf("amount", "count")) throw IllegalArgumentException("对比指标只能是金额或笔数")
+        val base = basePeriod(args, f)
+        val current = totals(f)
+        val baseTotals = totals(f.copy(from = base.first, through = base.second))
+        // 基期没有匹配账单时沿用统计页的提示，不编造比例。
+        if (baseTotals.expenseCount + baseTotals.incomeCount == 0) {
+            return status("no_match").put("message", "对比区间没有可比较的账单")
+                .put("query", queryJson(f))
+        }
+        val key = if (f.direction == "INCOME") "income" else "expense"
+        val currentValue = if (metric == "amount") if (key == "income") current.income else current.expense
+        else if (key == "income") current.incomeCount.toLong() else current.expenseCount.toLong()
+        val baseValue = if (metric == "amount") if (key == "income") baseTotals.income else baseTotals.expense
+        else if (key == "income") baseTotals.incomeCount.toLong() else baseTotals.expenseCount.toLong()
+        val delta = currentValue - baseValue
+        // 仅当基期金额为正且指标为金额时才给百分比；结余、笔数和零基期只给差额。
+        // 未指定方向时按支出对比（与上方 key 的默认一致），因此同样允许比例。
+        val ratio = if (metric == "amount" && baseValue > 0) delta.toDouble() / baseValue else null
+        val trend = when {
+            ratio == null -> null
+            ratio > 0.005 -> "higher"
+            ratio < -0.005 -> "lower"
+            else -> "flat"
+        }
+        val card = JSONObject().put("kind", "compare").put("metric", metric)
+            .put("from", f.from.toString()).put("through", f.through.toString())
+            .put("baseFrom", base.first.toString()).put("baseThrough", base.second.toString())
+            .put("filters", f.labels()).put("calculatedAt", System.currentTimeMillis())
+            .put("current", currentValue).put("base", baseValue).put("delta", delta)
+            .put("ratio", ratio ?: JSONObject.NULL)
+            .put("trend", trend ?: JSONObject.NULL)
+            .put("detail", detailArgs(f))
+        return ok(f, card).also { result ->
+            if (trend != null) result.put("trend", trend)
+        }
+    }
+
+    private fun list(args: JSONObject, previous: JSONObject?, selection: JSONObject?): JSONObject {
+        val f = filters(args, previous, selection)
+        val sort = args.optString("sort", "latest")
+        if (sort !in setOf("latest", "amount")) throw IllegalArgumentException("排序只能是最近或金额")
+        val limit = args.optInt("limit", 20).also { if (it !in 1..20) throw IllegalArgumentException("条数需在 1 到 20 之间") }
+        val rows = records(f, sort, limit)
+        if (rows.length() == 0) return noMatch(f)
+        val card = JSONObject().put("kind", "list").put("sort", sort)
+            .put("from", f.from.toString()).put("through", f.through.toString())
+            .put("filters", f.labels()).put("calculatedAt", System.currentTimeMillis())
+            .put("rows", rows).put("detail", detailArgs(f))
+        // 待确认账单可能缺金额或疑似重复，卡片不汇总金额。
+        if (!f.reviewOnly) card.put("count", rows.length())
+        return ok(f, card)
+    }
+
+    // ---- 条件解析 ----
+
+    private fun filters(args: JSONObject, previous: JSONObject?, selection: JSONObject?): Filters {
+        // 追问：未显式给出的键沿用上一轮已确认的条件；新话题由调用方传 null previous。
+        val merged = JSONObject(previous?.toString() ?: "{}")
+        selection?.optJSONObject("filters")?.let { picked -> pickInto(merged, picked) }
+        for (key in args.keys()) {
+            if (key in ARG_KEYS) merged.put(key, args.get(key))
+        }
+        val range = resolvePeriod(merged)
+        val direction = when (merged.optString("direction").lowercase()) {
+            "", "both" -> ""
+            "expense" -> "EXPENSE"
+            "income" -> "INCOME"
+            else -> throw IllegalArgumentException("收支方向只能是收入或支出")
+        }
+        val category = merged.optString("category").trim().takeIf { it.isNotEmpty() }?.let { resolveCategory(it, direction) }
+        val merchant = merged.optString("merchant").trim().takeIf { it.isNotEmpty() }?.let { resolveMerchant(it) }
+        val account = merged.optString("account").trim().takeIf { it.isNotEmpty() }?.let { resolveAccount(it) }
+        val min = merged.opt("amountMin")?.takeIf { it != JSONObject.NULL }?.let { money(it) }
+        val max = merged.opt("amountMax")?.takeIf { it != JSONObject.NULL }?.let { money(it) }
+        if (min != null && max != null && min > max) throw IllegalArgumentException("金额下限不能大于上限")
+        val tags = merged.optJSONArray("tags")?.let { array ->
+            (0 until array.length()).map { array.optString(it).trim() }.filter { it.isNotEmpty() }
+                .also { if (it.isNotEmpty()) BillTags.validate(it) }
+        }.orEmpty()
+        val reimbursement = merged.optString("reimbursement").takeIf { it in setOf("required", "notRequired") } ?: ""
+        val reviewOnly = merged.optString("state") == "review"
+        return Filters(
+            from = range.first, through = range.second, direction = direction,
+            category = category, merchant = merchant,
+            accountUid = account?.first, accountName = account?.second,
+            amountMin = min, amountMax = max, tags = tags,
+            reimbursement = reimbursement, reviewOnly = reviewOnly,
+        )
+    }
+
+    /** 消歧选择直接覆盖同名字段。 */
+    private fun pickInto(target: JSONObject, picked: JSONObject) {
+        for (key in picked.keys()) target.put(key, picked.get(key))
+    }
+
+    private fun resolvePeriod(args: JSONObject): Pair<LocalDate, LocalDate> {
+        val from = args.optString("from").trim()
+        val through = args.optString("through").trim()
+        if (from.isNotEmpty() || through.isNotEmpty()) {
+            val start = parseDate(from)
+            val end = parseDate(through)
+            if (start == null || end == null) throw IllegalArgumentException("日期格式需为 yyyy-MM-dd")
+            if (start > end) throw IllegalArgumentException("开始日期不能晚于结束日期")
+            return start to end
+        }
+        val today = LocalDate.now(zone)
+        return when (args.optString("period", "this_month")) {
+            "today" -> today to today
+            "yesterday" -> today.minusDays(1) to today.minusDays(1)
+            "this_week" -> today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)) to today
+            "last_week" -> today.minusWeeks(1).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).let { it to it.plusDays(6) }
+            "this_month" -> today.withDayOfMonth(1) to today
+            "last_month" -> today.minusMonths(1).withDayOfMonth(1).let { it to it.with(TemporalAdjusters.lastDayOfMonth()) }
+            "this_year" -> today.withDayOfYear(1) to today
+            "last_year" -> today.minusYears(1).withDayOfYear(1).let { it to it.with(TemporalAdjusters.lastDayOfYear()) }
+            else -> throw IllegalArgumentException("不支持的统计周期")
+        }
+    }
+
+    /** 对比基期：进行中的周期取等长前段，已结束的自然周期取完整上一周期。 */
+    private fun basePeriod(args: JSONObject, f: Filters): Pair<LocalDate, LocalDate> {
+        val baseFrom = args.optString("baseFrom").trim()
+        val baseThrough = args.optString("baseThrough").trim()
+        if (baseFrom.isNotEmpty() || baseThrough.isNotEmpty()) {
+            val start = parseDate(baseFrom) ?: throw IllegalArgumentException("对比起始日期格式需为 yyyy-MM-dd")
+            val end = parseDate(baseThrough) ?: throw IllegalArgumentException("对比结束日期格式需为 yyyy-MM-dd")
+            if (start > end) throw IllegalArgumentException("对比开始日期不能晚于结束日期")
+            return start to end
+        }
+        val today = LocalDate.now(zone)
+        val natural = args.optString("period")
+        return when {
+            natural == "this_month" -> f.from.minusMonths(1).let { it to it.plusDays(minOf(it.lengthOfMonth().toLong(), ChronoUnit.DAYS.between(f.from, f.through)).toLong()) }
+            natural == "last_month" -> f.from.minusMonths(1).let { it to it.with(TemporalAdjusters.lastDayOfMonth()) }
+            natural == "this_week" -> f.from.minusWeeks(1).let { it to it.plusDays(ChronoUnit.DAYS.between(f.from, f.through)) }
+            natural == "last_week" -> f.from.minusWeeks(1).let { it to it.plusDays(6) }
+            natural == "this_year" -> f.from.minusYears(1).let { it to it.plusDays(minOf(it.lengthOfYear().toLong(), ChronoUnit.DAYS.between(f.from, f.through)).toLong()) }
+            natural == "last_year" -> f.from.minusYears(1).let { it to it.with(TemporalAdjusters.lastDayOfYear()) }
+            // 自定义周期默认对比紧邻的前一段等长区间。
+            else -> {
+                val days = ChronoUnit.DAYS.between(f.from, f.through)
+                val end = f.from.minusDays(1)
+                end.minusDays(days) to end
+            }
+        }.also { if (it.second >= today.plusYears(1)) throw IllegalArgumentException("对比区间超出范围") }
+    }
+
+    private fun resolveCategory(name: String, direction: String): String {
+        val directions = if (direction.isEmpty()) listOf("EXPENSE", "INCOME") else listOf(direction)
+        val known = HashSet<String>()
+        for (d in directions) {
+            val dir = net.ankio.ledger.core.Direction.valueOf(d)
+            known += CategoryCatalog.builtInNames(dir)
+            known += CategoryCatalog.topLevelNames(dir)
+        }
+        store.customCategories().forEach { known += it.name }
+        // 改名后的显示名同样可作为查询词，匹配回原路径。
+        store.categoryRenames().forEach { known += it.name }
+        val matched = known.firstOrNull { it == name }
+            ?: known.filter { it.substringAfterLast('/') == name }.singleOrNull()
+            ?: throw IllegalArgumentException("没有找到分类「$name」")
+        return matched
+    }
+
+    private fun resolveMerchant(term: String): String {
+        val all = mutableListOf<String>()
+        store.readableDatabase.rawQuery("SELECT DISTINCT merchant FROM records WHERE merchant<>'' AND state='POSTED' LIMIT 2000", null).use { c ->
+            while (c.moveToNext()) all += c.getString(0)
+        }
+        all.firstOrNull { it == term }?.let { return it }
+        val hits = all.filter { it.contains(term) }
+        return when (hits.size) {
+            1 -> hits.first()
+            0 -> throw IllegalArgumentException("没有找到商户「$term」")
+            else -> throw IllegalArgumentException("商户「$term」有多个匹配，请选择后继续")
+        }
+    }
+
+    /** 返回 (uid, 显示名)：本地筛选用 uid，卡片回显用名字。 */
+    private fun resolveAccount(term: String): Pair<String, String> {
+        val accounts = store.accounts()
+        accounts.firstOrNull { it.name == term }?.let { return it.uid to it.name }
+        val hits = accounts.filter { it.name.contains(term) }
+        return when (hits.size) {
+            1 -> hits.first().uid to hits.first().name
+            0 -> throw IllegalArgumentException("没有找到账户「$term」")
+            else -> throw IllegalArgumentException("账户「$term」有多个匹配，请选择后继续")
+        }
+    }
+
+    // ---- 统计查询（与统计页同一口径） ----
+
+    private data class Totals(val income: Long, val expense: Long, val incomeCount: Int, val expenseCount: Int)
+
+    private fun where(f: Filters): Pair<String, List<String>> {
+        val amount = ReimbursementStore.statisticalAmountSql()
+        val clauses = mutableListOf<String>()
+        val args = mutableListOf<String>()
+        if (f.reviewOnly) {
+            // 待确认账单与已入账统计分开，不套统计口径的金额条件。
+            clauses += "r.state<>'POSTED'"
+            clauses += "NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=r.id)"
+        } else {
+            clauses += "r.state='POSTED' AND (r.direction='EXPENSE' OR (r.direction='INCOME' AND $amount>0))"
+            clauses += "NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=r.id)"
+            clauses += when (f.reimbursement) {
+                "required" -> "r.requires_reimbursement=1"
+                "notRequired" -> "r.requires_reimbursement=0"
+                else -> "1=1"
+            }
+        }
+        clauses += "r.occurred_at>=? AND r.occurred_at<?"
+        args += startMillis(f.from).toString()
+        args += startMillis(f.through.plusDays(1)).toString()
+        if (f.direction.isNotEmpty()) {
+            clauses += if (f.direction == "EXPENSE") "(r.direction=? OR r.direction IS NULL)" else "r.direction=?"
+            args += f.direction
+        }
+        f.category?.let {
+            clauses += CategoryCatalog.matchesSql("r.category")
+            args += it; args += it; args += it
+        }
+        f.merchant?.let { clauses += "r.merchant=?"; args += it }
+        f.accountUid?.let { clauses += "r.account_uid=?"; args += it }
+        f.amountMin?.let { clauses += "$amount>=?"; args += it.toString() }
+        f.amountMax?.let { clauses += "$amount<=?"; args += it.toString() }
+        if (f.tags.isNotEmpty()) {
+            for (tag in f.tags) { clauses += "instr(r.tags,?)>0"; args += BillTags.toStorage(listOf(tag)) }
+        }
+        return clauses.joinToString(" AND ") to args
+    }
+
+    private fun totals(f: Filters): Totals {
+        val amount = ReimbursementStore.statisticalAmountSql()
+        val (condition, args) = where(f)
+        var income = 0L; var expense = 0L; var incomeCount = 0; var expenseCount = 0
+        store.readableDatabase.rawQuery(
+            "SELECT r.direction,COALESCE(SUM($amount),0),COUNT(*) FROM records r WHERE $condition GROUP BY 1",
+            args.toTypedArray(),
+        ).use { c ->
+            while (c.moveToNext()) {
+                if (c.getString(0) == "INCOME") { income = c.getLong(1); incomeCount = c.getInt(2) }
+                else { expense = c.getLong(1); expenseCount = c.getInt(2) }
+            }
+        }
+        return Totals(income, expense, incomeCount, expenseCount)
+    }
+
+    private fun group(f: Filters, by: String, limit: Int): JSONArray {
+        val amount = ReimbursementStore.statisticalAmountSql()
+        val (condition, args) = where(f)
+        val column = if (by == "merchant") "r.merchant" else "substr(r.category,1,instr(r.category||'/','/')-1)"
+        val rows = JSONArray()
+        store.readableDatabase.rawQuery(
+            "SELECT $column,COALESCE(SUM($amount),0),COUNT(*) FROM records r WHERE $condition GROUP BY 1 ORDER BY 2 DESC,1 LIMIT $limit",
+            args.toTypedArray(),
+        ).use { c ->
+            while (c.moveToNext()) rows.put(JSONObject().put("name", c.getString(0)).put("amount", c.getLong(1)).put("count", c.getInt(2)))
+        }
+        return rows
+    }
+
+    private fun records(f: Filters, sort: String, limit: Int): JSONArray {
+        val amount = ReimbursementStore.statisticalAmountSql()
+        val (condition, args) = where(f)
+        val order = if (sort == "amount") "3 DESC,r.occurred_at DESC,r.id DESC" else "r.occurred_at DESC,r.id DESC"
+        val rows = JSONArray()
+        store.readableDatabase.rawQuery(
+            "SELECT r.id,r.merchant,r.category,r.note,$amount,r.direction,r.occurred_at,r.state FROM records r " +
+                "WHERE $condition ORDER BY $order LIMIT $limit",
+            args.toTypedArray(),
+        ).use { c ->
+            while (c.moveToNext()) rows.put(JSONObject().put("id", c.getLong(0)).put("merchant", c.getString(1))
+                .put("category", c.getString(2)).put("note", c.getString(3))
+                .put("amount", c.getLong(4)).put("direction", c.getString(5))
+                .put("occurredAt", c.getLong(6)).put("state", c.getString(7)))
+        }
+        return rows
+    }
+
+    private fun detailArgs(f: Filters): JSONObject = JSONObject()
+        .put("from", f.from.toString()).put("through", f.through.toString())
+        .put("direction", f.direction).put("category", f.category ?: JSONObject.NULL)
+        .put("merchant", f.merchant ?: JSONObject.NULL).put("accountUid", f.accountUid ?: JSONObject.NULL)
+        .put("amountMin", f.amountMin ?: JSONObject.NULL).put("amountMax", f.amountMax ?: JSONObject.NULL)
+        .put("tags", JSONArray(f.tags)).put("reimbursement", f.reimbursement)
+        .put("state", if (f.reviewOnly) "review" else "posted")
+
+    private fun queryJson(f: Filters) = JSONObject().put("from", f.from.toString()).put("through", f.through.toString())
+
+    // ---- 结果包装 ----
+
+    private fun ok(f: Filters, card: JSONObject): JSONObject =
+        JSONObject().put("status", "ok").put("query", queryJson(f)).put("card", card)
+
+    private fun noMatch(f: Filters): JSONObject =
+        JSONObject().put("status", "no_match").put("message", "这段时间没有符合条件的账单").put("query", queryJson(f))
+
+    private fun status(value: String) = JSONObject().put("status", value)
+
+    // ---- 小工具 ----
+
+    private fun parseDate(text: String): LocalDate? =
+        text.takeIf { DATE.matches(it) }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            ?.takeIf { !it.isBefore(LocalDate.of(1800, 1, 1)) && !it.isAfter(LocalDate.of(2100, 12, 31)) }
+
+    private fun startMillis(date: LocalDate): Long = date.atStartOfDay(zone).toInstant().toEpochMilli()
+
+    private fun money(value: Any): Long = when (value) {
+        is Int -> value.toLong()
+        is Long -> value
+        is Number -> value.toLong()
+        is String -> value.trim().toLongOrNull() ?: throw IllegalArgumentException("金额需为整数分")
+        else -> throw IllegalArgumentException("金额需为整数分")
+    }.also { if (it < 0) throw IllegalArgumentException("金额不能为负") }
+
+    private companion object {
+        val DATE = Regex("\\d{4}-\\d{2}-\\d{2}")
+        // 白名单键：未知参数一律丢弃，防止模型塞入任意筛选表达式。
+        val ARG_KEYS = setOf(
+            "period", "from", "through", "direction", "category", "merchant", "account",
+            "amountMin", "amountMax", "tags", "reimbursement", "state",
+        )
+    }
+}
+
+/** 分转元，仅用于卡片条件回显。 */
+private fun centsText(cents: Long): String = "%d.%02d".format(cents / 100, cents % 100)

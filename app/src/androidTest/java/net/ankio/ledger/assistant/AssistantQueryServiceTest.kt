@@ -1,0 +1,264 @@
+package net.ankio.ledger.assistant
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import net.ankio.ledger.core.Capture
+import net.ankio.ledger.core.Direction
+import net.ankio.ledger.core.ParsedBill
+import net.ankio.ledger.core.RecordState
+import net.ankio.ledger.core.Source
+import net.ankio.ledger.data.LedgerReadView
+import net.ankio.ledger.data.LedgerRecord
+import net.ankio.ledger.data.LedgerStore
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.time.LocalDate
+import java.time.ZoneId
+
+/** 助手查账与统计页同口径、只读、追问继承与空结果边界。 */
+@RunWith(AndroidJUnit4::class)
+class AssistantQueryServiceTest {
+    private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private val zone = ZoneId.systemDefault()
+    private fun at(day: String) = LocalDate.parse(day).atStartOfDay(zone).toInstant().toEpochMilli()
+
+    private fun row(
+        day: String,
+        amount: Long?,
+        merchant: String = "测试商户",
+        category: String = "餐饮",
+        direction: Direction = Direction.EXPENSE,
+        state: RecordState = RecordState.POSTED,
+    ) = LedgerRecord(
+        capture = Capture(Source.MANUAL, "assistant-test", "", at(day)),
+        bill = ParsedBill(amount, direction, merchant, category, at(day), null, true, "", true),
+        state = state,
+    )
+
+    private fun withStore(block: (LedgerStore) -> Unit) {
+        val name = "assistant-${System.nanoTime()}.db"
+        val store = LedgerStore(context, name)
+        try {
+            block(store)
+        } finally {
+            store.close()
+            context.deleteDatabase(name)
+        }
+    }
+
+    /** 同一账本上，助手汇总的金额与笔数必须和统计页完全一致。 */
+    @Test
+    fun summaryMatchesStatisticsTotals() = withStore { store ->
+        store.merge(
+            listOf(
+                row("2026-11-02", 1200),
+                row("2026-11-03", 3400, merchant = "美团外卖", category = "餐饮/外卖"),
+                row("2026-11-04", 5000, category = "交通"),
+                row("2026-11-05", 800000, direction = Direction.INCOME, category = "工作收入"),
+                row("2026-11-06", 900, state = RecordState.REVIEW),
+                row("2026-10-31", 7000),
+            )
+        )
+        // 软删除的记录不计入统计。
+        val removed = store.saveEdited(row("2026-11-07", 1500))
+        store.softDelete(removed.id)
+
+        val expected = LedgerReadView(store).statistics("2026-11-01", "2026-11-30", false, "")
+            .getJSONObject("totals")
+        val result = AssistantQueryService(store, zone).execute(
+            "ledger_summary",
+            JSONObject().put("from", "2026-11-01").put("through", "2026-11-30"),
+        )
+        assertEquals("ok", result.getString("status"))
+        val totals = result.getJSONObject("card").getJSONObject("totals")
+        assertEquals(expected.getLong("expense"), totals.getLong("expense"))
+        assertEquals(expected.getLong("income"), totals.getLong("income"))
+        assertEquals(expected.getInt("expenseCount"), totals.getInt("expenseCount"))
+        assertEquals(expected.getInt("incomeCount"), totals.getInt("incomeCount"))
+        assertEquals(totals.getLong("income") - totals.getLong("expense"), totals.getLong("balance"))
+        // 待确认账单不进入已入账汇总。
+        assertEquals(3, totals.getInt("expenseCount"))
+    }
+
+    /** 一级分类筛选自动包含二级，与统计页分类口径一致。 */
+    @Test
+    fun topLevelCategoryIncludesChildren() = withStore { store ->
+        store.merge(
+            listOf(
+                row("2026-11-02", 1200, category = "餐饮"),
+                row("2026-11-03", 3400, category = "餐饮/外卖"),
+                row("2026-11-04", 5000, category = "交通"),
+            )
+        )
+        val result = AssistantQueryService(store, zone).execute(
+            "ledger_breakdown",
+            JSONObject().put("from", "2026-11-01").put("through", "2026-11-30")
+                .put("category", "餐饮").put("groupBy", "category"),
+        )
+        assertEquals("ok", result.getString("status"))
+        val rows = result.getJSONObject("card").getJSONArray("rows")
+        assertEquals(1, rows.length())
+        val only = rows.getJSONObject(0)
+        assertEquals("餐饮", only.getString("name"))
+        assertEquals(4600L, only.getLong("amount"))
+        assertEquals(2, only.getInt("count"))
+    }
+
+    /** 追问只替换显式给出的条件，其余沿用上一轮。 */
+    @Test
+    fun followUpInheritsPreviousFilters() = withStore { store ->
+        store.merge(
+            listOf(
+                row("2026-11-02", 1000, merchant = "美团外卖"),
+                row("2026-11-03", 2000, merchant = "饿了么"),
+                row("2026-10-02", 3000, merchant = "美团外卖"),
+            )
+        )
+        val service = AssistantQueryService(store, zone)
+        val first = service.execute(
+            "ledger_summary",
+            JSONObject().put("from", "2026-11-01").put("through", "2026-11-30").put("merchant", "美团外卖"),
+        )
+        assertEquals(1000L, first.getJSONObject("card").getJSONObject("totals").getLong("expense"))
+        // 只改日期，商户条件继续生效。
+        val second = service.execute(
+            "ledger_summary",
+            JSONObject().put("from", "2026-10-01").put("through", "2026-10-31"),
+            previous = JSONObject().put("from", "2026-11-01").put("through", "2026-11-30").put("merchant", "美团外卖"),
+        )
+        assertEquals(3000L, second.getJSONObject("card").getJSONObject("totals").getLong("expense"))
+    }
+
+    /** 新话题不带 previous，旧条件不会残留。 */
+    @Test
+    fun newTopicStartsWithEmptyFilters() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 1000, merchant = "美团外卖"), row("2026-11-03", 2000, merchant = "饿了么")))
+        val result = AssistantQueryService(store, zone).execute(
+            "ledger_summary",
+            JSONObject().put("from", "2026-11-01").put("through", "2026-11-30"),
+            previous = null,
+        )
+        assertEquals(3000L, result.getJSONObject("card").getJSONObject("totals").getLong("expense"))
+    }
+
+    /** 空结果是 no_match，卡片不会生成。 */
+    @Test
+    fun emptyRangeReturnsNoMatch() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 1000)))
+        val result = AssistantQueryService(store, zone).execute(
+            "ledger_summary",
+            JSONObject().put("from", "2026-09-01").put("through", "2026-09-30"),
+        )
+        assertEquals("no_match", result.getString("status"))
+        assertFalse(result.has("card"))
+    }
+
+    /** 写入类工具一律拒绝，账本笔数不变。 */
+    @Test
+    fun writeToolsAreRejectedAndLedgerUntouched() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 1000)))
+        val service = AssistantQueryService(store, zone)
+        val before = count(store)
+        for (tool in listOf("ledger_add", "ledger_delete", "ledger_update", "sql_query")) {
+            val result = service.execute(tool, JSONObject().put("amount", 999))
+            assertEquals("unsupported", result.getString("status"))
+        }
+        assertEquals(before, count(store))
+    }
+
+    /** 商户有多个匹配时给出候选，不静默选一个。 */
+    @Test
+    fun ambiguousMerchantIsRejectedLocally() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 1000, merchant = "美团外卖"), row("2026-11-03", 2000, merchant = "美团酒店")))
+        val result = AssistantQueryService(store, zone).execute(
+            "ledger_summary",
+            JSONObject().put("from", "2026-11-01").put("through", "2026-11-30").put("merchant", "美团"),
+        )
+        assertEquals("invalid_filter", result.getString("status"))
+    }
+
+    /** 消歧后带 selection 继续原查询。 */
+    @Test
+    fun selectionContinuesOriginalQuery() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 1000, merchant = "美团外卖"), row("2026-11-03", 2000, merchant = "美团酒店")))
+        val result = AssistantQueryService(store, zone).execute(
+            "ledger_summary",
+            JSONObject().put("from", "2026-11-01").put("through", "2026-11-30"),
+            previous = JSONObject().put("from", "2026-11-01").put("through", "2026-11-30"),
+            selection = JSONObject().put("filters", JSONObject().put("merchant", "美团外卖")),
+        )
+        assertEquals(1000L, result.getJSONObject("card").getJSONObject("totals").getLong("expense"))
+    }
+
+    /** 基期没有账单时对比返回 no_match，不编造比例。 */
+    @Test
+    fun compareWithEmptyBaseReturnsNoMatch() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 1000)))
+        val result = AssistantQueryService(store, zone).execute(
+            "ledger_compare",
+            JSONObject().put("from", "2026-11-01").put("through", "2026-11-30")
+                .put("baseFrom", "2025-11-01").put("baseThrough", "2025-11-30"),
+        )
+        assertEquals("no_match", result.getString("status"))
+    }
+
+    /** 对比按实际区间回显差额与比例。 */
+    @Test
+    fun compareReturnsDeltaAndRatio() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 3000), row("2026-10-02", 2000)))
+        val result = AssistantQueryService(store, zone).execute(
+            "ledger_compare",
+            JSONObject().put("from", "2026-11-01").put("through", "2026-11-30")
+                .put("baseFrom", "2026-10-01").put("baseThrough", "2026-10-31")
+                .put("metric", "amount"),
+        )
+        val card = result.getJSONObject("card")
+        assertEquals(3000L, card.getLong("current"))
+        assertEquals(2000L, card.getLong("base"))
+        assertEquals(1000L, card.getLong("delta"))
+        assertEquals(0.5, card.getDouble("ratio"), 0.0001)
+        assertEquals("higher", card.getString("trend"))
+    }
+
+    /** 待确认账单单独列出，不影响已入账汇总。 */
+    @Test
+    fun reviewOnlyListsPendingRecords() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 1000), row("2026-11-03", 2500, state = RecordState.REVIEW)))
+        val service = AssistantQueryService(store, zone)
+        val pending = service.execute(
+            "ledger_list",
+            JSONObject().put("from", "2026-11-01").put("through", "2026-11-30").put("state", "review"),
+        )
+        val rows = pending.getJSONObject("card").getJSONArray("rows")
+        assertEquals(1, rows.length())
+        assertEquals("REVIEW", rows.getJSONObject(0).getString("state"))
+        val posted = service.execute(
+            "ledger_summary",
+            JSONObject().put("from", "2026-11-01").put("through", "2026-11-30"),
+        )
+        assertEquals(1, posted.getJSONObject("card").getJSONObject("totals").getInt("expenseCount"))
+    }
+
+    /** 未知筛选字段被丢弃，不会拼进 SQL。 */
+    @Test
+    fun unknownArgumentsAreIgnored() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 1000)))
+        val dirty = AssistantQueryService(store, zone).execute(
+            "ledger_summary",
+            JSONObject().put("from", "2026-11-01").put("through", "2026-11-30")
+                .put("where", "1=1").put("url", "https://example.com"),
+        )
+        assertEquals("ok", dirty.getString("status"))
+        val totals = dirty.getJSONObject("card").getJSONObject("totals")
+        assertEquals(1000L, totals.getLong("expense"))
+        assertEquals(1, totals.getInt("expenseCount"))
+    }
+
+    private fun count(store: LedgerStore): Int =
+        store.readableDatabase.rawQuery("SELECT COUNT(*) FROM records", null).use { it.moveToFirst(); it.getInt(0) }
+}
