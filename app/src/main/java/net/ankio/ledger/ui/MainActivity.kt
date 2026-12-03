@@ -337,6 +337,8 @@ class MainActivity : Activity() {
         // 忙时 start 返回 null，本次分享被丢弃，不能留下「完成后返回原应用」的状态
         if(taskId==null) { shareFlow=false;message("正在识别，请稍候");return }
         shareTaskId=taskId
+        // 分享后 WebView 可能还没加载完，先用提示告诉用户这次是否走了 AI。
+        message(if(ledger.visionSettings.allows("share"))"AI 识别中…" else "正在识别账单…")
         if(uris.size>1) message("已识别第一张，其余 ${uris.size-1} 张本次未处理")
     }
 
