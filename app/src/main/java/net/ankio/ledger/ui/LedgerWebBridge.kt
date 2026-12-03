@@ -47,6 +47,80 @@ class LedgerWebBridge(private val activity: MainActivity) {
         failure(error.message ?: "月限额保存失败，请重试").toString()
     }
 
+    /** 视觉 AI 设置只暴露给打包页面；apiKey 永不回传，只给掩码状态。 */
+    private fun visionAiSnapshot(): JSONObject {
+        val config = app.visionSettings.config()
+        return JSONObject()
+            .put("enabled", config.enabled)
+            .put("consent", config.consent)
+            .put("provider", config.provider)
+            .put("baseUrl", config.baseUrl)
+            .put("model", config.model)
+            .put("retries", config.retries)
+            .put("hasApiKey", config.hasApiKey)
+            .put("testing", app.visionTesting)
+            .put("testResult", app.visionTestResult)
+            .put("providers", JSONArray().apply {
+                net.ankio.ledger.ocr.VisionAiSettings.Providers.entries.forEach { provider ->
+                    put(JSONObject().put("id", provider.id).put("label", provider.label)
+                        .put("baseUrl", provider.baseUrl).put("model", provider.model))
+                }
+            })
+    }
+
+    @JavascriptInterface
+    fun saveVisionAi(json: String): String = try {
+        checkInput(json.length <= 8192, "配置过大")
+        val input = JSONObject(json)
+        val enabled = input.optBoolean("enabled", false)
+        val consent = input.optBoolean("consent", false)
+        // 开启即上传截图，必须先有明确同意。
+        checkInput(!enabled || consent, "请先同意截图上传说明")
+        val provider = input.optString("provider", "custom")
+        val baseUrl = input.optString("baseUrl", "").trim()
+        val model = input.optString("model", "").trim()
+        val retries = input.optInt("retries", 1).coerceIn(0, 3)
+        if (enabled) {
+            checkInput(baseUrl.isNotBlank(), "请填写 API 地址")
+            val parsed = runCatching { java.net.URL(baseUrl) }.getOrNull()
+            checkInput(parsed != null && parsed.protocol in setOf("http", "https"), "请填写有效的 HTTP 或 HTTPS 地址")
+            checkInput(model.isNotBlank(), "请填写模型名")
+            checkInput(app.visionSettings.apiKey() != null || input.optString("apiKey").isNotBlank(), "请填写 API Key")
+        }
+        app.visionSettings.save(enabled, consent, provider, baseUrl, model, retries, input.optString("apiKey"))
+        app.changed()
+        JSONObject().put("ok", true).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "AI 视觉识别保存失败").toString()
+    }
+
+    @JavascriptInterface
+    fun clearVisionApiKey(): String = try {
+        app.visionSettings.clearApiKey()
+        app.changed()
+        JSONObject().put("ok", true).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "密钥清除失败").toString()
+    }
+
+    @JavascriptInterface
+    fun testVisionAi() = onMain {
+        if (app.visionTesting) return@onMain
+        val config = app.visionSettings.config()
+        val apiKey = app.visionSettings.apiKey()
+        if (apiKey == null || config.baseUrl.isBlank() || config.model.isBlank()) {
+            app.visionTestResult = "请先填写地址、模型和 API Key"
+            app.changed(); return@onMain
+        }
+        app.visionTesting = true; app.visionTestResult = ""; app.changed()
+        app.scope.launch {
+            app.visionTestResult = runCatching { app.visionClient.test(config, apiKey) }
+                .fold({ "连接成功" }, { it.message ?: "连接失败" })
+            app.visionTesting = false
+            app.changed()
+        }
+    }
+
     /** Production list entry: exactly one bounded page, with a revision for continuation. */
     @JavascriptInterface
     fun snapshotFirst(month:String,search:String,direction:String,known:String):String = synchronized(app.store) {
@@ -244,6 +318,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
             .put("automatic",JSONObject().put("enabled",app.channels.automaticEnabled()).put("applications",applications))
             .put("screenshotStorage",app.screenshots.stats())
             .put("monthlyBudgetCents",app.monthlyBudget.cents())
+            .put("visionAi", visionAiSnapshot())
             .put("status", app.channels.lastStatus())
     } catch (_: Exception) {
         // An explicit error avoids making a failed read look like an empty ledger.

@@ -1,0 +1,85 @@
+package net.ankio.ledger.ocr
+
+import kotlinx.coroutines.runBlocking
+import net.ankio.ledger.core.Direction
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+/** 视觉 AI 的解析与重试；传输层用假实现，不访问网络。 */
+class VisionAiClientTest {
+    private val receivedAt = 1_800_000_000_000L
+
+    private fun openAi(content: String) =
+        """{"choices":[{"message":{"role":"assistant","content":${org.json.JSONObject.quote(content)}}}]}"""
+
+    private fun client(response: () -> String) = VisionAiClient(VisionAiTransport { _, _, _ -> response() })
+
+    @Test
+    fun `parses structured bill from markdown fenced content`() = runBlocking {
+        val content = """
+            ```json
+            {"is_bill":true,"amount":"12.34","direction":"expense","merchant":"星巴克","occurred_at":"2026-12-03 14:30:00","transaction_id":"2026120312345678","refund":null,"confidence":0.98}
+            ```
+        """.trimIndent()
+        val bill = client { openAi(content) }.recognize(byteArrayOf(1), VisionAiConfig(model = "test"), "key", receivedAt)
+        assertNotNull(bill)
+        assertEquals(1234L, bill!!.amountCents)
+        assertEquals(Direction.EXPENSE, bill.direction)
+        assertEquals("星巴克", bill.merchant)
+        assertEquals("2026120312345678", bill.transactionId)
+        assertNull(bill.refund)
+        assertEquals("", bill.reason)
+    }
+
+    @Test
+    fun `returns null when model says not a bill`() = runBlocking {
+        val bill = client { openAi("""{"is_bill":false}""") }
+            .recognize(byteArrayOf(1), VisionAiConfig(model = "test"), "key", receivedAt)
+        assertNull(bill)
+    }
+
+    @Test
+    fun `drops malformed transaction id but keeps amount`() = runBlocking {
+        val bill = client { openAi("""{"is_bill":true,"amount":"9.90","direction":"expense","merchant":"店","occurred_at":"2026-12-03 14:30:00","transaction_id":"abc"}""") }
+            .recognize(byteArrayOf(1), VisionAiConfig(model = "test"), "key", receivedAt)
+        assertNotNull(bill)
+        assertEquals(990L, bill!!.amountCents)
+        assertNull(bill.transactionId)
+    }
+
+    @Test
+    fun `keeps reason when fields are missing`() = runBlocking {
+        val bill = client { openAi("""{"is_bill":true,"amount":"","direction":"","merchant":"","occurred_at":""}""") }
+            .recognize(byteArrayOf(1), VisionAiConfig(model = "test"), "key", receivedAt)
+        assertNotNull(bill)
+        assertNull(bill!!.amountCents)
+        assertNull(bill.direction)
+        assert(bill.reason.contains("金额不明确"))
+    }
+
+    @Test
+    fun `retries configured number of times before failing`() = runBlocking {
+        var calls = 0
+        val failing = VisionAiClient(VisionAiTransport { _, _, _ ->
+            calls++
+            throw java.io.IOException("boom")
+        })
+        runCatching { failing.recognize(byteArrayOf(1), VisionAiConfig(model = "test", retries = 2), "key", receivedAt) }
+        assertEquals(3, calls)
+    }
+
+    @Test
+    fun `retry stops at first success`() = runBlocking {
+        var calls = 0
+        val client = VisionAiClient(VisionAiTransport { _, _, _ ->
+            calls++
+            if (calls == 1) throw java.io.IOException("transient")
+            openAi("""{"is_bill":true,"amount":"1.00","direction":"expense","merchant":"店","occurred_at":"2026-12-03 14:30:00"}""")
+        })
+        val bill = client.recognize(byteArrayOf(1), VisionAiConfig(model = "test", retries = 2), "key", receivedAt)
+        assertNotNull(bill)
+        assertEquals(2, calls)
+    }
+}
