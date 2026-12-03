@@ -86,6 +86,17 @@
 #vision-ai .vision-ai-actions{display:flex;gap:8px}
 #vision-ai .vision-ai-actions button{flex:1;min-height:40px;border-radius:12px;border:1px solid #dbe5eb;background:#f1f7fa;font-size:13px;color:#2f4858}
 #vision-ai .vision-ai-actions #vision-ai-save{background:#21a38a;border-color:#21a38a;color:#fff}
+/* 商户知识库：单列列表，商户名和分类两行，删除按钮靠右。 */
+#merchant-profiles .merchant-profiles-card{padding:16px;display:flex;flex-direction:column;gap:10px}
+#merchant-profiles .merchant-profiles-card>p{font-size:12px;color:#718096;line-height:1.6;margin:0}
+#merchant-profiles .merchant-profiles-list{display:flex;flex-direction:column}
+#merchant-profiles .merchant-profile{display:flex;align-items:center;gap:10px;min-height:52px;padding:8px 0;border-bottom:1px solid #e9edf3}
+#merchant-profiles .merchant-profile:last-child{border-bottom:0}
+#merchant-profiles .merchant-profile-copy{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
+#merchant-profiles .merchant-profile-copy b{font-size:14px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#merchant-profiles .merchant-profile-copy span{font-size:11px;color:#718096;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#merchant-profiles .merchant-profile-delete{flex:none;min-height:36px;padding:0 12px;border-radius:10px;border:1px solid #e3eaf0;background:#f7fafc;color:#b4544f;font-size:12px}
+#merchant-profiles .merchant-profiles-empty{margin:0;padding:18px 0;text-align:center;font-size:12px;color:#8297a8}
 #settings>.shake{}
 #settings .account-preferences{flex-basis:150px}
 #settings .account-preferences>button{min-height:50px}

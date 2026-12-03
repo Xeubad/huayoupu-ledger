@@ -8,14 +8,22 @@ import net.ankio.ledger.core.ParsedBill
 import net.ankio.ledger.data.CategoryCatalog
 import net.ankio.ledger.data.CategoryResolver
 
+/** 提示词里的一条商户档案，只含商户名和分类，不含备注等私密内容。 */
+data class CategoryHint(val merchant: String, val category: String)
+
 /**
- * 识别阶段向账本询问分类建议。真实实现查商户记忆和历史统计；
+ * 识别阶段向账本询问分类建议。真实实现查商户档案和历史统计；
  * 不注入时退回内置分类列表，仅做合法性校验。
  */
 fun interface CategoryMemory {
     fun suggest(merchant: String, direction: Direction): Suggestion
 
-    data class Suggestion(val memory: String?, val history: Map<String, Int>, val categories: List<String>)
+    data class Suggestion(
+        val memory: String?,
+        val history: Map<String, Int>,
+        val categories: List<String>,
+        val profiles: List<CategoryHint> = emptyList(),
+    )
 
     companion object {
         val builtIn = CategoryMemory { _, direction ->
@@ -60,7 +68,7 @@ class OcrClient(
                 // 方向未知时把收支两套分类都交给模型，由模型按截图自行选择。
                 val categories = (categoryMemory.suggest("", Direction.EXPENSE).categories +
                     categoryMemory.suggest("", Direction.INCOME).categories).distinct()
-                vision.recognize(image, config, apiKey!!, System.currentTimeMillis(), categories)
+                vision.recognize(image, config, apiKey!!, System.currentTimeMillis(), categories, allProfiles())
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -93,7 +101,8 @@ class OcrClient(
         val key = apiKey ?: return local
         return try {
             val bill = vision.recognize(
-                image, config, key, System.currentTimeMillis(), categoryHint(local.bill).categories,
+                image, config, key, System.currentTimeMillis(),
+                categoryHint(local.bill).categories, categoryHint(local.bill).profiles,
             ) ?: return fallback(local, "模型判断不是账单")
             if (!stillAllowed()) throw CancellationException("识别已停止")
             merge(local, bill)
@@ -107,6 +116,12 @@ class OcrClient(
     private fun categoryHint(bill: ParsedBill?): CategoryMemory.Suggestion =
         bill?.let { categoryMemory.suggest(it.merchant, it.direction ?: Direction.EXPENSE) }
             ?: CategoryMemory.Suggestion(null, emptyMap(), emptyList())
+
+    /** 方向未知时合并收支两套档案去重，最多 5 条。 */
+    private fun allProfiles(): List<CategoryHint> =
+        (categoryMemory.suggest("", Direction.EXPENSE).profiles +
+            categoryMemory.suggest("", Direction.INCOME).profiles)
+            .distinctBy { it.merchant }.take(5)
 
     /** 商户记忆或历史统计已能给出结论时，自动路径不再调用模型。 */
     private fun categoryDecision(bill: ParsedBill?, aiSuggestion: String?): CategoryResolver.Decision? {

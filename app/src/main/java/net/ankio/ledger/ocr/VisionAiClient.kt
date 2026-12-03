@@ -48,8 +48,9 @@ class VisionAiClient(private val transport: VisionAiTransport = HttpVisionAiTran
         apiKey: String,
         receivedAt: Long,
         categories: List<String> = emptyList(),
+        profiles: List<CategoryHint> = emptyList(),
     ): VisionBill? {
-        val body = requestBody(config.model, image, categories)
+        val body = requestBody(config.model, image, categories, profiles)
         var attempt = 0
         var lastError: Exception? = null
         while (attempt <= config.retries) {
@@ -73,7 +74,12 @@ class VisionAiClient(private val transport: VisionAiTransport = HttpVisionAiTran
 
     private fun endpoint(baseUrl: String) = baseUrl.trimEnd('/') + "/chat/completions"
 
-    private fun requestBody(model: String, image: ByteArray, categories: List<String>): String {
+    private fun requestBody(
+        model: String,
+        image: ByteArray,
+        categories: List<String>,
+        profiles: List<CategoryHint>,
+    ): String {
         val data = Base64.getEncoder().encodeToString(image)
         return JSONObject()
             .put("model", model)
@@ -82,16 +88,22 @@ class VisionAiClient(private val transport: VisionAiTransport = HttpVisionAiTran
             .put("messages", JSONArray().put(JSONObject()
                 .put("role", "user")
                 .put("content", JSONArray()
-                    .put(JSONObject().put("type", "text").put("text", prompt(categories)))
+                    .put(JSONObject().put("type", "text").put("text", prompt(categories, profiles)))
                     .put(JSONObject().put("type", "image_url")
                         .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$data"))))))
             .toString()
     }
 
-    /** 分类列表由账本下发（含自定义），模型只能原样选择，避免编造不存在的分类。 */
-    private fun prompt(categories: List<String>): String =
-        PROMPT + if (categories.isEmpty()) "" else
+    /** 分类列表和商户档案由账本下发，模型只能原样选择分类，避免编造不存在的值。 */
+    private fun prompt(categories: List<String>, profiles: List<CategoryHint>): String {
+        val categoryBlock = if (categories.isEmpty()) "" else
             "\n可选分类（只能原样选择其中一个；都不合适就填空字符串）：\n" + categories.joinToString("、")
+        // 只给商户名和分类，备注等私密内容不进入提示词。
+        val profileBlock = if (profiles.isEmpty()) "" else
+            "\n已知商户档案（仅供参考，分类优先沿用）：\n" +
+                profiles.joinToString("\n") { "- ${it.merchant} → ${it.category}" }
+        return PROMPT + categoryBlock + profileBlock
+    }
 
     private fun parse(response: String, receivedAt: Long): VisionBill? {
         // OpenAI 兼容响应把模型输出放在 choices[0].message.content；少数实现直接返回 JSON。

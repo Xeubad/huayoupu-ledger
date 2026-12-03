@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import net.ankio.ledger.capture.ChannelSettings
 import net.ankio.ledger.ocr.RecognitionSession
 import net.ankio.ledger.ocr.OcrClient
+import net.ankio.ledger.ocr.CategoryHint
 import net.ankio.ledger.ocr.CategoryMemory
 import net.ankio.ledger.ocr.VisionAiClient
 import net.ankio.ledger.ocr.VisionAiSettings
@@ -76,14 +77,21 @@ class LedgerApp : Application() {
     // 设置页的连通性测试结果；只在内存中保留，重启后清空。
     @Volatile var visionTesting = false
     @Volatile var visionTestResult = ""
-    // 识别阶段只读分类建议：商户记忆 > 历史统计，合法值由账本下发（含自定义分类）。
+    // 识别阶段只读分类建议：商户档案 > 历史统计，合法值由账本下发（含自定义分类）。
     val recognizer by lazy {
         OcrClient(this, categoryMemory = CategoryMemory { merchant, direction ->
             val name = merchant.trim().takeIf { it.isNotEmpty() }
+            val key = name?.let(MerchantNames::key)
+            val current = key?.let { store.merchantProfile(it, direction) }
+            // 当前商户档案优先，其余按最近更新，最多 5 条；只取名称和分类。
+            val hints = (listOfNotNull(current) + store.recentProfiles(direction))
+                .distinctBy { it.merchantKey }.take(MerchantProfiles.RECENT_LIMIT)
+                .map { CategoryHint(it.merchantName, it.category) }
             CategoryMemory.Suggestion(
-                memory = name?.let(MerchantNames::key)?.let { store.merchantCategory(it, direction) },
+                memory = current?.category,
                 history = name?.let { store.categoryHistory(it, direction) }.orEmpty(),
                 categories = store.categoryNames(direction),
+                profiles = hints,
             )
         })
     }

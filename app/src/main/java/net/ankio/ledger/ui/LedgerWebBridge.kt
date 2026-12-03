@@ -69,6 +69,27 @@ class LedgerWebBridge(private val activity: MainActivity) {
             })
     }
 
+    /** 商户知识库列表：只下发展示和删除需要的字段。 */
+    private fun merchantProfilesSnapshot(): JSONArray = JSONArray().apply {
+        Direction.values().forEach { direction ->
+            app.store.recentProfiles(direction, limit = 200).forEach { profile ->
+                put(JSONObject().put("key", profile.merchantKey).put("direction", direction.name)
+                    .put("name", profile.merchantName).put("category", profile.category)
+                    .put("updatedAt", profile.updatedAt))
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun deleteMerchantProfile(key: String, direction: String): String = try {
+        checkInput(key.length in 1..128, "商户档案无效")
+        val deleted = app.store.deleteMerchantProfile(key, Direction.valueOf(direction))
+        app.changed()
+        JSONObject().put("ok", deleted).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "删除失败，请重试").toString()
+    }
+
     @JavascriptInterface
     fun saveVisionAi(json: String): String = try {
         checkInput(json.length <= 8192, "配置过大")
@@ -324,6 +345,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
             .put("screenshotStorage",app.screenshots.stats())
             .put("monthlyBudgetCents",app.monthlyBudget.cents())
             .put("visionAi", visionAiSnapshot())
+            .put("merchantProfiles", merchantProfilesSnapshot())
             .put("status", app.channels.lastStatus())
     } catch (_: Exception) {
         // An explicit error avoids making a failed read look like an empty ledger.
@@ -498,6 +520,8 @@ class LedgerWebBridge(private val activity: MainActivity) {
                     app.tasks.image(taskId)?.let { app.store.attachScreenshot(saved.id,it) }
                     app.tasks.update(taskId,"SUCCEEDED","已手动补录账单",saved.id)
                 }
+                // 用户确认入账即写商户档案，下次识别优先沿用。
+                app.store.rememberMerchant(saved)
                 app.changed()
                 // 分享进来的账单确认保存后回到分享前的应用
                 activity.shareRecordConfirmed(saved.id)

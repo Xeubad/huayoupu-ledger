@@ -77,6 +77,18 @@ class VisionAiClientTest {
     }
 
     @Test
+    fun `prompt includes merchant profiles`() = runBlocking {
+        var body = ""
+        val client = VisionAiClient(VisionAiTransport { _, _, value -> body = value; openAi("""{"is_bill":false}""") })
+        client.recognize(
+            byteArrayOf(1), VisionAiConfig(model = "test"), "key", receivedAt,
+            listOf("餐饮"), listOf(CategoryHint("合成咖啡店", "餐饮/咖啡")),
+        )
+        // 档案只注入商户名和分类，供模型参考。
+        assertTrue(body.contains("合成咖啡店 → 餐饮/咖啡"))
+    }
+
+    @Test
     fun `returns null when model says not a bill`() = runBlocking {
         val bill = client { openAi("""{"is_bill":false}""") }
             .recognize(byteArrayOf(1), VisionAiConfig(model = "test"), "key", receivedAt)

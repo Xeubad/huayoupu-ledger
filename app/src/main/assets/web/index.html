@@ -340,6 +340,7 @@
      <button id="bill-report-entry" type="button" onclick="BillReportUI.open()"><i aria-hidden="true" class="fa-solid fa-receipt"></i><b>账单汇总</b><span class="chevron">›</span></button>
      <button id="category-management-entry" type="button"><i aria-hidden="true" class="fa-solid fa-tags"></i><b>分类管理</b><span class="chevron">›</span></button>
      <button id="vision-ai-entry" type="button"><i aria-hidden="true" class="fa-solid fa-wand-magic-sparkles"></i><b>AI</b><span id="vision-ai-entry-state" class="entry-state">未开启</span><span class="chevron">›</span></button>
+     <button id="merchant-profiles-entry" type="button"><i aria-hidden="true" class="fa-solid fa-book-open"></i><b>商户知识库</b><span id="merchant-profiles-entry-state" class="entry-state"></span><span class="chevron">›</span></button>
      <button id="backup"><i aria-hidden="true" class="fa-solid fa-folder-open"></i><b>账单与备份</b><span class="chevron">›</span></button>
      <button class="privacy-banner" onclick="privacy()"><i aria-hidden="true" class="fa-solid fa-shield-halved"></i><b>数据与隐私</b><span class="chevron">›</span></button>
     </section>
@@ -408,6 +409,17 @@
       <button id="vision-ai-test" type="button">测试连接</button>
       <button id="vision-ai-save" type="button">保存</button>
      </div>
+    </section>
+   </section>
+   <section aria-label="商户知识库" class="screen app screen-merchant-profiles" id="merchant-profiles">
+    <header class="vision-ai-header">
+     <button id="merchant-profiles-back" type="button" aria-label="返回我的"><i aria-hidden="true" class="fa-solid fa-chevron-left"></i><span>我的</span></button>
+     <h1>商户知识库</h1>
+    </header>
+    <section class="card merchant-profiles-card">
+     <p>你确认或修改过的商户分类会记在这里，识别时优先沿用。删除只影响以后的识别，不改动已有账单。</p>
+     <div class="merchant-profiles-list" id="merchant-profiles-list"></div>
+     <p class="vision-ai-note" id="merchant-profiles-note" role="status"></p>
     </section>
    </section>
    <section aria-label="手动记账" class="screen app screen-manual" id="manual">
