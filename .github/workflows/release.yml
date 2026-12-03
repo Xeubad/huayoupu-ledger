@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   release:
-    if: github.repository == 'AldenHe/huayoupu-ledger'
+    if: github.repository == 'Xeubad/huayoupu-ledger'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -28,10 +28,10 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
-      EXPECTED_CERT_SHA256: 31b8d5ed67959c0bcce58772e20650104b8879a648af1c9c5a7007f5294bed80
+      EXPECTED_CERT_SHA256: da7ae740b2f440a386adc3a398b833b8d3f28275cf8a68ecf4bcfaf2db32b97d
     steps:
       - name: Validate version tag
-        run: '[[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]'
+        run: '[[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-xeu-V[0-9]+\.[0-9]+\.[0-9]+)?$ ]]'
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
@@ -42,6 +42,13 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: build-tools;35.0.0
+      - name: Check release notes version
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          heading=$(grep -m1 -E '^#{1,3}[[:space:]]' .github/RELEASE_NOTES.md || true)
+          echo "Release notes heading: $heading"
+          grep -qF "$version" <<< "$heading" || { echo ".github/RELEASE_NOTES.md 的版本标题必须包含 $version"; exit 1; }
       - name: Require successful Android checks for this exact commit
         run: |
           set -euo pipefail
@@ -92,4 +99,9 @@ jobs:
           - 从本地调试版切换时，若提示签名不一致，请先在应用内导出备份，再卸载旧版、安装并恢复备份。
           EOF
           cat .github/RELEASE_NOTES.md >> "$RUNNER_TEMP/release-notes.md"
-          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "花有谱 ${RELEASE_TAG#v}" --notes-file "$RUNNER_TEMP/release-notes.md" release/*.apk release/*.sha256 release/Huayoupu-Ledger-source.zip release/build-info.json
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "花有谱 ${RELEASE_TAG#v}" --notes-file "$RUNNER_TEMP/release-notes.md"
+            gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber release/*.apk release/*.sha256 release/Huayoupu-Ledger-source.zip release/build-info.json
+          else
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "花有谱 ${RELEASE_TAG#v}" --notes-file "$RUNNER_TEMP/release-notes.md" release/*.apk release/*.sha256 release/Huayoupu-Ledger-source.zip release/build-info.json
+          fi

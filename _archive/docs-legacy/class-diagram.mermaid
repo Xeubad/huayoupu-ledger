@@ -1,0 +1,156 @@
+%% Ledger 第六轮 —— 类图（数据模型 + 服务层）
+%% 说明：*= 新增/修改的成员；bill_records 已去 period / cap_remainder
+
+classDiagram
+    class Account {
+        +string id
+        +string userId
+        +string name
+        +string type "wallet|bank|finance|cash"
+        +boolean includeInNetWorth
+        +int sortOrder
+        +boolean archived
+    }
+
+    class Category {
+        +string id
+        +string userId
+        +string name
+        +string kind "expense|income"
+        +string group
+        +int sortOrder
+        +boolean active
+    }
+
+    class Transaction {
+        +string id
+        +string date "YYYY-MM-DD"
+        +number amount
+        +string type "expense|income|transfer"
+        +string accountId "(恒 null)"
+        +string categoryId
+        +string poolTag "shark|living"
+        +string source
+        +string note
+    }
+
+    class BalanceSnapshot {
+        +string id
+        +string accountId
+        +string period "YYYY-MM"
+        +number balance
+        +string source
+    }
+
+    class RecurringBill {
+        +string id
+        +string name
+        +string kind "rent|telecom"
+        +number cap "(rent 停用)"
+        +int dueDay
+        +boolean active
+    }
+
+    class BillRecord {
+        +string id
+        +string billId
+        +string paidAt "YYYY-MM-DD (notNull)"
+        +number settledAmount
+        +string components "JSON [{name,amount}]"
+        +string note
+    }
+
+    class BillType {
+        +string id
+        +string userId
+        +string kind "rent|telecom"
+        +string name
+        +int sortOrder
+        +boolean active
+    }
+
+    class TelecomRecord {
+        +string id
+        +string userId
+        +string date "YYYY-MM-DD"
+        +number amount
+        +number balanceAfter
+        +string note
+    }
+
+    class Budget {
+        +string id
+        +string name
+        +number amount
+        +string scopeCategoryIds
+        +boolean active "(页面不再引用)"
+    }
+
+    %% ── 关系 ──
+    Account "1" --> "*" BalanceSnapshot : 每月余额
+    Account "1" --> "*" Transaction : "(恒 null，已解耦)"
+    Category "1" --> "*" Transaction : 分类
+    RecurringBill "1" --> "*" BillRecord : 每期缴费
+    BillType ..> BillRecord : 动态类型 → components
+
+    %% ── 服务层（Server Actions）+ 其仓库查询 ──
+    class TransactionActions {
+        <<server action>>
+        +createTransaction(prev, fd) RecordFormState
+        +updateTransaction(prev, fd) RecordFormState
+        +deleteTransaction(id) void
+        -poolTagFor(book, categoryName) string
+    }
+    class CategoryActions {
+        <<server action>>
+        +createCategory(prev, fd) CategoryFormState
+        +setCategoryActive(id, active) void
+    }
+    class BillActions {
+        <<server action>>
+        +createRentRecord(prev, fd) BillFormState
+        +deleteBillRecord(id) void
+        +addTelecomRecord(prev, fd) BillFormState
+        +deleteTelecomRecord(id) void
+        +createBillType(prev, fd) BillTypeFormState
+        +setBillTypeActive(id, active) void
+    }
+    class BalanceActions {
+        <<server action>>
+        +saveMonthlyBalances(prev, fd) BalanceFormState
+    }
+    class SnapshotQueries {
+        +getNetWorthSeries() NetWorthPoint[]
+        +getSnapshotAccountSets() Map
+        +getSnapshotPeriods() string[]
+        +getNetWorthWithChange(period?) NetWorthChange
+        +getBalancesByPeriod(period) BalanceRow[]
+    }
+    class TransactionQueries {
+        +getMonthSummary(period) MonthSummary
+        +getCategoryTotals(period) CatTotal[]
+        +getSharkMonthTotals(limit) MonthTotal[]
+        +getLivingMonthly(period) LivingMonthly
+        +getLivingMonthTotals(limit) MonthTotal[]
+    }
+    class BillQueries {
+        +getRecurringBills() RecurringBill[]
+        +getBillRecords(billId) BillRecord[]
+        +getActiveBillTypes(kind) BillType[]
+        +getTelecomRecords() TelecomRecord[]
+        +getLatestTelecomBalance() number
+    }
+
+    TransactionActions ..> Transaction
+    TransactionActions ..> Category : 判 餐饮
+    CategoryActions ..> Category
+    BillActions ..> BillRecord
+    BillActions ..> BillType
+    BillActions ..> TelecomRecord
+    BalanceActions ..> BalanceSnapshot
+    SnapshotQueries ..> BalanceSnapshot
+    SnapshotQueries ..> Account
+    TransactionQueries ..> Transaction
+    BillQueries ..> BillType
+    BillQueries ..> TelecomRecord
+    BillQueries ..> BillRecord
