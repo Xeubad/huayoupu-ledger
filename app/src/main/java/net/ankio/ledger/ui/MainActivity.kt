@@ -192,7 +192,9 @@ class MainActivity : Activity() {
         if (!ready) return
         when (state) {
             ImageImportState.Working -> {
-                dispatch("importStatus", JSONObject().put("working",true).put("taskId",ledger.importer.activeTask).toString())
+                dispatch("importStatus", JSONObject().put("working",true).put("taskId",ledger.importer.activeTask)
+                    // 前端据此显示「AI 识别中」，让用户知道这次识别走了云端。
+                    .put("ai",ledger.visionSettings.allows("share")).toString())
                 previewBytes = ledger.importer.previewBytes
                 if (previewBytes != null) dispatch("preview", JSONObject().put("url", "$localOrigin/capture.png?v=${System.nanoTime()}").toString())
             }
