@@ -31,12 +31,26 @@ class VisionAiResultShotProbe {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val web = WebUiProbe(scenario)
             web.ready()
-            app.importer.start(Uri.fromFile(file), requireReview = true)
+            // 用 MediaStore 生成 content:// URI，模拟系统分享；file:// 在 ImageDecoder 上不可靠。
+            val uri = app.contentResolver.insert(
+                android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "payment.jpg")
+                    put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                },
+            )!!
+            app.contentResolver.openOutputStream(uri)!!.use { it.write(file.readBytes()) }
+            println("URI=$uri")
+            val before = app.store.all().size
+            app.importer.start(uri, requireReview = true)
 
+            // 不轮询一次性状态：MainActivity 消费 Finished 后会立刻重置为 Idle。
+            // 直接看账本记录是否新增，拿到后再等详情页渲染。
             val deadline = SystemClock.uptimeMillis() + 90_000
-            while (SystemClock.uptimeMillis() < deadline && app.importer.state.value !is ImageImportState.Finished) {
+            while (SystemClock.uptimeMillis() < deadline && app.store.all().size <= before) {
                 SystemClock.sleep(500)
             }
+            println("RECORDS=$before -> ${app.store.all().size}")
             // 详情页由 openRecord 打开，给 WebView 留出渲染时间。
             SystemClock.sleep(2_500)
 
