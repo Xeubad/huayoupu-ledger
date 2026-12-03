@@ -90,6 +90,60 @@ class CategoryPickerUiTest {
         }
     }
 
+    @Test fun reviewAndPostedCardsCanChangeToAnotherSecondaryCategoryBeforeSaving() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<LedgerApp>()
+        val now = System.currentTimeMillis()
+        val review = (app.store.ingest(
+            net.ankio.ledger.core.Capture(net.ankio.ledger.core.Source.IMAGE, "synthetic", "合成待确认分类验证", now),
+            net.ankio.ledger.core.ParsedBill(2250, net.ankio.ledger.core.Direction.EXPENSE, "合成待确认商户", "餐饮", now, "CATEGORY-${java.util.UUID.randomUUID()}", true, ""),
+            requireReview = true
+        ) as net.ankio.ledger.data.IngestResult.Saved).record
+        val posted = app.store.saveEdited(net.ankio.ledger.data.LedgerRecord(
+            capture = net.ankio.ledger.core.Capture(net.ankio.ledger.core.Source.MANUAL, "manual", "", now),
+            bill = net.ankio.ledger.core.ParsedBill(4800, net.ankio.ledger.core.Direction.EXPENSE, "合成详情商户", "餐饮", now, null, true, ""),
+            state = net.ankio.ledger.core.RecordState.POSTED
+        ), selectedAccountUid = null, accountSelectionSpecified = true)
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                val web = WebUiProbe(scenario)
+                web.ready()
+                for ((name, record) in listOf("review" to review, "detail" to posted)) {
+                    web.run("closeManual(false);closeSheet(false);refresh();openRecord(${record.id})")
+                    web.await("recordPanelOpen && !document.querySelector('.fluid-active,.fluid-pending')")
+                    assertEquals(record.state.name, web.text("draft.state"))
+                    capture(web, "category-$name-card.png")
+                    web.run("document.getElementById('category').click()")
+                    web.await("document.getElementById('sheet').open && !document.querySelector('.fluid-active,.fluid-pending')")
+                    assertTrue("详情分类弹层的一级、二级选项都须显示本地图标", web.value("""
+                        (()=>Array.from(document.querySelectorAll('#sheet-content [data-category]')).every(b=>{
+                        const icon=b.querySelector('.sheet-row-label>i'),content=icon&&getComputedStyle(icon,'::before').content;
+                        return !!icon && content && content!=='none' && content!=='normal' && content!=='""';
+                        }))()
+                    """.trimIndent()) == "true")
+                    assertEquals("餐饮", web.text("readDraft().category"))
+                    // 两张卡共用选择器，但选分类只改草稿；落库须分别点击确认记账或保存修改。
+                    web.run("document.querySelector('#sheet-content [data-category=\"交通/打车租车\"]').scrollIntoView({block:'center'})")
+                    web.await("(()=>{const b=document.querySelector('#sheet-content [data-category=\"交通/打车租车\"]').getBoundingClientRect(),s=document.querySelector('#sheet-content').getBoundingClientRect();return b.top>=s.top&&b.bottom<=s.bottom})()")
+                    capture(web, "category-$name-picker.png")
+                    web.run("document.querySelector('#sheet-content [data-category=\"交通/打车租车\"]').click()")
+                    web.await("!document.getElementById('sheet').open && !sheetClosing")
+                    assertEquals("交通/打车租车", web.text("readDraft().category"))
+                    assertEquals("餐饮", app.store.get(record.id)!!.bill.category)
+                    assertEquals(record.state, app.store.get(record.id)!!.state)
+                    capture(web, "category-$name-changed.png")
+                    web.run("document.getElementById('import-form').requestSubmit()")
+                    web.await("!recordPanelOpen && !recordPanelClosing")
+                    val saved = app.store.get(record.id)!!
+                    assertEquals("交通/打车租车", saved.bill.category)
+                    assertEquals(net.ankio.ledger.core.RecordState.POSTED, saved.state)
+                    assertEquals(record.bill.amountCents, saved.bill.amountCents)
+                }
+            }
+        } finally {
+            app.store.delete(review.id);app.store.delete(posted.id);app.changed()
+        }
+    }
+
     private fun open(web: WebUiProbe, type: String) {
         web.ready()
         web.run("closeManual(false);beginManual();document.querySelector('#manual-type [data-type=$type]').click()")
@@ -125,7 +179,7 @@ class CategoryPickerUiTest {
     private fun capture(web: WebUiProbe, name: String) {
         // evaluateJavascript 完成并不代表屏幕已合成新画面，等待真实绘制后再截图。
         web.run("window.categoryCaptureReady=false;requestAnimationFrame(()=>requestAnimationFrame(()=>window.categoryCaptureReady=true))")
-        web.await("window.categoryCaptureReady")
+        web.await("window.categoryCaptureReady && !document.querySelector('.toast.show')")
         android.os.SystemClock.sleep(1_000)
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val bitmap = instrumentation.uiAutomation.takeScreenshot() ?: error("无法截取模拟器画面")

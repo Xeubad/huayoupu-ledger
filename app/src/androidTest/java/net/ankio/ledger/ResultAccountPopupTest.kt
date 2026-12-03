@@ -309,6 +309,43 @@ class ResultAccountPopupTest {
         if(root is ViewGroup)for(index in 0 until root.childCount)runCatching {findScroll(root.getChildAt(index))}.getOrNull()?.let {return it}
         error("Account list scroll view missing")
     }
+    private fun fullyVisible(view:View):Boolean {
+        val bounds=android.graphics.Rect()
+        return view.getGlobalVisibleRect(bounds) && bounds.width()==view.width && bounds.height()==view.height
+    }
+    private fun tapVisible(automation:UiAutomation,view:View) {
+        assertTrue("点击目标必须完整出现在屏幕内：${view.tag}",fullyVisible(view))
+        val at=IntArray(2);view.getLocationOnScreen(at)
+        val downAt=SystemClock.uptimeMillis()
+        touch(automation,MotionEvent.ACTION_DOWN,downAt,at[0]+view.width/2f,at[1]+view.height/2f)
+        SystemClock.sleep(80)
+        touch(automation,MotionEvent.ACTION_UP,downAt,at[0]+view.width/2f,at[1]+view.height/2f)
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+    }
+    private fun touch(automation:UiAutomation,action:Int,downAt:Long,x:Float,y:Float) {
+        val event=MotionEvent.obtain(downAt,SystemClock.uptimeMillis(),action,x,y,0).apply {source=android.view.InputDevice.SOURCE_TOUCHSCREEN}
+        try {assertTrue("模拟器须接收触摸事件",automation.injectInputEvent(event,true))} finally {event.recycle()}
+    }
+    private fun swipeToCategory(automation:UiAutomation,panel:View,category:String):View {
+        val scroll=panel.findViewWithTag<android.widget.ScrollView>("category-menu-scroll")
+        val target=panel.findViewWithTag<View>("category-option:$category") ?: error("分类不存在：$category")
+        repeat(55) {
+            if(fullyVisible(target))return target
+            val at=IntArray(2);scroll.getLocationOnScreen(at)
+            val center=IntArray(2);target.getLocationOnScreen(center)
+            val upward=center[1]+target.height/2>at[1]+scroll.height/2
+            val x=at[0]+scroll.width/2f
+            val from=at[1]+scroll.height*(if(upward).85f else .15f)
+            val to=at[1]+scroll.height*(if(upward).15f else .85f)
+            val downAt=SystemClock.uptimeMillis()
+            touch(automation,MotionEvent.ACTION_DOWN,downAt,x,from)
+            for(step in 1..12) {SystemClock.sleep(30);touch(automation,MotionEvent.ACTION_MOVE,downAt,x,from+(to-from)*step/12)}
+            // 松手前停顿，避免惯性滑动跳过要点击的行。
+            SystemClock.sleep(160);touch(automation,MotionEvent.ACTION_UP,downAt,x,to)
+            SystemClock.sleep(120)
+        }
+        error("实际滑动未找到可完整点击的分类：$category；scrollY=${scroll.scrollY}")
+    }
     private fun visualReady(view:View):Boolean {
         var node:View?=view
         while(node!=null) {if(!node.isLaidOut || node.alpha<.99f || node.transitionAlpha<.99f)return false;node=node.parent as? View}
@@ -355,23 +392,41 @@ class ResultAccountPopupTest {
                 val foodGlyph = (foodIcon as android.graphics.drawable.BitmapDrawable).bitmap
                 val transportGlyph = (transportIcon as android.graphics.drawable.BitmapDrawable).bitmap
                 assertFalse("Category icons must differ", foodGlyph.sameAs(transportGlyph))
-                panel.findViewWithTag<View>("category-option:交通").performClick()
+            }
+            val scroll=panel.findViewWithTag<android.widget.ScrollView>("category-menu-scroll")
+            assertTrue("全部支出分类须能继续往下滑",scroll.canScrollVertically(1))
+            val initialScroll=scroll.scrollY
+            // 使用真实触摸滑动和点击，不能靠点击屏外 View 来假定用户能换到其他组。
+            val chosen=swipeToCategory(automation,panel,"交通/打车租车")
+            assertTrue("从餐饮滑动后须实际移动列表",scroll.scrollY>initialScroll)
+            tapVisible(automation,chosen)
+            instrumentation.runOnMainSync {
+                assertTrue(chosen.isSelected)
                 assertTrue(banner!!.diagnostics().getBoolean("categoryPanelOpen"))
                 assertEquals("餐饮",app.store.get(record.id)!!.bill.category)
             }
+            SystemClock.sleep(300)
+            capture(app,automation,"category-result-scrolled-selected.png")
             SystemClock.sleep(5_200)
             assertTrue("Category confirmation panel must not expire",banner!!.diagnostics().getBoolean("categoryPanelOpen"))
             val keyAt=SystemClock.uptimeMillis()
             automation.injectInputEvent(KeyEvent(keyAt,keyAt,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK,0),true)
             automation.injectInputEvent(KeyEvent(keyAt,SystemClock.uptimeMillis(),KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK,0),true)
             assertTrue("Back must not dismiss category confirmation: ${banner!!.diagnostics()}",banner!!.diagnostics().getBoolean("categoryPanelOpen"))
-            instrumentation.runOnMainSync {panel.findViewWithTag<View>("category-confirm").performClick()}
+            tapVisible(automation,panel.findViewWithTag<View>("category-confirm"))
             waitFor { !banner!!.diagnostics().getBoolean("categoryPanelOpen") }
             instrumentation.runOnMainSync {
                 val root=resultRoot(banner!!)
-                assertEquals("交通",root.findViewWithTag<android.widget.TextView>("result-category").text.toString())
+                assertEquals("交通/打车租车",root.findViewWithTag<android.widget.TextView>("result-category").text.toString())
             }
-            assertEquals(record.copy(bill=record.bill.copy(category="交通")),app.store.get(record.id))
+            assertEquals(record.copy(bill=record.bill.copy(category="交通/打车租车")),app.store.get(record.id))
+            SystemClock.sleep(350)
+            capture(app,automation,"category-result-changed.png")
+            tapVisible(automation,resultRoot(banner!!).findViewWithTag<View>("result-category"))
+            waitFor {banner!!.diagnostics().getBoolean("categoryPanelOpen") && visualReady(panelRoot(banner!!).findViewWithTag<View>("category-confirm"))}
+            SystemClock.sleep(400)
+            val reopened=panelRoot(banner!!).findViewWithTag<View>("category-option:交通/打车租车")
+            assertTrue("重新打开须定位并标记刚保存的二级",reopened.isSelected && fullyVisible(reopened))
         } finally {
             instrumentation.runOnMainSync { banner?.removeNow() }
             Settings.Secure.putString(resolver,"enabled_accessibility_services",previousServices)

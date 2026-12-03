@@ -365,7 +365,7 @@ function openCategorySheet(){
  const current=$('category').textContent;
  showSheet(draft?.refund?'分类':'分类与收支方向',
   (draft?.refund?'':`<div class="direction-choices"><button type="button" data-direction="EXPENSE" class="${type==='expense'?'active':''}">支出</button><button type="button" data-direction="INCOME" class="${type==='income'?'active':''}">收入</button></div>`)+
-  categorySheetOptions(type).map(([value,label])=>`<button class="sheet-row ${value.includes('/')?'sub-category':''}" data-category="${escapeText(value)}">${escapeText(label)}<span>${current===value?'✓':''}</span></button>`).join(''));
+  categorySheetOptions(type).map(([value,label])=>{const categoryIcon=iconForCategory(value);return `<button class="sheet-row ${value.includes('/')?'sub-category':''}" data-category="${escapeText(value)}"><span class="sheet-row-label">${categoryIcon?`<i class="fa-solid fa-${categoryIcon}" aria-hidden="true"></i>`:''}${escapeText(label)}</span><span>${current===value?'✓':''}</span></button>`}).join(''));
  document.querySelectorAll('[data-direction]').forEach(b=>b.onclick=()=>{$('direction').dataset.value=b.dataset.direction;updateAmountSign();RecordExperience.render();if($('record-more-button'))$('record-more-button').hidden=b.dataset.direction==='INCOME';openCategorySheet();remember()});
  document.querySelectorAll('[data-category]').forEach(b=>b.onclick=()=>{$('category').textContent=b.dataset.category;RecordExperience.render();closeSheet();remember()});
  if(draft?.id){const more=document.createElement('button');more.type='button';more.id='record-more-button';more.className='sheet-row';more.hidden=$('direction').dataset.value==='INCOME';more.textContent='标签与更多信息 ›';more.onclick=()=>RecordExperience.showSupplement();$('sheet-content').append(more)}
