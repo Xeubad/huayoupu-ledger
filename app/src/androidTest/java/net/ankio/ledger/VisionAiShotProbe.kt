@@ -26,17 +26,22 @@ class VisionAiShotProbe {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val web = WebUiProbe(scenario)
             web.ready()
-            // 打印 go 的真实结果，定位为什么页面没切过去。
-            println("GO=" + web.text("(()=>{try{go('settings');return 'ok:'+page}catch(e){return 'ERR:'+e.message}})()"))
-            web.await("document.querySelector('#settings').classList.contains('mobile-active')", 10_000)
+            // 先截设置页入口，确认状态文字与箭头对齐。
+            web.run("go('settings')")
+            web.await("document.querySelector('#settings').classList.contains('mobile-active')")
             web.await("visionAi && visionAi.enabled===true")
-            // 缩小页面并把 AI 视觉识别卡片滚到可视区顶部，避免被下方卡片遮挡。
-            web.run("document.body.style.zoom='0.65'")
-            web.run(
-                "(()=>{const s=document.querySelector('#settings');" +
-                    "const t=document.querySelector('.vision-ai-settings');" +
-                    "s.scrollTop += t.getBoundingClientRect().top - 120})()"
-            )
+            // 发版约束：设置页文本不应出现已迁走的识别配置字段。
+            org.junit.Assert.assertEquals("true", web.value(
+                "!/(OCR|识别模型|API Key|远端|云端)/i.test(document.querySelector('#settings').textContent)"
+            ))
+            web.run("document.querySelector('#settings').scrollTop=1e5")
+            SystemClock.sleep(600)
+            instrumentation.uiAutomation.executeShellCommand(
+                "screencap -p /sdcard/Download/vision-ai-entry.png"
+            ).close()
+            // AI 视觉识别已拆为独立页面，直接进入该页面截图。
+            println("GO=" + web.text("(()=>{try{go('vision-ai');return 'ok:'+page}catch(e){return 'ERR:'+e.message}})()"))
+            web.await("document.querySelector('#vision-ai').classList.contains('mobile-active')", 10_000)
             SystemClock.sleep(800)
             // 用 shell 权限直接截图到公共目录，避免测试结束卸载 APK 后取不到。
             instrumentation.uiAutomation.executeShellCommand(
