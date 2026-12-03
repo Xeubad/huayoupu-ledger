@@ -112,7 +112,7 @@ class BillDetailFidelityTest {
                 web.run("closeSheet(false);document.getElementById('record-panel').scrollTop=0;document.getElementById('record-original').click()")
                 shot(scenario,web,"original")
                 web.run("closeSheet(false);document.getElementById('record-originals').hidden=true;document.getElementById('record-panel').scrollTop=0")
-                web.run("document.getElementById('merchant').value='一家有很长名字的充电服务商（南门停车场店）';document.getElementById('category').textContent='生活缴费 / 新能源汽车充电';document.getElementById('note').value='停车场充电，开发票后报销';RecordExperience.render()")
+                web.run("document.getElementById('merchant').value='一家有很长名字的充电服务商（南门停车场店）';document.getElementById('category').dataset.value='生活缴费 / 新能源汽车充电';document.getElementById('note').value='停车场充电，开发票后报销';RecordExperience.render()")
                 shot(scenario,web,"long-fields")
                 web.run("document.getElementById('amount').value='123456789.12';document.getElementById('amount').dispatchEvent(new Event('input',{bubbles:true}))")
                 shot(scenario,web,"long-amount")

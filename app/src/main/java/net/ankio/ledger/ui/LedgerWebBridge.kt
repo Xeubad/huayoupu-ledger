@@ -20,6 +20,7 @@ import net.ankio.ledger.data.AccountTransfer
 import net.ankio.ledger.data.AccountDetailReadView
 import net.ankio.ledger.data.CustomCategory
 import net.ankio.ledger.data.CategoryCatalog
+import net.ankio.ledger.data.CategoryRename
 import net.ankio.ledger.data.LedgerReadView
 import net.ankio.ledger.data.paymentProvider
 import net.ankio.ledger.ledger
@@ -190,6 +191,13 @@ class LedgerWebBridge(private val activity: MainActivity) {
             }
             custom.put(if (direction == Direction.EXPENSE) "expense" else "income", values)
         }
+        val categoryNames = JSONObject()
+        val renames = app.store.categoryRenames()
+        Direction.entries.forEach { direction ->
+            val labels = JSONObject()
+            renames.filter { it.direction == direction }.forEach { labels.put(it.path, it.name) }
+            categoryNames.put(if (direction == Direction.EXPENSE) "expense" else "income", labels)
+        }
         // 分类树只由 Kotlin 维护一份，前端按这个结构渲染两级选择器。
         val categoryTree = JSONObject()
         Direction.entries.forEach { direction ->
@@ -215,7 +223,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
             .put("pendingDeletion",app.store.pendingDeletion()?.let { JSONObject().put("id",it.id).put("expiresAt",it.expiresAt) }?:JSONObject.NULL)
             .put("records", records).put("recognitionTasks",tasks).put("channels", channels)
             .put("accounts", accounts).put("customCategories", custom).put("categoryTree", categoryTree)
-            .put("categoryMigration", app.store.categoryMigrationSummary() ?: JSONObject.NULL)
+            .put("categoryNames", categoryNames).put("categoryMigration", app.store.categoryMigrationSummary() ?: JSONObject.NULL)
             .put("bankOptions",JSONArray().apply { AccountBanks.entries.forEach {
                 put(JSONObject().put("kind",it.kind).put("label",it.label).put("icon",it.icon))
             } })
@@ -607,13 +615,27 @@ class LedgerWebBridge(private val activity: MainActivity) {
     @JavascriptInterface
     fun addCategory(name: String, direction: String, parent: String): String = try {
         val category = categoryInput(name, direction, parent)
-        val added = app.store.addCategory(category)
+        checkInput(app.store.addCategory(category), "分类已存在")
         app.changed()
-        JSONObject().put("ok", true).put("added", added).toString()
+        JSONObject().put("ok", true).put("added", true).toString()
     } catch (error: InvalidInput) {
         failure(error.message ?: "分类数据无效").toString()
+    } catch (error: IllegalArgumentException) {
+        failure(error.message ?: "分类名称无效").toString()
     } catch (_: Exception) {
         failure("分类保存失败，请重试").toString()
+    }
+
+    @JavascriptInterface
+    fun renameCategory(path: String, direction: String, name: String): String = try {
+        val input = categoryInput(name, direction, "")
+        app.store.renameCategory(CategoryRename(input.direction, path, input.name))
+        app.changed()
+        JSONObject().put("ok", true).toString()
+    } catch (error: IllegalArgumentException) {
+        failure(error.message ?: "分类名称无效").toString()
+    } catch (_: Exception) {
+        failure("分类改名失败，请重试").toString()
     }
 
     @JavascriptInterface

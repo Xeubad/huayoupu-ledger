@@ -58,7 +58,7 @@ class RecognitionBanner(private val service:Context) {
             val display=compactMessage(message)
             if(record!=null) {
                 live.cancel();nativeDelivery=false
-                if(live.showResult("已记账 ¥ ${Money.display(record.bill.amountCents?:0)}","${record.bill.merchant} · ${record.bill.category}","已记账")) scheduleNativeResult(record,token)
+                if(live.showResult("已记账 ¥ ${Money.display(record.bill.amountCents?:0)}","${record.bill.merchant} · ${service.ledger.store.categoryLabel(record.bill.direction, record.bill.category)}","已记账")) scheduleNativeResult(record,token)
                 else showResult(record,token)
                 logDelivery();return@post
             }
@@ -195,10 +195,11 @@ class RecognitionBanner(private val service:Context) {
         val merchantIcon=android.widget.ImageView(service).apply {setImageDrawable(colors.pictogram("merchant"));scaleType=android.widget.ImageView.ScaleType.FIT_CENTER;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
         merchant.addView(merchantIcon,LinearLayout.LayoutParams(colors.dp(24),colors.dp(24)))
         Thread { val bytes=service.ledger.store.merchantIcon(record.id);val bitmap=bytes?.let {BitmapFactory.decodeByteArray(it,0,it.size,BitmapFactory.Options().apply {inSampleSize=2})}; merchantIcon.post {if(current() && bitmap!=null)merchantIcon.setImageBitmap(bitmap)} }.start()
-        val merchantLabel=if(categoryEditable)record.bill.merchant else "${record.bill.merchant} (${record.bill.category})"
+        val categoryLabel=service.ledger.store.categoryLabel(record.bill.direction, record.bill.category)
+        val merchantLabel=if(categoryEditable)record.bill.merchant else "${record.bill.merchant} ($categoryLabel)"
         merchant.addView(colors.text(merchantLabel,14).apply {
             setTextColor(colors.secondary);maxLines=1;ellipsize=TextUtils.TruncateAt.END
-            if(!categoryEditable)contentDescription="${record.bill.merchant}，${record.bill.category}"
+            if(!categoryEditable)contentDescription="${record.bill.merchant}，$categoryLabel"
         },LinearLayout.LayoutParams(if(categoryEditable)0 else -2,-2,if(categoryEditable)1f else 0f).apply {leftMargin=colors.dp(8)})
         if(categoryEditable) {
             // 单独保留类别入口，长商户名不会把它挤出卡片。
@@ -207,7 +208,7 @@ class RecognitionBanner(private val service:Context) {
                 maxWidth=colors.dp(128);setTextColor(colors.ink)
                 val chevron=colors.symbol("chevron").apply {setBounds(0,0,colors.dp(12),colors.dp(12))}
                 setCompoundDrawablesRelative(null,null,chevron,null);compoundDrawablePadding=colors.dp(4)
-                setCategoryLabel(record.bill.category)
+                setCategoryLabel(record.bill.category, categoryLabel)
                 setOnClickListener {if(current()) {
                     if(picker.showing!=ResultPicker.Kind.CATEGORY)showCategoryPanel(record.id,record.uid)
                 }}
@@ -258,8 +259,8 @@ class RecognitionBanner(private val service:Context) {
         card.addView(LinearLayout(service).apply { tag="account-menu-host" },LinearLayout.LayoutParams(-1,-2))
         return card
     }
-    private fun TextView.setCategoryLabel(category:String) {
-        text=category;contentDescription="当前类别，$category，点击更换"
+    private fun TextView.setCategoryLabel(category:String, label:String) {
+        text=label;contentDescription="当前类别，$label，点击更换"
         val colors = ResultColors(context)
         val size = colors.dp(16)
         val icon = colors.categoryPictogram(context, category).apply { setBounds(0, 0, size, size) }
@@ -297,7 +298,8 @@ class RecognitionBanner(private val service:Context) {
             ResultPicker.Kind.CATEGORY -> {
                 val direction=record.bill.direction?:return false
                 selected=record.bill.category
-                options=store.categoryNames(direction).map {ResultPicker.Option(it,it)}
+                val renames=store.categoryRenames()
+                options=store.categoryNames(direction).map {ResultPicker.Option(it,net.ankio.ledger.data.CategoryNames.labels(renames,direction,it))}
             }
         }
         val opened=picker.show(kind,options,selected,card,anchor,emptyHint,choose={value ->
@@ -315,7 +317,7 @@ class RecognitionBanner(private val service:Context) {
                         }
                     }.getOrDefault(false)
                     if(saved) {
-                        if(kind==ResultPicker.Kind.CATEGORY)anchor.setCategoryLabel(value.orEmpty())
+                        if(kind==ResultPicker.Kind.CATEGORY)anchor.setCategoryLabel(value.orEmpty(),store.categoryLabel(record.bill.direction,value.orEmpty()))
                         else {
                             val account=store.accounts().firstOrNull {it.uid==value}
                             val name=account?.name?:"未关联账户"

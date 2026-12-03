@@ -144,6 +144,65 @@ class CategoryPickerUiTest {
         }
     }
 
+    @Test fun builtInNamesCanBeEditedFromSettingsAndStillSelectTheSameBillCategory() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<LedgerApp>()
+        val direction = net.ankio.ledger.core.Direction.EXPENSE
+        val path = "交通/打车租车"
+        val now = System.currentTimeMillis()
+        val posted = app.store.saveEdited(net.ankio.ledger.data.LedgerRecord(
+            capture = net.ankio.ledger.core.Capture(net.ankio.ledger.core.Source.MANUAL, "manual", "", now),
+            bill = net.ankio.ledger.core.ParsedBill(4800, direction, "合成出行商户", path, now, null, true, ""),
+            state = net.ankio.ledger.core.RecordState.POSTED
+        ), selectedAccountUid = null, accountSelectionSpecified = true)
+        val originalNames = app.store.categoryRenames()
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                val web = WebUiProbe(scenario)
+                web.ready()
+                web.run("go('settings');document.getElementById('category-management-entry').click()")
+                web.await("document.getElementById('category-manager')")
+                web.run("""
+                    document.querySelector('[data-category-edit=交通]').click();
+                    document.getElementById('new-category-name').value='出行费用';
+                    document.getElementById('category-editor').requestSubmit();
+                    document.querySelector('[data-category-expand=交通]').click();
+                    document.querySelector('[data-category-edit="交通/打车租车"]').click();
+                    document.getElementById('new-category-name').value='网约车辆';
+                    document.getElementById('category-editor').requestSubmit();
+                """.trimIndent())
+                web.await("document.getElementById('category-manager')?.textContent.includes('网约车辆')")
+                capture(web, "category-management-renamed.png")
+                scenario.recreate()
+                web.ready()
+                web.run("go('ledger');openRecord(${posted.id})")
+                web.await("document.querySelector('#category .record-select-value')?.textContent==='出行费用/网约车辆'")
+                assertEquals(path, web.text("readDraft().category"))
+                web.run("""
+                    document.getElementById('category').click();
+                """.trimIndent())
+                assertEquals("出行费用 · 网约车辆", web.text("document.querySelector('#sheet-content [data-category=\"交通/打车租车\"] .sheet-row-label').textContent"))
+                web.run("closeSheet(false);closeRecordPanel(false);go('stats')")
+                web.await("document.querySelector('[data-ranking-category=交通] .category-name')?.textContent==='出行费用'")
+                web.run("document.querySelector('[data-ranking-category=交通]').click()")
+                web.await("document.querySelector('[data-category-record=\"${posted.id}\"]') || document.querySelector('[data-breakdown=\"交通/打车租车\"]')")
+                web.run("closeSheet(false);beginManual();document.getElementById('manage-category').click()")
+                web.await("document.querySelector('[data-category-expand=交通]')?.textContent==='出行费用'")
+                web.run("document.querySelector('[data-category-type=income]').click()")
+                web.await("document.querySelector('[data-category-expand=工作收入]')")
+                web.run("closeSheet(false);document.querySelector('#category-grid [data-category-parent=交通]').click()")
+                assertEquals("网约车辆", web.text("document.querySelector('#category-grid [data-category=\"交通/打车租车\"] span').textContent"))
+                assertEquals(path, app.store.get(posted.id)!!.bill.category)
+            }
+        } finally {
+            for (key in listOf("交通", path)) {
+                val original = originalNames.firstOrNull { it.direction == direction && it.path == key }
+                app.store.renameCategory(original ?: net.ankio.ledger.data.CategoryRename(direction, key, key.substringAfterLast('/')))
+            }
+            app.store.delete(posted.id)
+            app.changed()
+        }
+    }
+
     private fun open(web: WebUiProbe, type: String) {
         web.ready()
         web.run("closeManual(false);beginManual();document.querySelector('#manual-type [data-type=$type]').click()")

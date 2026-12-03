@@ -251,3 +251,13 @@ input[inputmode="decimal"]:focus,.entry-number input:focus{outline:none;box-shad
 #sheet:not(.bill-receipt-screen)::backdrop{background:rgba(27,43,38,.25);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px)}
 #sheet:not(.bill-receipt-screen) .report-footer{background:rgba(246,249,246,.8)}
 @media(prefers-reduced-transparency:reduce){#sheet:not(.bill-receipt-screen):not(.capture-viewer){background:#f9fcfb;backdrop-filter:none;-webkit-backdrop-filter:none}}
+
+/* 管理按钮与展开按钮各自保留完整触控区域，两级列表共用原有弹层滚动。 */
+.category-manager-row{padding-block:0;gap:8px}
+.category-manager-row>.sheet-row-label{flex:1;text-align:left}
+.category-manager-row .sheet-row-label>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.category-manager-row button,.category-manager-tools button{min-height:48px}
+.category-manager-row>button[data-category-edit],.category-manager-tools button{color:var(--primary,#268c76);padding-inline:8px;flex:none}
+.category-manager-row>button[data-built="false"]{color:#b35b62}
+.category-manager-tools{display:flex;justify-content:flex-end}
+.category-manager-children{padding-inline-start:20px}

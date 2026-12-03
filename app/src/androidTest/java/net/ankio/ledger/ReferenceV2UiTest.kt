@@ -106,6 +106,7 @@ class ReferenceV2UiTest {
             web.ready()
             try {
                 web.run("go('manual');document.querySelector('#manual-type [data-type=\"expense\"]').click();document.querySelector('#manage-category').click()")
+                web.run("document.getElementById('category-create').click()")
                 web.await("document.querySelector('#new-category-name') && document.querySelector('#save-category')")
                 web.run("document.querySelector('#new-category-name').value=${quote(category)};document.querySelector('#save-category').click()")
                 web.await("JSON.parse(LedgerNative.snapshot()).customCategories.expense.some(c=>c.name===${quote(category)}&&!c.parent)")
