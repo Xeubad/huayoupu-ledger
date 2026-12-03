@@ -38,6 +38,8 @@ class VisionAiShotProbe {
             // 等首轮状态恢复结束后再确认页面，避免恢复逻辑把页面切回首页。
             web.await("visionAi && visionAi.enabled===true")
             SystemClock.sleep(800)
+            // 留出窗口给主机端 adb exec-out 截图；测试内 screencap 在部分设备上会先于写入完成返回。
+            SystemClock.sleep(10_000)
             web.run("go('settings')")
             SystemClock.sleep(600)
             instrumentation.uiAutomation.executeShellCommand(
@@ -47,6 +49,8 @@ class VisionAiShotProbe {
             println("GO=" + web.text("(()=>{try{go('vision-ai');return 'ok:'+page}catch(e){return 'ERR:'+e.message}})()"))
             web.await("document.querySelector('#vision-ai').classList.contains('mobile-active')", 10_000)
             SystemClock.sleep(800)
+            // 同样留出窗口，确保页面渲染完成后再截。
+            SystemClock.sleep(15_000)
             // 用 shell 权限直接截图到公共目录，避免测试结束卸载 APK 后取不到。
             instrumentation.uiAutomation.executeShellCommand(
                 "screencap -p /sdcard/Download/vision-ai-settings.png"

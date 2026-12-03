@@ -40,11 +40,19 @@ class VisionAiSettings(context: Context) {
         decrypt(preferences.getString(KEY_CIPHER, null))
     }.getOrNull()?.takeIf { it.isNotBlank() }
 
+    /** 单能力开关：总开关开启后仍可单独关闭视觉识别，后续 AI 能力共用同一套配置。 */
+    fun visionCapabilityEnabled(): Boolean = preferences.getBoolean("visionEnabled", true)
+
+    @Synchronized fun setVisionCapabilityEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean("visionEnabled", enabled).apply()
+    }
+
     /** 自动记账（payment_auto:）永不走云端；其余手动入口在配置完整时允许。 */
     fun allows(origin: String): Boolean {
         val current = config()
         return current.enabled && current.consent && current.baseUrl.isNotBlank() &&
-            current.model.isNotBlank() && apiKey() != null && !origin.startsWith("payment_auto:")
+            current.model.isNotBlank() && apiKey() != null && !origin.startsWith("payment_auto:") &&
+            visionCapabilityEnabled()
     }
 
     @Synchronized fun save(

@@ -172,6 +172,9 @@ function drawVisionAi(){
  providerSelect.innerHTML=providers.map(p=>`<option value="${escapeText(p.id)}">${escapeText(p.label)}</option>`).join('');
  providerSelect.value=providers.some(p=>p.id===vision.provider)?vision.provider:(providers[0]?.id||'custom');
  $('vision-ai-toggle').setAttribute('aria-checked',String(!!vision.enabled));
+ // 总开关控制 AI 是否可用，能力开关只控制视觉识别；旧数据默认开启。
+ const visionEnabled=vision.visionEnabled!==false;
+ $('vision-ai-capability').setAttribute('aria-checked',String(visionEnabled));
  $('vision-ai-retries').innerHTML=[0,1,2,3].map(n=>`<option value="${n}">${n} 次</option>`).join('');
  $('vision-ai-retries').value=String(vision.retries??1);
  $('vision-ai-consent').checked=!!vision.consent;
@@ -181,7 +184,7 @@ function drawVisionAi(){
  $('vision-ai-api-key').placeholder=vision.hasApiKey?'已保存，留空表示不修改':'请填写 API Key';
  $('vision-ai-note').textContent=vision.testing?'正在测试连接…':(vision.testResult||'');
  // 设置页入口复用同一份状态，避免进入子页才能看到是否已开启。
- $('vision-ai-entry-state').textContent=vision.enabled?'已开启':'未开启';
+ $('vision-ai-entry-state').textContent=vision.enabled&&visionEnabled?'已开启':'未开启';
 }
 function drawChart(list,now=new Date(),aggregated=null){
  const [year,mo]=month.split('-').map(Number),days=new Date(year,mo,0).getDate(),current=localMonth(now.getTime());
@@ -450,7 +453,8 @@ $('vision-ai-entry').onclick=()=>go('vision-ai');
 $('vision-ai-back').onclick=()=>go('settings');
 $('vision-ai-provider').onchange=()=>{const provider=(visionAi?.providers||[]).find(p=>p.id===$('vision-ai-provider').value);if(provider){$('vision-ai-base-url').value=provider.baseUrl;$('vision-ai-model').value=provider.model}};
 $('vision-ai-toggle').onclick=()=>{const next=$('vision-ai-toggle').getAttribute('aria-checked')!=='true';if(next&&!$('vision-ai-consent').checked){notify('请先勾选截图上传说明');return}$('vision-ai-toggle').setAttribute('aria-checked',String(next))};
-$('vision-ai-save').onclick=()=>{if(!native?.saveVisionAi){notify('请在 Android 应用中设置');return}try{const result=JSON.parse(native.saveVisionAi(JSON.stringify({enabled:$('vision-ai-toggle').getAttribute('aria-checked')==='true',consent:$('vision-ai-consent').checked,provider:$('vision-ai-provider').value,baseUrl:$('vision-ai-base-url').value,model:$('vision-ai-model').value,retries:Number($('vision-ai-retries').value),apiKey:$('vision-ai-api-key').value})));notify(result.ok?'已保存':(result.error||'保存失败'));if(result.ok){visionFormLoaded=false;viewKey='';refresh()}}catch(_){notify('保存失败，请重试')}};
+$('vision-ai-capability').onclick=()=>{const next=$('vision-ai-capability').getAttribute('aria-checked')!=='true';$('vision-ai-capability').setAttribute('aria-checked',String(next))};
+$('vision-ai-save').onclick=()=>{if(!native?.saveVisionAi){notify('请在 Android 应用中设置');return}try{const result=JSON.parse(native.saveVisionAi(JSON.stringify({enabled:$('vision-ai-toggle').getAttribute('aria-checked')==='true',consent:$('vision-ai-consent').checked,provider:$('vision-ai-provider').value,baseUrl:$('vision-ai-base-url').value,model:$('vision-ai-model').value,retries:Number($('vision-ai-retries').value),apiKey:$('vision-ai-api-key').value,visionEnabled:$('vision-ai-capability').getAttribute('aria-checked')==='true'})));notify(result.ok?'已保存':(result.error||'保存失败'));if(result.ok){visionFormLoaded=false;viewKey='';refresh()}}catch(_){notify('保存失败，请重试')}};
 $('vision-ai-test').onclick=()=>{if(!native?.testVisionAi){notify('请在 Android 应用中测试');return}native.testVisionAi();notify('正在测试连接…')};
 document.querySelectorAll('[data-channel-info]').forEach(b=>b.onclick=()=>{const key=b.dataset.channelInfo,state=channels[key]||{};if(key==='ocr'&&state.enabled&&captureHealth.enabled&&!captureHealth.ready&&native?.repairCapture){native.repairCapture();return}if(key==='ocr'&&state.enabled&&native?.shakeStatus){native.shakeStatus();return}if(!state.enabled&&state.permitted)revokeChannel(key);else setChannel(key,!state.enabled)});
 document.querySelector('.scanner').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();viewOrPickImage()}};

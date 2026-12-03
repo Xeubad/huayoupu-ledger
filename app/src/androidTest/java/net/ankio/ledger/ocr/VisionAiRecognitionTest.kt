@@ -21,6 +21,7 @@ class VisionAiRecognitionTest {
     fun reset() {
         settings.save(false, false, "custom", "", "", 1, null)
         settings.clearApiKey()
+        settings.setVisionCapabilityEnabled(true)
     }
 
     @Test
@@ -47,6 +48,18 @@ class VisionAiRecognitionTest {
         assertTrue(settings.allows("image"))
         assertTrue(settings.allows("shake:com.tencent.mm"))
         assertFalse(settings.allows("payment_auto:com.tencent.mm"))
+    }
+
+    @Test
+    fun capabilitySwitchGatesCloudWithoutTouchingMasterSwitch() {
+        settings.save(true, true, "custom", "https://example.invalid/v1", "model", 0, "key")
+        assertTrue(settings.allows("share"))
+        // 总开关不变，仅能力关闭时云端识别必须停下。
+        settings.setVisionCapabilityEnabled(false)
+        assertTrue(settings.config().enabled)
+        assertFalse(settings.allows("share"))
+        settings.setVisionCapabilityEnabled(true)
+        assertTrue(settings.allows("share"))
     }
 
     @Test

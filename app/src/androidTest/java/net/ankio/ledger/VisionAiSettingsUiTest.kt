@@ -26,6 +26,8 @@ class VisionAiSettingsUiTest {
         original = settings.config()
         settings.save(false, false, "custom", "", "", 1, null)
         settings.clearApiKey()
+        // 能力开关默认开启，测试之间互不影响。
+        settings.setVisionCapabilityEnabled(true)
     }
 
     @After
@@ -34,6 +36,7 @@ class VisionAiSettingsUiTest {
         val settings = VisionAiSettings(app)
         settings.save(config.enabled, config.consent, config.provider, config.baseUrl, config.model, config.retries, null)
         settings.clearApiKey()
+        settings.setVisionCapabilityEnabled(true)
         app.changed()
     }
 
@@ -55,9 +58,12 @@ class VisionAiSettingsUiTest {
                     "!!document.getElementById('vision-ai-model') && " +
                     "!!document.getElementById('vision-ai-api-key') && " +
                     "!!document.getElementById('vision-ai-consent') && " +
-                    "!!document.getElementById('vision-ai-retries')"
+                    "!!document.getElementById('vision-ai-retries') && " +
+                    "!!document.getElementById('vision-ai-capability')"
             ))
             assertEquals("true", web.value("document.getElementById('vision-ai-provider').options.length >= 7"))
+            // 能力开关独立于总开关，旧数据默认开启。
+            assertEquals("true", web.text("document.getElementById('vision-ai-capability').getAttribute('aria-checked')"))
 
             // 未勾选同意时开关保持关闭。
             web.run("document.getElementById('vision-ai-toggle').click()")
@@ -104,6 +110,30 @@ class VisionAiSettingsUiTest {
             web.await("document.querySelector('#vision-ai').classList.contains('mobile-active')")
             web.run("document.getElementById('vision-ai-back').click()")
             web.await("document.querySelector('#settings').classList.contains('mobile-active')")
+        }
+    }
+
+    @Test
+    fun capabilitySwitchPersistsIndependentlyOfMasterSwitch() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val web = WebUiProbe(scenario)
+            web.ready()
+            web.run("go('vision-ai')")
+            web.await("document.querySelector('#vision-ai').classList.contains('mobile-active')")
+
+            // 只关能力、不动总开关，保存后仅视觉识别被禁用。
+            web.run("document.getElementById('vision-ai-capability').click()")
+            assertEquals("false", web.text("document.getElementById('vision-ai-capability').getAttribute('aria-checked')"))
+            web.run(
+                "document.getElementById('vision-ai-base-url').value='https://example.invalid/v1';" +
+                    "document.getElementById('vision-ai-model').value='test-model';" +
+                    "document.getElementById('vision-ai-api-key').value='ui-test-key';" +
+                    "document.getElementById('vision-ai-save').click()"
+            )
+            web.await("visionAi && visionAi.visionEnabled===false")
+            val settings = VisionAiSettings(app)
+            assertFalse(settings.visionCapabilityEnabled())
+            assertFalse(settings.allows("share"))
         }
     }
 

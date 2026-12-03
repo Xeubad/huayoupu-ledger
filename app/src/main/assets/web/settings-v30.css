@@ -75,6 +75,13 @@
 #vision-ai .vision-ai-fields input,#vision-ai .vision-ai-fields select{width:100%;min-height:40px;border:1px solid #dbe5eb;border-radius:10px;background:var(--paper,#fff);color:inherit;padding:6px 9px;font:inherit;font-size:13px}
 #vision-ai .vision-ai-consent{display:flex;align-items:flex-start;gap:8px;font-size:12px;color:#526276;line-height:1.5}
 #vision-ai .vision-ai-consent input{margin-top:2px;flex:none;width:18px;height:18px}
+/* 能力列表：总开关之外单独控制每项能力，后续新增能力沿用同一行结构。 */
+#vision-ai .vision-ai-capabilities{margin-top:4px;padding-top:10px;border-top:1px solid #e9edf3}
+#vision-ai .vision-ai-capability{display:flex;align-items:center;gap:10px;min-height:52px}
+#vision-ai .vision-ai-capability-copy{display:flex;flex-direction:column;gap:3px;min-width:0}
+#vision-ai .vision-ai-capability-copy b{font-size:14px;font-weight:500;color:inherit}
+#vision-ai .vision-ai-capability-copy span{font-size:11px;color:#718096;line-height:1.4}
+#vision-ai .vision-ai-capability .switch{margin-left:auto;flex:none}
 #vision-ai .vision-ai-note{margin:0;font-size:11px;color:#718096;min-height:16px}
 #vision-ai .vision-ai-actions{display:flex;gap:8px}
 #vision-ai .vision-ai-actions button{flex:1;min-height:40px;border-radius:12px;border:1px solid #dbe5eb;background:#f1f7fa;font-size:13px;color:#2f4858}

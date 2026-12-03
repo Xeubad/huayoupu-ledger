@@ -58,6 +58,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
             .put("model", config.model)
             .put("retries", config.retries)
             .put("hasApiKey", config.hasApiKey)
+            .put("visionEnabled", app.visionSettings.visionCapabilityEnabled())
             .put("testing", app.visionTesting)
             .put("testResult", app.visionTestResult)
             .put("providers", JSONArray().apply {
@@ -88,6 +89,10 @@ class LedgerWebBridge(private val activity: MainActivity) {
             checkInput(app.visionSettings.apiKey() != null || input.optString("apiKey").isNotBlank(), "请填写 API Key")
         }
         app.visionSettings.save(enabled, consent, provider, baseUrl, model, retries, input.optString("apiKey"))
+        // 能力开关单独保存，旧版本页面不带该字段时保持原值。
+        if (input.has("visionEnabled")) {
+            app.visionSettings.setVisionCapabilityEnabled(input.optBoolean("visionEnabled", true))
+        }
         app.changed()
         JSONObject().put("ok", true).toString()
     } catch (error: Exception) {

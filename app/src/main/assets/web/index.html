@@ -339,7 +339,7 @@
     <section class="card account-preferences" aria-label="账户与偏好">
      <button id="bill-report-entry" type="button" onclick="BillReportUI.open()"><i aria-hidden="true" class="fa-solid fa-receipt"></i><b>账单汇总</b><span class="chevron">›</span></button>
      <button id="category-management-entry" type="button"><i aria-hidden="true" class="fa-solid fa-tags"></i><b>分类管理</b><span class="chevron">›</span></button>
-     <button id="vision-ai-entry" type="button"><i aria-hidden="true" class="fa-solid fa-wand-magic-sparkles"></i><b>AI 视觉识别</b><span id="vision-ai-entry-state" class="entry-state">未开启</span><span class="chevron">›</span></button>
+     <button id="vision-ai-entry" type="button"><i aria-hidden="true" class="fa-solid fa-wand-magic-sparkles"></i><b>AI</b><span id="vision-ai-entry-state" class="entry-state">未开启</span><span class="chevron">›</span></button>
      <button id="backup"><i aria-hidden="true" class="fa-solid fa-folder-open"></i><b>账单与备份</b><span class="chevron">›</span></button>
      <button class="privacy-banner" onclick="privacy()"><i aria-hidden="true" class="fa-solid fa-shield-halved"></i><b>数据与隐私</b><span class="chevron">›</span></button>
     </section>
@@ -381,14 +381,14 @@
      </button>
     </nav>
    </section>
-   <section aria-label="AI 视觉识别" class="screen app screen-vision-ai" id="vision-ai">
+   <section aria-label="AI 设置" class="screen app screen-vision-ai" id="vision-ai">
     <header class="vision-ai-header">
      <button id="vision-ai-back" type="button" aria-label="返回我的"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i><span>我的</span></button>
-     <h1>AI 视觉识别</h1>
+     <h1>AI 设置</h1>
     </header>
     <section class="card vision-ai-settings">
-     <h2>AI 视觉识别 <button aria-checked="false" aria-label="AI 视觉识别" class="switch" id="vision-ai-toggle" role="switch"></button></h2>
-     <p>可选：把截图交给你配置的多模态模型识别，失败自动回退本地识别。自动记账截图不会上传。</p>
+     <h2>启用 AI <button aria-checked="false" aria-label="启用 AI" class="switch" id="vision-ai-toggle" role="switch"></button></h2>
+     <p>配置你自己的模型服务。只有手动导入或分享的截图会交给它处理，自动记账不会上传。</p>
      <div class="vision-ai-fields">
       <label>服务商<select id="vision-ai-provider"></select></label>
       <label>API 地址<input autocomplete="off" id="vision-ai-base-url" inputmode="url" placeholder="https://api.openai.com/v1" type="url"/></label>
@@ -397,6 +397,12 @@
       <label>重试次数<select id="vision-ai-retries"></select></label>
      </div>
      <label class="vision-ai-consent"><input id="vision-ai-consent" type="checkbox"/> 我了解启用后截图会上传到我配置的服务商</label>
+     <div class="vision-ai-capabilities">
+      <div class="vision-ai-capability">
+       <div class="vision-ai-capability-copy"><b>AI 视觉识别</b><span>识别截图中的金额、商户和时间</span></div>
+       <button aria-checked="true" aria-label="AI 视觉识别" class="switch" id="vision-ai-capability" role="switch"></button>
+      </div>
+     </div>
      <p class="vision-ai-note" id="vision-ai-note" role="status"></p>
      <div class="vision-ai-actions">
       <button id="vision-ai-test" type="button">测试连接</button>
