@@ -3,9 +3,13 @@ package net.ankio.ledger.ocr
 import kotlinx.coroutines.runBlocking
 import net.ankio.ledger.core.Direction
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 /** 视觉 AI 的解析与重试；传输层用假实现，不访问网络。 */
 class VisionAiClientTest {
@@ -31,6 +35,18 @@ class VisionAiClientTest {
         assertEquals("2026120312345678", bill.transactionId)
         assertNull(bill.refund)
         assertEquals("", bill.reason)
+    }
+
+    @Test
+    fun `fills date from status bar time using received day`() = runBlocking {
+        val bill = client { openAi("""{"is_bill":true,"amount":"16.58","direction":"expense","merchant":"店","occurred_at":"13:25"}""") }
+            .recognize(byteArrayOf(1), VisionAiConfig(model = "test"), "key", receivedAt)
+        assertNotNull(bill)
+        // 状态栏只给时分，解析时用识别当天的日期补全。
+        val expected = LocalDate.ofInstant(Instant.ofEpochMilli(receivedAt), ZoneId.systemDefault())
+            .atTime(13, 25).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        assertEquals(expected, bill!!.occurredAt)
+        assertFalse(bill.reason.contains("时间不明确"))
     }
 
     @Test

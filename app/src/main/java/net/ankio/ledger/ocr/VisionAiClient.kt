@@ -10,7 +10,10 @@ import org.json.JSONObject
 import java.io.BufferedReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Base64
@@ -154,6 +157,17 @@ class VisionAiClient(private val transport: VisionAiTransport = HttpVisionAiTran
                     .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
             }.getOrNull()?.takeIf { it in MIN_TIME..(receivedAt + FUTURE_TOLERANCE) }?.let { return it }
         }
+        // 截图没有明确日期时，模型只回状态栏的时分；用识别当天补全，跨午夜导入则归到前一天。
+        for (pattern in TIME_ONLY_PATTERNS) {
+            runCatching {
+                val time = LocalTime.parse(text, DateTimeFormatter.ofPattern(pattern))
+                var at = LocalDate.ofInstant(Instant.ofEpochMilli(receivedAt), ZoneId.systemDefault())
+                    .atTime(time).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                // 例如 23:58 的截图在次日 00:05 导入，补全到今天会晚于识别时刻，应落在昨天。
+                if (at > receivedAt + CLOCK_SKEW) at -= 86_400_000L
+                at
+            }.getOrNull()?.takeIf { it in MIN_TIME..(receivedAt + FUTURE_TOLERANCE) }?.let { return it }
+        }
         return null
     }
 
@@ -161,31 +175,36 @@ class VisionAiClient(private val transport: VisionAiTransport = HttpVisionAiTran
         const val MIN_TIME = 946_656_000_000L
         // 支付截图的时间通常早于识别时刻；留 24 小时余量，避免设备时钟偏差误判为无效时间。
         const val FUTURE_TOLERANCE = 24 * 60 * 60_000L
+        // 状态栏时分补全日期后，若比识别时刻晚一小时以上，按前一天处理。
+        const val CLOCK_SKEW = 60 * 60_000L
         val TRANSACTION_ID = Regex("[A-Za-z0-9_-]{8,64}")
+        val TIME_ONLY_PATTERNS = listOf("HH:mm:ss", "HH:mm")
         val TIME_PATTERNS = listOf(
             "yyyy-MM-dd HH:mm:ss",
             "yyyy-MM-dd'T'HH:mm:ss",
             "yyyy-MM-dd HH:mm",
             "yyyy-MM-dd",
         )
-        // 只描述字段和判定口径；具体支付页面差异交给模型，不在提示词里写死应用版本。
+        // 通用账单识别：不绑定具体应用；状态栏时间作为兜底，避免页面只显示时分时丢失交易时间。
         val PROMPT = """
-            你是支付账单识别器。看这张截图，只输出一个 JSON 对象，不要输出任何解释或 Markdown。
+            你是通用账单识别器。截图可能来自支付、外卖、网购、出行、银行或任何其他应用。
+            看这张截图，只输出一个 JSON 对象，不要输出任何解释或 Markdown。
             {
-              "is_bill": true 表示这是一笔可记账的支付或转账成功记录，false 表示不是,
+              "is_bill": true 表示这是已经实际支付、可以记账的消费或转账记录，false 表示不是,
               "amount": "实付金额，只填数字和最多两位小数，不带货币符号",
               "direction": "expense" 或 "income",
               "merchant": "商户或收款方名称，没有则空字符串",
-              "occurred_at": "支付时间，格式 yyyy-MM-dd HH:mm:ss，没有则空字符串",
+              "occurred_at": "交易时间，优先页面上的下单、支付或完成时间，格式 yyyy-MM-dd HH:mm:ss；页面没有明确时间时，取屏幕顶部状态栏显示的时间，只填 HH:mm 或 HH:mm:ss，不要猜日期；都没有则空字符串",
               "transaction_id": "订单号或交易号，没有则空字符串",
               "refund": null 或 {"provider":"wechat|alipay|unknown","original_amount":"原付金额","refunded_amount":"已退金额","refund_id":"退款单号或空字符串"},
               "confidence": 0 到 1 的小数
             }
             规则：
-            1. 只取实付金额；优惠、原价、红包、余额不是实付金额。
+            1. 只取实际支付的金额；优惠、原价、红包、余额不是实付金额。外卖、网购、打车等订单取「实付」或「合计」的最终支付额。
             2. 页面同时出现多个真实金额且无法确定实付时，amount 填空字符串。
             3. 密码页、验证页、订单关闭、退款处理中、待收款等不是可记账的成功记录，is_bill 填 false。
             4. 不要猜测看不清的文字；不确定的字段填空字符串。
+            5. 状态栏时间只在页面没有更明确的交易时间时使用，并且只填时分，不要根据截图内容推断日期。
         """.trimIndent()
     }
 }
