@@ -323,7 +323,7 @@ class ResultAccountPopupTest {
         val previousEnabled=Settings.Secure.getInt(resolver,"accessibility_enabled",0)
         val now=System.currentTimeMillis()
         val record=(app.store.ingest(Capture(Source.OCR,"com.tencent.mm","合成分类测试",now),
-            ParsedBill(2250,Direction.EXPENSE,"合成测试商户","其他",now,"SYNTHETIC-${UUID.randomUUID()}",true,"")) as IngestResult.Saved).record
+            ParsedBill(2250,Direction.EXPENSE,"合成测试商户","餐饮",now,"SYNTHETIC-${UUID.randomUUID()}",true,"")) as IngestResult.Saved).record
         var banner:RecognitionBanner?=null
         automation.adoptShellPermissionIdentity("android.permission.WRITE_SECURE_SETTINGS")
         try {
@@ -341,6 +341,7 @@ class ResultAccountPopupTest {
                 assertTrue(root.findViewWithTag<View>("result-category").performClick())
             }
             waitFor {banner!!.diagnostics().getBoolean("categoryPanelOpen") && panelRoot(banner!!).findViewWithTag<View>("category-confirm")!=null && visualReady(panelRoot(banner!!).findViewWithTag<View>("category-confirm")!!)}
+            SystemClock.sleep(400)
             val panel=panelRoot(banner!!)
             val screenshot=automation.takeScreenshot()!!
             try {app.openFileOutput("category-result-expanded.png",0).use {screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)}}
@@ -356,7 +357,7 @@ class ResultAccountPopupTest {
                 assertFalse("Category icons must differ", foodGlyph.sameAs(transportGlyph))
                 panel.findViewWithTag<View>("category-option:交通").performClick()
                 assertTrue(banner!!.diagnostics().getBoolean("categoryPanelOpen"))
-                assertEquals("其他支出",app.store.get(record.id)!!.bill.category)
+                assertEquals("餐饮",app.store.get(record.id)!!.bill.category)
             }
             SystemClock.sleep(5_200)
             assertTrue("Category confirmation panel must not expire",banner!!.diagnostics().getBoolean("categoryPanelOpen"))

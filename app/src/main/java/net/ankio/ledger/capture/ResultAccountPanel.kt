@@ -94,7 +94,8 @@ internal class ResultPicker(private val context:Context) {
             rows+=button to option
         }
         emptyHint?.let {options.addView(colors.text(it,14).apply {setTextColor(colors.secondary)})}
-        val maxHeight=(context.resources.displayMetrics.heightPixels-colors.dp(360)).coerceAtLeast(colors.dp(80)).coerceAtMost(colors.dp(124))
+        // 类别行高 48dp，上限至少容下三整行，否则短屏上第三行会被裁成半截。
+        val maxHeight=(context.resources.displayMetrics.heightPixels-colors.dp(360)).coerceAtLeast(colors.dp(80)).coerceAtMost(colors.dp(144))
         options.measure(View.MeasureSpec.makeMeasureSpec((bar.width-bar.paddingLeft-bar.paddingRight).coerceAtLeast(colors.dp(180)),View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED))
         panel=LinearLayout(context).apply {orientation=LinearLayout.VERTICAL}
         panel.addView(list,LinearLayout.LayoutParams(-1,options.measuredHeight.coerceAtMost(maxHeight)))
@@ -109,6 +110,13 @@ internal class ResultPicker(private val context:Context) {
             },LinearLayout.LayoutParams(-1,colors.dp(48)).apply {topMargin=colors.dp(4)})
         }
         target.addView(panel,LinearLayout.LayoutParams(-1,-2))
+        if(kind==Kind.CATEGORY) {
+            // 打开时定位到当前类别，避免长列表只露出顶部、选中项和它的二级都在屏外。
+            list.viewport.post {
+                val index=choices.indexOfFirst {it.value==selected}
+                if(index>0)list.viewport.scrollTo(0,rows[index].first.top)
+            }
+        }
         menu=panel;showing=kind;onClose=closed;trigger=anchor
         return true
     }
