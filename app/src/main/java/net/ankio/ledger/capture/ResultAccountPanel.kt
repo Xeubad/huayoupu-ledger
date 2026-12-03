@@ -77,7 +77,7 @@ internal class ResultPicker(private val context:Context) {
             }
             if (kind == Kind.CATEGORY) {
                 val icon = android.widget.ImageView(context).apply {
-                    setImageDrawable(colors.categoryPictogram(context, option.value.orEmpty()))
+                    setImageDrawable(colors.categoryPictogram(context, option.value.orEmpty(), option.icon))
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     tag = "category-icon"
                 }

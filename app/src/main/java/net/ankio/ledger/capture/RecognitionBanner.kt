@@ -208,7 +208,7 @@ class RecognitionBanner(private val service:Context) {
                 maxWidth=colors.dp(128);setTextColor(colors.ink)
                 val chevron=colors.symbol("chevron").apply {setBounds(0,0,colors.dp(12),colors.dp(12))}
                 setCompoundDrawablesRelative(null,null,chevron,null);compoundDrawablePadding=colors.dp(4)
-                setCategoryLabel(record.bill.category, categoryLabel)
+                setCategoryLabel(record.bill.category, categoryLabel, categoryIcon(record.bill.direction, record.bill.category))
                 setOnClickListener {if(current()) {
                     if(picker.showing!=ResultPicker.Kind.CATEGORY)showCategoryPanel(record.id,record.uid)
                 }}
@@ -259,11 +259,14 @@ class RecognitionBanner(private val service:Context) {
         card.addView(LinearLayout(service).apply { tag="account-menu-host" },LinearLayout.LayoutParams(-1,-2))
         return card
     }
-    private fun TextView.setCategoryLabel(category:String, label:String) {
+    private fun categoryIcon(direction:net.ankio.ledger.core.Direction?, path:String):String? =
+        service.ledger.store.categoryIcons().firstOrNull { it.direction==direction && it.path==path }?.icon
+
+    private fun TextView.setCategoryLabel(category:String, label:String, customIcon:String?) {
         text=label;contentDescription="当前类别，$label，点击更换"
         val colors = ResultColors(context)
         val size = colors.dp(16)
-        val icon = colors.categoryPictogram(context, category).apply { setBounds(0, 0, size, size) }
+        val icon = colors.categoryPictogram(context, category, customIcon).apply { setBounds(0, 0, size, size) }
         setCompoundDrawablesRelative(icon, null, compoundDrawablesRelative[2], null)
     }
     private fun LinearLayout.showPickerError(problem:String?) {
@@ -299,7 +302,10 @@ class RecognitionBanner(private val service:Context) {
                 val direction=record.bill.direction?:return false
                 selected=record.bill.category
                 val renames=store.categoryRenames()
-                options=store.categoryNames(direction).map {ResultPicker.Option(it,net.ankio.ledger.data.CategoryNames.labels(renames,direction,it))}
+                val icons=store.categoryIcons().filter { it.direction==direction }.associate { it.path to it.icon }
+                options=store.categoryNames(direction).map {
+                    ResultPicker.Option(it,net.ankio.ledger.data.CategoryNames.labels(renames,direction,it),icon=icons[it])
+                }
             }
         }
         val opened=picker.show(kind,options,selected,card,anchor,emptyHint,choose={value ->
@@ -317,8 +323,10 @@ class RecognitionBanner(private val service:Context) {
                         }
                     }.getOrDefault(false)
                     if(saved) {
-                        if(kind==ResultPicker.Kind.CATEGORY)anchor.setCategoryLabel(value.orEmpty(),store.categoryLabel(record.bill.direction,value.orEmpty()))
-                        else {
+                        if(kind==ResultPicker.Kind.CATEGORY) {
+                            val path=value.orEmpty()
+                            anchor.setCategoryLabel(path,store.categoryLabel(record.bill.direction,path),categoryIcon(record.bill.direction,path))
+                        } else {
                             val account=store.accounts().firstOrNull {it.uid==value}
                             val name=account?.name?:"未关联账户"
                             val colors=ResultColors(service)

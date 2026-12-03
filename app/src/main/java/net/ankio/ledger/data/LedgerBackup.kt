@@ -14,7 +14,8 @@ data class ValidatedBackup(val records: List<LedgerRecord>, val channels: Map<Ch
     val reimbursement: JSONObject? = null, val defaultAccountUid:String? = null,
     val channelDefaultAccounts:Map<String,String> = emptyMap(),
     val transfers:List<AccountTransfer> = emptyList(),
-    val categoryRenames: List<CategoryRename> = emptyList())
+    val categoryRenames: List<CategoryRename> = emptyList(),
+    val categoryIcons: List<CategoryIcon> = emptyList())
 
 object LedgerBackup {
     const val MAX_BYTES = 16 * 1024 * 1024
@@ -56,7 +57,7 @@ object LedgerBackup {
     }
     fun encode(store: LedgerStore, channels: ChannelSettings): String = synchronized(store) {
         val records=store.all()
-        val root=JSONObject(encode(records, channels, store.accounts(), store.customCategories(),store.defaultAccount()?.uid,store.channelDefaultAccounts(),AccountTransfers(store).list(),store.categoryRenames()))
+        val root=JSONObject(encode(records, channels, store.accounts(), store.customCategories(),store.defaultAccount()?.uid,store.channelDefaultAccounts(),AccountTransfers(store).list(),store.categoryRenames(),store.categoryIcons()))
         val histories=JSONObject()
         val grouped=store.captureHistories()
         var imageBytes=0L
@@ -92,6 +93,7 @@ object LedgerBackup {
         try {
             val count=store.mergeRestored(backup.records,backup.accounts,backup.categories,backup.transfers)
             store.mergeCategoryRenames(backup.categoryRenames)
+            store.mergeCategoryIcons(backup.categoryIcons)
             if(!hadAccounts) {
                 if(backup.defaultAccountUid!=null)store.setDefaultAccount(backup.defaultAccountUid)
                 backup.channelDefaultAccounts.forEach { (channel,uid)->store.setChannelDefaultAccount(channel,uid) }
@@ -121,7 +123,7 @@ object LedgerBackup {
     fun encode(records: List<LedgerRecord>, channels: ChannelSettings,
                accounts: List<LedgerAccount> = emptyList(), categories: List<CustomCategory> = emptyList(), defaultAccountUid:String? = null,
                channelDefaultAccounts:Map<String,String> = emptyMap(), transfers:List<AccountTransfer> = emptyList(),
-               categoryRenames: List<CategoryRename> = emptyList()): String {
+               categoryRenames: List<CategoryRename> = emptyList(), categoryIcons: List<CategoryIcon> = emptyList()): String {
         validateChannelDefaults(channelDefaultAccounts,accounts)
         val settings = JSONObject()
         ChannelSettings.Channel.entries.forEach { settings.put(it.key, channels.enabled(it)) }
@@ -177,6 +179,9 @@ object LedgerBackup {
             .put("channelDefaultAccounts",JSONObject(channelDefaultAccounts)).put("transfers",transferArray)
             .apply {
                 // 可选字段让旧备份仍可读取，账单本身始终保存原始分类路径。
+                if (categoryIcons.isNotEmpty()) put("categoryIcons", JSONArray(categoryIcons.map {
+                    JSONObject().put("direction", it.direction.name).put("path", it.path).put("icon", it.icon)
+                }))
                 if (categoryRenames.isNotEmpty()) put("categoryNames", JSONArray(categoryRenames.map {
                     JSONObject().put("direction", it.direction.name).put("path", it.path).put("name", it.name)
                 }))
@@ -376,6 +381,18 @@ object LedgerBackup {
                 }
             }
         }
-        return ValidatedBackup(records, channels, accounts, categories,histories,reimbursement,defaultAccountUid,channelDefaultAccounts,transfers,renames)
+        val icons = if (!root.has("categoryIcons")) emptyList() else {
+            val entries = root.getJSONArray("categoryIcons")
+            require(entries.length() <= categories.size + Direction.entries.sumOf { CategoryCatalog.builtInNames(it).size }) { "备份分类图标过多" }
+            val seen = mutableSetOf<Pair<Direction, String>>()
+            (0 until entries.length()).map { index ->
+                val item = entries.getJSONObject(index)
+                CategoryIcon(Direction.valueOf(item.getString("direction")), item.getString("path"), item.getString("icon")).also {
+                    it.validate()
+                    require(seen.add(it.direction to it.path)) { "备份分类图标重复" }
+                }
+            }
+        }
+        return ValidatedBackup(records, channels, accounts, categories,histories,reimbursement,defaultAccountUid,channelDefaultAccounts,transfers,renames,icons)
     }
 }

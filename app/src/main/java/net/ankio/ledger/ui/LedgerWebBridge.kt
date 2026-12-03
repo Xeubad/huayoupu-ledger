@@ -20,7 +20,7 @@ import net.ankio.ledger.data.AccountTransfer
 import net.ankio.ledger.data.AccountDetailReadView
 import net.ankio.ledger.data.CustomCategory
 import net.ankio.ledger.data.CategoryCatalog
-import net.ankio.ledger.data.CategoryRename
+import net.ankio.ledger.data.CategoryIcons
 import net.ankio.ledger.data.LedgerReadView
 import net.ankio.ledger.data.paymentProvider
 import net.ankio.ledger.ledger
@@ -198,6 +198,16 @@ class LedgerWebBridge(private val activity: MainActivity) {
             renames.filter { it.direction == direction }.forEach { labels.put(it.path, it.name) }
             categoryNames.put(if (direction == Direction.EXPENSE) "expense" else "income", labels)
         }
+        val categoryIcons = JSONObject()
+        val icons = app.store.categoryIcons().groupBy { it.direction }
+        Direction.entries.forEach { direction ->
+            val selected = JSONObject()
+            icons[direction].orEmpty().forEach { selected.put(it.path, it.icon) }
+            categoryIcons.put(if (direction == Direction.EXPENSE) "expense" else "income", selected)
+        }
+        val categoryIconChoices = JSONArray(CategoryIcons.choices.values.map {
+            JSONObject().put("id", it.id).put("label", it.label)
+        })
         // 分类树只由 Kotlin 维护一份，前端按这个结构渲染两级选择器。
         val categoryTree = JSONObject()
         Direction.entries.forEach { direction ->
@@ -223,6 +233,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
             .put("pendingDeletion",app.store.pendingDeletion()?.let { JSONObject().put("id",it.id).put("expiresAt",it.expiresAt) }?:JSONObject.NULL)
             .put("records", records).put("recognitionTasks",tasks).put("channels", channels)
             .put("accounts", accounts).put("customCategories", custom).put("categoryTree", categoryTree)
+            .put("categoryIcons", categoryIcons).put("categoryIconChoices", categoryIconChoices)
             .put("categoryNames", categoryNames).put("categoryMigration", app.store.categoryMigrationSummary() ?: JSONObject.NULL)
             .put("bankOptions",JSONArray().apply { AccountBanks.entries.forEach {
                 put(JSONObject().put("kind",it.kind).put("label",it.label).put("icon",it.icon))
@@ -627,15 +638,15 @@ class LedgerWebBridge(private val activity: MainActivity) {
     }
 
     @JavascriptInterface
-    fun renameCategory(path: String, direction: String, name: String): String = try {
-        val input = categoryInput(name, direction, "")
-        app.store.renameCategory(CategoryRename(input.direction, path, input.name))
+    fun editCategory(path: String, direction: String, name: String, icon: String): String = try {
+        val input = categoryInput(name.ifEmpty { path.substringAfterLast('/') }, direction, "")
+        app.store.editCategory(input.direction, path, input.name.takeIf { name.isNotEmpty() }, icon.ifEmpty { null })
         app.changed()
         JSONObject().put("ok", true).toString()
     } catch (error: IllegalArgumentException) {
         failure(error.message ?: "分类名称无效").toString()
     } catch (_: Exception) {
-        failure("分类改名失败，请重试").toString()
+        failure("分类保存失败，请重试").toString()
     }
 
     @JavascriptInterface

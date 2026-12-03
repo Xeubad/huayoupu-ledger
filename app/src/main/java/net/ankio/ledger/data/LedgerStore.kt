@@ -42,7 +42,7 @@ sealed class IngestResult {
 
 data class DeletedRecord(val id:Long,val expiresAt:Long)
 
-class LedgerStore(context: Context, private val name: String = "ledger.db", private val screenshots: ScreenshotStore = ScreenshotStore.get(context)) : SQLiteOpenHelper(context, name, null, 17) {
+class LedgerStore(context: Context, private val name: String = "ledger.db", private val screenshots: ScreenshotStore = ScreenshotStore.get(context)) : SQLiteOpenHelper(context, name, null, 18) {
     internal val reimbursementContext: Context = context.applicationContext
     private val appContext: Context = context.applicationContext
     internal val reimbursementDirectory = java.io.File(context.filesDir, "reimbursement-originals/" + UUID.nameUUIDFromBytes(name.toByteArray()).toString())
@@ -89,10 +89,11 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         AccountTransfers.createSchema(db)
         createShareProviderColumn(db)
         CategoryNames.create(db)
+        CategoryIcons.create(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..16 && newVersion==17) { "Unsupported database migration $oldVersion → $newVersion" }
+        check(oldVersion in 1..17 && newVersion==18) { "Unsupported database migration $oldVersion → $newVersion" }
         if(oldVersion<13)upgradeLegacy(db,oldVersion,13)
         if(oldVersion<14) {
             AccountPostings.create(db)
@@ -102,6 +103,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         // 两级分类：先备份旧分类文本，再挂 parent 列并迁移旧内置值。
         if(oldVersion<16)migrateCategories(db)
         CategoryNames.create(db)
+        CategoryIcons.create(db)
     }
 
     /**
@@ -1329,6 +1331,34 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         }
     }
 
+    internal fun categoryIcons() = CategoryIcons.read(readableDatabase)
+
+    @Synchronized internal fun editCategory(direction: Direction, path: String, name: String?, icon: String?) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            require(path in categoryNames(direction)) { "分类不存在" }
+            icon?.let { CategoryIcon(direction, path, it).validate() }
+            // 改名与换图标同次保存，失败时两项一起回滚。
+            name?.let { renameCategory(CategoryRename(direction, path, it)) }
+            CategoryIcons.set(db, direction, path, icon)
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    internal fun mergeCategoryIcons(incoming: List<CategoryIcon>) {
+        if (incoming.isEmpty()) return
+        val local = categoryIcons().mapTo(mutableSetOf()) { it.direction to it.path }
+        val paths = Direction.entries.associateWith { categoryNames(it).toSet() }
+        for (item in incoming) {
+            item.validate()
+            // 与分类名称一致，备份只补齐本机没有的设置。
+            if (item.path in paths.getValue(item.direction) && local.add(item.direction to item.path)) {
+                CategoryIcons.set(writableDatabase, item.direction, item.path, item.icon)
+            }
+        }
+    }
+
     fun categoryNames(direction: Direction): List<String> {
         val builtIn = CategoryCatalog.builtInNames(direction)
         // 自定义一级存自身名称，自定义二级存“一级/二级”，与 records.category 的约定一致。
@@ -1395,12 +1425,17 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         val db = writableDatabase
         db.beginTransaction()
         try {
+            val paths = categoryNames(category.direction).toSet()
             db.delete("custom_categories", "direction = ? AND name = ? AND COALESCE(parent,'') = COALESCE(?,'')",
                 arrayOf(category.direction.name, category.name, category.parent))
             // 删除自定义一级时，其下自定义二级一并移出选择器；历史账单文本不变。
             if (category.parent == null) {
                 db.delete("custom_categories", "direction = ? AND parent = ?",
                     arrayOf(category.direction.name, category.name))
+            }
+            // 仅清掉实际移除的路径，避免影响同名内置分类或另一收支方向。
+            for (path in paths - categoryNames(category.direction).toSet()) {
+                CategoryIcons.set(db, category.direction, path, null)
             }
             db.setTransactionSuccessful()
         } finally {

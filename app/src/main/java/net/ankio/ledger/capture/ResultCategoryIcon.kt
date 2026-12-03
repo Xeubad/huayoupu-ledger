@@ -3,11 +3,12 @@ package net.ankio.ledger.capture
 import android.content.Context
 import android.graphics.drawable.Drawable
 import net.ankio.ledger.R
+import net.ankio.ledger.data.CategoryIcons
 
-internal fun ResultColors.categoryPictogram(context: Context, category: String): Drawable {
+internal fun ResultColors.categoryPictogram(context: Context, category: String, customIcon: String?): Drawable {
     // 沿用手动记账页的内置图案，子类别继承父类别图标，自定义类别用标签标记。
     val parent = category.substringBefore('/').substringBefore('／').trim()
-    val resource = when (parent) {
+    val resource = CategoryIcons.choices[customIcon]?.drawable ?: when (parent) {
         "餐饮" -> R.drawable.category_utensils
         "交通" -> R.drawable.category_bus
         "购物" -> R.drawable.category_bag_shopping
