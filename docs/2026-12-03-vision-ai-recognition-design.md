@@ -146,6 +146,7 @@ if (expenseOnly || livePaymentAt != null || local.skipReason != null || !visionS
 - 上传的是压缩后的 JPEG（最长边 1800、质量 88），不是原图。
 - apiKey 用 AndroidKeyStore AES/GCM 加密；导出备份不包含 apiKey。
 - HTTP 地址会在设置页显示风险提示，但不阻止。
+- 主 manifest 声明 `INTERNET` 权限并开启 `usesCleartextTraffic`，否则本地 Ollama 和自建网关无法访问。
 - 关闭开关后不再发起任何网络请求；已排队任务按当前配置执行。
 
 ## 测试计划
