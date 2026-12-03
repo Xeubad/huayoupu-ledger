@@ -109,11 +109,16 @@ android {
         listOf("debug", "release").forEach { sourceSets.getByName(it).manifest.srcFile("src/fork/AndroidManifest.xml") }
     }
     buildTypes {
+        debug {
+            // 调试包允许明文 HTTP，便于连接本机或局域网服务；发布包保持系统默认禁止。
+            manifestPlaceholders["cleartextTraffic"] = "true"
+        }
         release {
             isDebuggable = false
             isJniDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
+            manifestPlaceholders["cleartextTraffic"] = "false"
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

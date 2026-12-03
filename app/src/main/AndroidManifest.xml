@@ -12,7 +12,8 @@
     </queries>
     <application android:name=".LedgerApp" android:label="花有谱" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/AppTheme" android:allowBackup="false" android:fullBackupContent="false"
-        android:dataExtractionRules="@xml/data_extraction_rules" android:supportsRtl="true">
+        android:dataExtractionRules="@xml/data_extraction_rules" android:supportsRtl="true"
+        android:usesCleartextTraffic="${cleartextTraffic}">
         <!-- singleTask：从分享面板进来时复用栈里已有的实例。
              若用 singleTop，花有谱在后台时会新建一个实例，旧实例的 collector 会先把识别结果消费掉，
              新实例便一直停在「识别中」。 -->
