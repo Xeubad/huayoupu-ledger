@@ -181,10 +181,11 @@ function drawVisionAi(){
  // 输入框只在首次渲染时回填，避免覆盖用户正在编辑的内容。
  if(!visionFormLoaded){visionFormLoaded=true;$('vision-ai-base-url').value=vision.baseUrl||'';$('vision-ai-model').value=vision.model||''}
  $('vision-ai-api-key').value='';
- $('vision-ai-api-key').placeholder=vision.hasApiKey?'已保存，留空表示不修改':'请填写 API Key';
- $('vision-ai-note').textContent=vision.testing?'正在测试连接…':(vision.testResult||'');
+ const keyBroken=!!vision.keyBroken;
+ $('vision-ai-api-key').placeholder=keyBroken?'Key 已失效，请重新填写':(vision.hasApiKey?'已保存，留空表示不修改':'请填写 API Key');
+ $('vision-ai-note').textContent=vision.testing?'正在测试连接…':(vision.testResult||(keyBroken?'保存的 Key 已无法读取，请重新填写并保存':''));
  // 设置页入口复用同一份状态，避免进入子页才能看到是否已开启。
- $('vision-ai-entry-state').textContent=vision.enabled&&visionEnabled?'已开启':'未开启';
+ $('vision-ai-entry-state').textContent=keyBroken?'需重新填写 Key':(vision.enabled&&visionEnabled?'已开启':'未开启');
 }
 function drawMerchantProfiles(){
  const list=$('merchant-profiles-list');

@@ -91,7 +91,8 @@ class CaptureProcessor(private val app: LedgerApp, private val client: OcrClient
                         }
                         app.tasks.update(id,"DUPLICATE",recordedMessage(original?.bill?.amountCents ?: recognized.bill?.amountCents),original?.id)
                     }
-                    IngestResult.Ignored -> app.tasks.update(id,"NO_BILL","未识别到单笔账单，可换到账单详情页重试")
+                    IngestResult.Ignored -> app.tasks.update(id,"NO_BILL", if((origin=="share"||origin=="image") && !app.visionSettings.allows(origin))
+                        "未识别到账单：本次未使用 AI，请检查「AI 设置」" else "未识别到单笔账单，可换到账单详情页重试")
                     is IngestResult.Skipped -> app.tasks.update(id,"SKIPPED",result.message)
                 }
                 app.tasks.diagnose(id,"stage","finished")

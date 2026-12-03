@@ -234,7 +234,16 @@ class MainActivity : Activity() {
                         else message("识别完成，请查看账本")
                         endShareFlow()
                     }
-                    IngestResult.Ignored -> { dispatch("importStatus", "{\"working\":false}"); message("没有识别到账单文字，可换图或手动记账");endShareFlow() }
+                    IngestResult.Ignored -> {
+                        dispatch("importStatus", "{\"working\":false}")
+                        // 没有识别结果时说明原因：分享/导入页常见的失败其实是 AI 没生效。
+                        message(when {
+                            ledger.visionSettings.apiKeyBroken() -> "未识别到账单：AI Key 已失效，请到 AI 设置重新填写"
+                            shareFlow && !ledger.visionSettings.allows("share") -> "未识别到账单：本次未使用 AI，请检查 AI 设置"
+                            else -> "没有识别到账单文字，可换图或手动记账"
+                        })
+                        endShareFlow()
+                    }
                     is IngestResult.Skipped -> { dispatch("importStatus", "{\"working\":false}");message(result.message);endShareFlow() }
                 }
             }
@@ -338,7 +347,11 @@ class MainActivity : Activity() {
         if(taskId==null) { shareFlow=false;message("正在识别，请稍候");return }
         shareTaskId=taskId
         // 分享后 WebView 可能还没加载完，先用提示告诉用户这次是否走了 AI。
-        message(if(ledger.visionSettings.allows("share"))"AI 识别中…" else "正在识别账单…")
+        message(when {
+            ledger.visionSettings.allows("share") -> "AI 识别中…"
+            ledger.visionSettings.apiKeyBroken() -> "AI Key 已失效，本次用本地识别"
+            else -> "正在识别账单…"
+        })
         if(uris.size>1) message("已识别第一张，其余 ${uris.size-1} 张本次未处理")
     }
 

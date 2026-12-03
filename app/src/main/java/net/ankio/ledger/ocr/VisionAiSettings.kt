@@ -40,6 +40,10 @@ class VisionAiSettings(context: Context) {
         decrypt(preferences.getString(KEY_CIPHER, null))
     }.getOrNull()?.takeIf { it.isNotBlank() }
 
+    /** 密文还在但解不开：重装、换机或系统清理过 Keystore 后常见，需要用户重新填写 Key。 */
+    fun apiKeyBroken(): Boolean =
+        !preferences.getString(KEY_CIPHER, null).isNullOrBlank() && apiKey() == null
+
     /** 单能力开关：总开关开启后仍可单独关闭视觉识别，后续 AI 能力共用同一套配置。 */
     fun visionCapabilityEnabled(): Boolean = preferences.getBoolean("visionEnabled", true)
 

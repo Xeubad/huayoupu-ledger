@@ -58,6 +58,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
             .put("model", config.model)
             .put("retries", config.retries)
             .put("hasApiKey", config.hasApiKey)
+            .put("keyBroken", app.visionSettings.apiKeyBroken())
             .put("visionEnabled", app.visionSettings.visionCapabilityEnabled())
             .put("testing", app.visionTesting)
             .put("testResult", app.visionTestResult)

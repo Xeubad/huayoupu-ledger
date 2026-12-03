@@ -43,6 +43,20 @@ class VisionAiRecognitionTest {
     }
 
     @Test
+    fun undecryptableCipherIsReportedForRewrite() {
+        settings.save(true, true, "custom", "https://example.invalid/v1", "model", 0, "secret-key")
+        // 模拟升级/重装或系统清理 KeyStore 后：密文还在，但已经解不开。
+        // 这一步不能静默当作「已配置」，否则界面显示已保存而 AI 实际不生效。
+        context.getSharedPreferences("vision_ai", android.content.Context.MODE_PRIVATE).edit()
+            .putString("apiKeyCipher", android.util.Base64.encodeToString(ByteArray(32) { 7 }, android.util.Base64.NO_WRAP))
+            .commit()
+        assertTrue(settings.config().hasApiKey)
+        assertTrue(settings.apiKeyBroken())
+        assertNull(settings.apiKey())
+        assertFalse(settings.allows("share"))
+    }
+
+    @Test
     fun automaticCaptureNeverUsesCloud() {
         settings.save(true, true, "custom", "https://example.invalid/v1", "model", 0, "key")
         assertTrue(settings.allows("share"))
