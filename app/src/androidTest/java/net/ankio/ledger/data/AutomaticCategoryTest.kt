@@ -32,9 +32,17 @@ class AutomaticCategoryTest {
                 assertFalse(store.updateBillCategory(fallback.id,"stale", "日用"))
                 assertFalse(store.updateBillCategory(fallback.id,fallback.uid,"工资"))
                 assertTrue(store.updateBillCategory(fallback.id,fallback.uid,"购物/生活用品"))
+                // 用户改分类即学习：商户记忆写入，同商户历史可统计。
+                val merchantKey=requireNotNull(MerchantNames.key("合成商户"))
+                assertEquals("购物/生活用品",store.merchantCategory(merchantKey,Direction.EXPENSE))
+                assertEquals(mapOf("购物/生活用品" to 1,"餐饮" to 1),
+                    store.categoryHistory("合成商户",Direction.EXPENSE))
                 store.ingest(capture,unknown,defaultCategory="居住")
                 assertEquals(fallback.copy(bill=fallback.bill.copy(category="购物/生活用品")),store.get(fallback.id))
                 assertEquals(known,store.get(known.id))
+                // 再改一次按最近一次覆盖。
+                assertTrue(store.updateBillCategory(known.id,known.uid,"交通"))
+                assertEquals("交通",store.merchantCategory(merchantKey,Direction.EXPENSE))
             }
         } finally { context.deleteDatabase(dbName) }
     }
