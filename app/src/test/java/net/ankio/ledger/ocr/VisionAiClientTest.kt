@@ -39,12 +39,15 @@ class VisionAiClientTest {
 
     @Test
     fun `fills date from status bar time using received day`() = runBlocking {
+        // 用本地时区的固定晚上时间，避免 CI 的 UTC 时区把 13:25 判成未来而退到前一天。
+        val zone = ZoneId.systemDefault()
+        val receivedAt = LocalDate.of(2027, 1, 15).atTime(20, 0).atZone(zone).toInstant().toEpochMilli()
         val bill = client { openAi("""{"is_bill":true,"amount":"16.58","direction":"expense","merchant":"店","occurred_at":"13:25"}""") }
             .recognize(byteArrayOf(1), VisionAiConfig(model = "test"), "key", receivedAt)
         assertNotNull(bill)
         // 状态栏只给时分，解析时用识别当天的日期补全。
-        val expected = LocalDate.ofInstant(Instant.ofEpochMilli(receivedAt), ZoneId.systemDefault())
-            .atTime(13, 25).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val expected = LocalDate.ofInstant(Instant.ofEpochMilli(receivedAt), zone)
+            .atTime(13, 25).atZone(zone).toInstant().toEpochMilli()
         assertEquals(expected, bill!!.occurredAt)
         assertFalse(bill.reason.contains("时间不明确"))
     }
