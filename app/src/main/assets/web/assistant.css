@@ -9,7 +9,7 @@
 /* 顶部操作：文字按钮，不抢标题。 */
 .asst-header-actions{display:flex;gap:2px;align-items:center}
 .asst-header-actions button{padding:8px 10px;border-radius:8px;color:#5b6472;font-size:14px;font-weight:500}
-.asst-header-actions button:active{background:#16866c14}
+.asst-header-actions button:active{background:#5b647214}
 
 /* 设置面板：一张纸，不嵌套卡片。 */
 .asst-setup{display:flex;flex-direction:column;gap:14px;padding:18px 16px;border:1px solid #e6e8eb;
@@ -41,7 +41,8 @@
 .asst-badge{font-size:10.5px;color:#16866c}
 
 /* 对话区：助手回复不套气泡，直接用文本和卡片。 */
-.asst-log{min-height:220px;display:flex;flex-direction:column;gap:18px;padding:2px 0 20px}
+/* 底部留白要让内容高于吸底输入栏，否则最后一轮会被输入栏压住。 */
+.asst-log{min-height:220px;display:flex;flex-direction:column;gap:18px;padding:2px 0 120px}
 .asst-empty{display:flex;flex-direction:column;gap:6px;padding:6px 2px 0}
 .asst-empty p{margin:0 0 4px;font-size:13px;color:#9aa1ab}
 .asst-empty button{align-self:flex-start;padding:8px 0;background:none;color:#16866c;
@@ -86,12 +87,12 @@
 .asst-composer{display:flex;gap:8px;align-items:flex-end;padding:10px 0}
 .asst-composer.sticky{position:sticky;bottom:88px;z-index:3;background:var(--page,#f4f6fa);
   box-shadow:0 -18px 16px -16px #15181d14;padding:10px 0 12px}
-.asst-composer textarea{flex:1;resize:none;max-height:112px;padding:11px 13px;border-radius:10px;
+.asst-composer textarea{flex:1 1 auto;min-width:0;resize:none;max-height:112px;padding:11px 13px;border-radius:10px;
   border:1px solid #e0e3e8;background:#fff;font-size:14px;line-height:1.5;color:#15181d}
 .asst-composer textarea:focus{outline:none;border-color:#16866c;box-shadow:0 0 0 3px #16866c1a}
 .asst-composer textarea:disabled{background:#f2f4f6;color:#9aa1ab}
-.asst-composer .primary{padding:11px 18px;border-radius:10px;background:#16866c;color:#fff;
+.asst-composer .primary{flex:0 0 auto;padding:11px 18px;border-radius:10px;background:#16866c;color:#fff;
   font-size:14px;font-weight:600}
 .asst-composer .primary:disabled{background:#c9d2cf;color:#fff}
-.asst-composer button:not(.primary){padding:11px 18px;border-radius:10px;border:1px solid #e0e3e8;
+.asst-composer button:not(.primary){flex:0 0 auto;padding:11px 18px;border-radius:10px;border:1px solid #e0e3e8;
   background:#fff;color:#a34a3a;font-weight:600}

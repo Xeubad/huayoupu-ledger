@@ -48,7 +48,10 @@ const AssistantScreen = (() => {
     ensureSession();
     session = currentId ? readSession(currentId) : null;
     draw();
+    // 内容高度在首帧后才稳定，补一次滚动，确保打开就停在最新一轮。
     scrollBottom();
+    requestAnimationFrame(scrollBottom);
+    setTimeout(scrollBottom, 120);
     startPolling();
   }
 
@@ -224,7 +227,7 @@ const AssistantScreen = (() => {
     sendButton.hidden = busy;
     stopButton.hidden = !busy;
     sendButton.disabled = !allowed || busy;
-    input.placeholder = allowed ? '问一句，例如：这个月外卖花了多少' : '先在下方开启并同意发送';
+    input.placeholder = allowed ? '问一句…' : '先在下方开启并同意发送';
     // 只有进入正常对话态才把输入框吸到底部，设置面板展开时保持文档流。
     el('asst-composer').classList.toggle('sticky', allowed);
   }
