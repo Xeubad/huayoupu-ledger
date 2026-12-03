@@ -273,6 +273,23 @@
      <button id="settings-help" onclick="settingsHelp()" aria-label="查看记账使用说明"><i class="fa-regular fa-circle-question" aria-hidden="true"></i></button>
     </header>
     <section class="card payment-settings"><h2>支付自动识别</h2><p>支付成功后，自动记录支出</p><div class="payment-apps"><div class="payment-app"><span class="payment-logo wechat"><svg viewBox="0 0 32 32" aria-hidden="true"><ellipse cx="13" cy="13" rx="10" ry="8" fill="white"></ellipse><path d="M6 18L5 23L11 20" fill="white"></path><ellipse cx="22" cy="21" rx="8" ry="6.5" fill="#c8f5d0"></ellipse><path d="M25 25L29 28L28 23" fill="#c8f5d0"></path><circle cx="9" cy="11" r="1" fill="#28ab50"></circle><circle cx="16" cy="11" r="1" fill="#28ab50"></circle><circle cx="19" cy="20" r="1" fill="#28ab50"></circle><circle cx="25" cy="20" r="1" fill="#28ab50"></circle></svg></span><span>微信</span><button class="switch off" role="switch" aria-checked="false" aria-label="微信支付自动识别" data-payment-app="com.tencent.mm"></button></div><div class="payment-app"><span class="payment-logo payment-alipay">支</span><span>支付宝</span><button class="switch off" role="switch" aria-checked="false" aria-label="支付宝支付自动识别" data-payment-app="com.eg.android.AlipayGphone"></button></div></div><div class="payment-defaults"><label class="payment-default-category">微信默认类别<select data-payment-default-category="com.tencent.mm"><option value="">不设置</option></select></label><label class="payment-default-category">支付宝默认类别<select data-payment-default-category="com.eg.android.AlipayGphone"><option value="">不设置</option></select></label></div><p class="payment-category-note">仅在未识别出具体类别时使用。</p><p class="payment-note" id="automatic-status-label" role="status">ⓘ 首次开启，将引导设置模型与权限</p></section>
+    <section aria-label="AI 视觉识别" class="card vision-ai-settings">
+     <h2>AI 视觉识别 <button aria-checked="false" aria-label="AI 视觉识别" class="switch" id="vision-ai-toggle" role="switch"></button></h2>
+     <p>可选：把截图交给你配置的多模态模型识别，失败自动回退本地识别。自动记账截图不会上传。</p>
+     <div class="vision-ai-fields">
+      <label>服务商<select id="vision-ai-provider"></select></label>
+      <label>API 地址<input autocomplete="off" id="vision-ai-base-url" inputmode="url" placeholder="https://api.openai.com/v1" type="url"/></label>
+      <label>模型<input autocomplete="off" id="vision-ai-model" placeholder="gpt-4o" type="text"/></label>
+      <label>API Key<input autocomplete="off" id="vision-ai-api-key" placeholder="请填写 API Key" type="password"/></label>
+      <label>重试次数<select id="vision-ai-retries"></select></label>
+     </div>
+     <label class="vision-ai-consent"><input id="vision-ai-consent" type="checkbox"/> 我了解启用后截图会上传到我配置的服务商</label>
+     <p class="vision-ai-note" id="vision-ai-note" role="status"></p>
+     <div class="vision-ai-actions">
+      <button id="vision-ai-test" type="button">测试连接</button>
+      <button id="vision-ai-save" type="button">保存</button>
+     </div>
+    </section>
     <section class="shake">
      <svg aria-label="摇动手机识别消费" class="shake-illustration" fill="none" role="img" viewbox="0 0 150 125">
       <path d="M94 10C119 12 133 31 132 54" stroke="#dce8ff" stroke-linecap="round" stroke-width="5">

@@ -3,6 +3,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 可选的视觉 AI 识别需要联网；默认关闭，只有用户主动配置后才发起请求。 -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <queries>
         <package android:name="com.tencent.mm" />
         <package android:name="com.eg.android.AlipayGphone" />
@@ -10,7 +12,8 @@
     </queries>
     <application android:name=".LedgerApp" android:label="花有谱" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/AppTheme" android:allowBackup="false" android:fullBackupContent="false"
-        android:dataExtractionRules="@xml/data_extraction_rules" android:supportsRtl="true">
+        android:dataExtractionRules="@xml/data_extraction_rules" android:supportsRtl="true"
+        android:usesCleartextTraffic="true">
         <!-- singleTask：从分享面板进来时复用栈里已有的实例。
              若用 singleTop，花有谱在后台时会新建一个实例，旧实例的 collector 会先把识别结果消费掉，
              新实例便一直停在「识别中」。 -->

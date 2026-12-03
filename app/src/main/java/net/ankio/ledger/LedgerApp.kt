@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import net.ankio.ledger.capture.ChannelSettings
 import net.ankio.ledger.ocr.RecognitionSession
 import net.ankio.ledger.ocr.OcrClient
+import net.ankio.ledger.ocr.VisionAiClient
+import net.ankio.ledger.ocr.VisionAiSettings
 import net.ankio.ledger.capture.ImageImporter
 import androidx.core.content.pm.ShortcutManagerCompat
 import net.ankio.ledger.data.*
@@ -68,6 +70,11 @@ class LedgerApp : Application() {
     val shakeRuntime by lazy { net.ankio.ledger.capture.ShakeRuntime(this) }
     val captureHealth by lazy { net.ankio.ledger.capture.CaptureHealth(this) }
     val recognitionSession by lazy { RecognitionSession(this) }
+    val visionSettings by lazy { VisionAiSettings(this) }
+    val visionClient by lazy { VisionAiClient() }
+    // 设置页的连通性测试结果；只在内存中保留，重启后清空。
+    @Volatile var visionTesting = false
+    @Volatile var visionTestResult = ""
     val recognizer by lazy { OcrClient(this) }
     val importer by lazy { ImageImporter(this) }
     val coordinator by lazy { CaptureCoordinator(this) }
