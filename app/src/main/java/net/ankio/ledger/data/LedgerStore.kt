@@ -42,7 +42,7 @@ sealed class IngestResult {
 
 data class DeletedRecord(val id:Long,val expiresAt:Long)
 
-class LedgerStore(context: Context, private val name: String = "ledger.db", private val screenshots: ScreenshotStore = ScreenshotStore.get(context)) : SQLiteOpenHelper(context, name, null, 20) {
+class LedgerStore(context: Context, private val name: String = "ledger.db", private val screenshots: ScreenshotStore = ScreenshotStore.get(context)) : SQLiteOpenHelper(context, name, null, DATABASE_VERSION) {
     internal val reimbursementContext: Context = context.applicationContext
     private val appContext: Context = context.applicationContext
     internal val reimbursementDirectory = java.io.File(context.filesDir, "reimbursement-originals/" + UUID.nameUUIDFromBytes(name.toByteArray()).toString())
@@ -1245,7 +1245,8 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         return ids
     }
 
-    companion object { const val UNDO_WINDOW_MS=6_000L
+    companion object { const val DATABASE_VERSION = 20
+        const val UNDO_WINDOW_MS=6_000L
         private const val PREFS_CATEGORY_MIGRATION = "ledger_category_migration"
         private const val KEY_CATEGORY_MIGRATION_CHANGED = "changed"
         private const val KEY_CATEGORY_MIGRATION_AT = "at"
