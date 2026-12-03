@@ -42,8 +42,9 @@ class VisionAiSettingsUiTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val web = WebUiProbe(scenario)
             web.ready()
-            web.run("go('settings')")
-            web.await("document.querySelector('#settings').classList.contains('mobile-active')")
+            // AI 视觉识别已拆为独立页面，直接进入该页面操作表单。
+            web.run("go('vision-ai')")
+            web.await("document.querySelector('#vision-ai').classList.contains('mobile-active')")
 
             // 区块和字段齐全，服务商预设已下发。
             assertEquals("true", web.value(
@@ -90,12 +91,30 @@ class VisionAiSettingsUiTest {
     }
 
     @Test
-    fun enablingWithoutConsentIsRejectedBeforeSave() {
+    fun entryOpensDedicatedPageAndBackReturnsToSettings() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val web = WebUiProbe(scenario)
             web.ready()
             web.run("go('settings')")
             web.await("document.querySelector('#settings').classList.contains('mobile-active')")
+
+            // 设置页只保留入口，点击后进入独立页面，返回键回到设置页。
+            assertEquals("true", web.value("!!document.getElementById('vision-ai-entry')"))
+            web.run("document.getElementById('vision-ai-entry').click()")
+            web.await("document.querySelector('#vision-ai').classList.contains('mobile-active')")
+            web.run("document.getElementById('vision-ai-back').click()")
+            web.await("document.querySelector('#settings').classList.contains('mobile-active')")
+        }
+    }
+
+    @Test
+    fun enablingWithoutConsentIsRejectedBeforeSave() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val web = WebUiProbe(scenario)
+            web.ready()
+            // AI 视觉识别已拆为独立页面，直接进入该页面操作表单。
+            web.run("go('vision-ai')")
+            web.await("document.querySelector('#vision-ai').classList.contains('mobile-active')")
 
             // 即使先填完字段，没有同意也不能开启。
             web.run(
