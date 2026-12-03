@@ -174,8 +174,19 @@ class OcrClient(
             if (amountMismatch) add("金额与本地识别不一致")
         }.joinToString("；")
         // 分类按 记忆 > 历史 > AI > 本地规则 决策，模型建议必须能在本地分类树中找到。
-        val decision = categoryDecision(localBill, bill.category, bill.merchant) ?: CategoryResolver.Decision(
-            localBill?.category ?: "其他",
+        // 本地 OCR 没读出账单（常见于外卖订单页）时，用模型结果构造决策输入，避免丢弃模型给的分类。
+        val decisionInput = localBill ?: ParsedBill(
+            amountCents = bill.amountCents,
+            direction = bill.direction,
+            merchant = bill.merchant,
+            category = "",
+            occurredAt = bill.occurredAt ?: 0L,
+            transactionId = bill.transactionId,
+            reliable = true,
+            reason = bill.reason,
+        )
+        val decision = categoryDecision(decisionInput, bill.category, bill.merchant) ?: CategoryResolver.Decision(
+            decisionInput.category.ifBlank { "其他" },
             CategoryResolver.FALLBACK,
         )
         return RecognitionResult(
