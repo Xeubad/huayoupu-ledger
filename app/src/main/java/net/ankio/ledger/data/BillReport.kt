@@ -2,8 +2,11 @@ package net.ankio.ledger.data
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 
 /** A generated report is a read-only snapshot; preview and every export share these rows. */
 data class BillReport(val token:String,val createdAt:Long,val criteria:Criteria,val rows:List<Row>,val zoneId:String=ZoneId.systemDefault().id) {
@@ -31,6 +34,45 @@ data class BillReport(val token:String,val createdAt:Long,val criteria:Criteria,
             .put("tags",JSONArray(tags)).put("note",note).put("requiresReimbursement",requiresReimbursement)
     }
     data class Category(val name:String,val direction:String,val cents:Long,val count:Int)
+    data class Breakdown(val name:String,val cents:Long,val count:Int)
+    data class Period(val label:String,val expense:Long,val income:Long)
+    private fun expenseBreakdown(names:(Row)->Sequence<String>):List<Breakdown> {
+        val cents=linkedMapOf<String,Long>();val counts=linkedMapOf<String,Int>()
+        rows.forEach { row ->
+            if(row.direction!="EXPENSE")return@forEach
+            names(row).forEach { name ->
+                cents[name]=Math.addExact(cents[name]?:0L,row.amountCents)
+                counts[name]=(counts[name]?:0)+1
+            }
+        }
+        return cents.map { (name,value)->Breakdown(name,value,counts[name]?:0) }
+            .sortedWith(compareByDescending<Breakdown> { it.cents }.thenBy { it.name })
+    }
+    /** A label can sit on several rows, so tag totals intentionally overlap. */
+    val tags:List<Breakdown> get()=expenseBreakdown { it.tags.asSequence() }
+    val merchants:List<Breakdown> get()=expenseBreakdown { sequenceOf(it.merchant.ifBlank { "未填写商户" }) }
+    private val periodUnit:String get() {
+        val span=ChronoUnit.DAYS.between(LocalDate.parse(criteria.from),LocalDate.parse(criteria.through))+1
+        return when { span<=45->"day";span<=180->"week";else->"month" }
+    }
+    val periods:List<Period> get() {
+        val zone=ZoneId.of(zoneId)
+        val first=LocalDate.parse(criteria.from)
+        val unit=periodUnit
+        val buckets=linkedMapOf<String,LongArray>()
+        rows.forEach { row ->
+            val date=Instant.ofEpochMilli(row.occurredAt).atZone(zone).toLocalDate()
+            val key=when(unit) {
+                "day"->date.toString()
+                "week"->first.plusDays(ChronoUnit.DAYS.between(first,date)/7*7).toString()
+                else->YearMonth.from(date).toString()
+            }
+            val bucket=buckets.getOrPut(key) { longArrayOf(0L,0L) }
+            if(row.direction=="INCOME")bucket[1]=Math.addExact(bucket[1],row.amountCents)
+            else bucket[0]=Math.addExact(bucket[0],row.amountCents)
+        }
+        return buckets.map { (label,value)->Period(label,value[0],value[1]) }.sortedBy { it.label }
+    }
     val expense:Long get()=rows.filter { it.direction=="EXPENSE" }.fold(0L) { sum,r -> Math.addExact(sum,r.amountCents) }
     val income:Long get()=rows.filter { it.direction=="INCOME" }.fold(0L) { sum,r -> Math.addExact(sum,r.amountCents) }
     val categories:List<Category> get()=rows.groupBy { it.direction to it.category }.map { (key,items) ->
@@ -39,10 +81,23 @@ data class BillReport(val token:String,val createdAt:Long,val criteria:Criteria,
     fun preview(offset:Int=0,limit:Int=40):JSONObject {
         require(offset in 0..rows.size && limit in 1..200)
         val end=(offset+limit).coerceAtMost(rows.size)
+        val periodList=periods
+        val span=ChronoUnit.DAYS.between(LocalDate.parse(criteria.from),LocalDate.parse(criteria.through))+1
+        val pending=rows.filter { it.requiresReimbursement && it.direction=="EXPENSE" && it.amountCents>0 }
+            .fold(0L) { sum,row->Math.addExact(sum,row.amountCents) }
         return JSONObject().put("ok",true).put("token",token).put("createdAt",createdAt).put("zoneId",zoneId).put("criteria",criteria.json())
             .put("count",rows.size).put("expense",expense).put("income",income).put("offset",offset)
             .put("rows",JSONArray(rows.subList(offset,end).map { it.json() })).put("hasMore",end<rows.size)
             .put("categories",JSONArray(categories.map { JSONObject().put("name",it.name).put("direction",it.direction).put("cents",it.cents).put("count",it.count) }))
+            .put("tags",JSONArray(tags.take(30).map { JSONObject().put("name",it.name).put("cents",it.cents).put("count",it.count) }))
+            .put("merchants",JSONArray(merchants.take(10).map { JSONObject().put("name",it.name).put("cents",it.cents).put("count",it.count) }))
+            .put("periods",JSONArray(periodList.map { JSONObject().put("label",it.label).put("expense",it.expense).put("income",it.income) }))
+            .put("metrics",JSONObject()
+                .put("periodUnit",periodUnit)
+                .put("dailyAverage",Math.floorDiv(expense,span))
+                .put("peakExpense",periodList.maxOfOrNull { it.expense }?:0L)
+                .put("activePeriods",periodList.count { it.expense>0 })
+                .put("pendingReimbursement",pending))
     }
     fun encode()=JSONObject().put("token",token).put("createdAt",createdAt).put("zoneId",zoneId).put("criteria",criteria.json())
         .put("rows",JSONArray(rows.map { it.json() })).toString()

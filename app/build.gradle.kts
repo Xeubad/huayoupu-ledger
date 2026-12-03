@@ -1,6 +1,13 @@
+import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.tasks.PathSensitivity
 
 plugins { id("com.android.application"); kotlin("android") }
+
+// 官方版号可以不带后缀；自定义版号必须是 xeu-V数字.数字.数字。
+val officialVersion = "0.5.114"
+val xeuVersion = "xeu-V1.0.0"
+require(Regex("""xeu-V\d+\.\d+\.\d+""").matches(xeuVersion)) { "自定义版号格式无效：$xeuVersion" }
+val appVersion = "$officialVersion-$xeuVersion"
 
 val ledgerAbi = providers.gradleProperty("ledgerAbi").getOrElse("arm64-v8a")
 require(ledgerAbi in listOf("arm64-v8a", "x86_64")) { "Unsupported ledger ABI" }
@@ -49,6 +56,30 @@ abstract class PrepareLedgerAssets : DefaultTask() {
         }
     }
 }
+abstract class PrepareReleaseNotes : DefaultTask() {
+    @get:InputFile abstract val notes: RegularFileProperty
+    @get:Input abstract val expectedVersion: Property<String>
+    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction fun prepare() {
+        val text = notes.get().asFile.readText()
+        val heading = text.lineSequence().firstOrNull { it.matches(Regex("""#{1,3}\s+.*""")) }
+            ?: error(".github/RELEASE_NOTES.md 缺少版本标题")
+        require(heading.contains(expectedVersion.get())) {
+            "发布说明标题 ${expectedVersion.get()} 与应用版本不一致：$heading"
+        }
+        val version = expectedVersion.get()
+        if (version.contains('-')) {
+            val suffix = version.substringAfter('-')
+            require(Regex("""xeu-V\d+\.\d+\.\d+""").matches(suffix)) { "自定义版号格式无效：$suffix" }
+        }
+        outputDirectory.get().asFile.apply {
+            mkdirs()
+            resolve("release-notes.md").writeText(text)
+        }
+    }
+}
+
 android {
     namespace = "net.ankio.ledger"
     compileSdk = 36
@@ -59,7 +90,7 @@ android {
         minSdk = 30
         targetSdk = 36
         versionCode = 120
-        versionName = "0.5.114-v6"
+        versionName = appVersion
         buildConfigField("String", "LOCAL_OCR_ENGINE", "\"paddle-v6-tiny\"")
         buildConfigField("String", "LOCAL_OCR_LABEL", "\"PaddleOCR V6 Tiny\"")
         testInstrumentationRunner = providers.gradleProperty("ledgerTestRunner").getOrElse("androidx.test.runner.AndroidJUnitRunner")
@@ -110,6 +141,12 @@ androidComponents {
             if (protected) dependsOn(installReleaseWebTools)
         }
         variant.sources.assets?.addGeneratedSourceDirectory(assetsTask, PrepareLedgerAssets::outputDirectory)
+        val notesTask = tasks.register<PrepareReleaseNotes>("prepare${variant.name.replaceFirstChar { it.uppercase() }}ReleaseNotes") {
+            notes.set(rootProject.file(".github/RELEASE_NOTES.md"))
+            expectedVersion.set(appVersion)
+            outputDirectory.set(layout.buildDirectory.dir("generated/releaseNotes/${variant.name}"))
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(notesTask, PrepareReleaseNotes::outputDirectory)
     }
 }
 dependencies {

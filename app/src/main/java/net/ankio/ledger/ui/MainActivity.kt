@@ -588,9 +588,23 @@ class MainActivity : Activity() {
         sheet.label("为什么做这个 App")
         sheet.content.addView(sheet.text("平时想把账记清楚，却总会遇到这些小麻烦：付款时忘了记，月底想补又记不清；账单散在不同应用里，手动一笔笔填也很费时间。\n\n所以做了花有谱，希望把日常记账变得简单一点。能识别的收支少填几步，需要补充的账单随时记录，让每个月的钱花在哪里更清楚。\n\n无需配置，识别在本机完成，截图和账本保存在本机。",15,MintDialog.INK))
         var afterDismiss:(()->Unit)?=null
+        sheet.action("本次更新说明") { afterDismiss={ showReleaseNotes() };sheet.dismiss() }
         sheet.action("许可与第三方声明") { afterDismiss={ showLicenses() };sheet.dismiss() }
         sheet.onPageDismiss { if(!isFinishing&&!isDestroyed)afterDismiss?.invoke() }
         sheet.showEmbedded(this,origin,originRadius,"about-page")
+    }
+    private fun showReleaseNotes() {
+        val sheet=MintDialog(this,"本次更新说明",BuildConfig.VERSION_NAME)
+        val notes=try {
+            assets.open("release-notes.md").bufferedReader().use { it.readText() }
+        } catch (error: Exception) {
+            "更新说明未随此安装包生成。\n\n${error.message?:""}"
+        }
+        sheet.content.addView(sheet.text(notes,14,MintDialog.INK))
+        var afterDismiss:(()->Unit)?=null
+        sheet.action("返回关于花有谱",true) { afterDismiss={ showAbout() };sheet.dismiss() }
+        sheet.onPageDismiss { if(!isFinishing&&!isDestroyed)afterDismiss?.invoke() }
+        sheet.showEmbedded(this,null,pageTag="release-notes-page")
     }
     private fun showLicenses() {
         val sheet=MintDialog(this,"许可与第三方声明")
