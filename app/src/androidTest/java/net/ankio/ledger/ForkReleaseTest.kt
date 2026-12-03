@@ -1,6 +1,7 @@
 package net.ankio.ledger
 
 import net.ankio.ledger.ui.ForkRelease
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -31,5 +32,23 @@ class ForkReleaseTest {
                 ForkRelease.parse(release().put(field, value), "net.ankio.ledger")
             }.isFailure)
         }
+    }
+
+    @Test fun releaseNotesAreBestEffort() {
+        val parsed = ForkRelease.parse(
+            release().put("notes", JSONArray().put("第一条").put(2).put(" ").put("第二条")),
+            "net.ankio.ledger"
+        )
+        assertEquals(listOf("第一条", "第二条"), parsed.notes)
+
+        // 缺字段、类型不对都不能影响更新本身。
+        assertEquals(emptyList<String>(), ForkRelease.parse(release(), "net.ankio.ledger").notes)
+        assertEquals(emptyList<String>(), ForkRelease.parse(release().put("notes", "纯文本"), "net.ankio.ledger").notes)
+
+        val capped = ForkRelease.parse(
+            release().put("notes", JSONArray().apply { repeat(8) { put("第${it + 1}条") } }),
+            "net.ankio.ledger"
+        )
+        assertEquals(6, capped.notes.size)
     }
 }
