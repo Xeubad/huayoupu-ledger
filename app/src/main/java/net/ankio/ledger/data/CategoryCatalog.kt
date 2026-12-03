@@ -54,8 +54,8 @@ object CategoryCatalog {
      * 筛选同时命中某个一级本身和它的全部二级。
      * 用 substr 而不是 LIKE，避免自定义分类里的 % 和 _ 被当成通配符；参数依次传三遍一级名。
      */
-    fun matchesSql(column: String = "r.category"): String =
-        "($column = ? OR substr($column, 1, length(?) + 1) = ? || '/')"
+    fun matchesSql(column: String = "r.category", path: String = "?"): String =
+        "($column = $path OR substr($column, 1, length($path) + 1) = $path || '/')"
 
     /** 旧库一次性迁移的目标值；null 表示不属于旧内置分类。 */
     fun migrationTarget(direction: Direction?, category: String): String? = when (direction) {

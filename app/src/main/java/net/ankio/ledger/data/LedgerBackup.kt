@@ -13,7 +13,8 @@ data class ValidatedBackup(val records: List<LedgerRecord>, val channels: Map<Ch
     val histories:Map<String,List<RestoredCaptureHistory>> = emptyMap(),
     val reimbursement: JSONObject? = null, val defaultAccountUid:String? = null,
     val channelDefaultAccounts:Map<String,String> = emptyMap(),
-    val transfers:List<AccountTransfer> = emptyList())
+    val transfers:List<AccountTransfer> = emptyList(),
+    val categoryRenames: List<CategoryRename> = emptyList())
 
 object LedgerBackup {
     const val MAX_BYTES = 16 * 1024 * 1024
@@ -55,7 +56,7 @@ object LedgerBackup {
     }
     fun encode(store: LedgerStore, channels: ChannelSettings): String = synchronized(store) {
         val records=store.all()
-        val root=JSONObject(encode(records, channels, store.accounts(), store.customCategories(),store.defaultAccount()?.uid,store.channelDefaultAccounts(),AccountTransfers(store).list()))
+        val root=JSONObject(encode(records, channels, store.accounts(), store.customCategories(),store.defaultAccount()?.uid,store.channelDefaultAccounts(),AccountTransfers(store).list(),store.categoryRenames()))
         val histories=JSONObject()
         val grouped=store.captureHistories()
         var imageBytes=0L
@@ -90,6 +91,7 @@ object LedgerBackup {
         db.beginTransaction()
         try {
             val count=store.mergeRestored(backup.records,backup.accounts,backup.categories,backup.transfers)
+            store.mergeCategoryRenames(backup.categoryRenames)
             if(!hadAccounts) {
                 if(backup.defaultAccountUid!=null)store.setDefaultAccount(backup.defaultAccountUid)
                 backup.channelDefaultAccounts.forEach { (channel,uid)->store.setChannelDefaultAccount(channel,uid) }
@@ -118,7 +120,8 @@ object LedgerBackup {
 
     fun encode(records: List<LedgerRecord>, channels: ChannelSettings,
                accounts: List<LedgerAccount> = emptyList(), categories: List<CustomCategory> = emptyList(), defaultAccountUid:String? = null,
-               channelDefaultAccounts:Map<String,String> = emptyMap(), transfers:List<AccountTransfer> = emptyList()): String {
+               channelDefaultAccounts:Map<String,String> = emptyMap(), transfers:List<AccountTransfer> = emptyList(),
+               categoryRenames: List<CategoryRename> = emptyList()): String {
         validateChannelDefaults(channelDefaultAccounts,accounts)
         val settings = JSONObject()
         ChannelSettings.Channel.entries.forEach { settings.put(it.key, channels.enabled(it)) }
@@ -171,7 +174,13 @@ object LedgerBackup {
         return JSONObject().put("format", "simple-ledger").put("version", 9)
             .put("channels", settings).put("records", array).put("accounts", accountArray)
             .put("customCategories", custom).put("defaultAccountUid",defaultAccountUid?:JSONObject.NULL)
-            .put("channelDefaultAccounts",JSONObject(channelDefaultAccounts)).put("transfers",transferArray).toString(2)
+            .put("channelDefaultAccounts",JSONObject(channelDefaultAccounts)).put("transfers",transferArray)
+            .apply {
+                // 可选字段让旧备份仍可读取，账单本身始终保存原始分类路径。
+                if (categoryRenames.isNotEmpty()) put("categoryNames", JSONArray(categoryRenames.map {
+                    JSONObject().put("direction", it.direction.name).put("path", it.path).put("name", it.name)
+                }))
+            }.toString(2)
     }
 
     private fun validateChannelDefaults(defaults:Map<String,String>,accounts:List<LedgerAccount>) {
@@ -355,6 +364,18 @@ object LedgerBackup {
             }
         }
         val reimbursement=if(root.has("reimbursement"))ReimbursementStore.validateBackup(root.getJSONObject("reimbursement"),records) else null
-        return ValidatedBackup(records, channels, accounts, categories,histories,reimbursement,defaultAccountUid,channelDefaultAccounts,transfers)
+        val renames = if (!root.has("categoryNames")) emptyList() else {
+            val values = root.getJSONArray("categoryNames")
+            require(values.length() <= Direction.entries.sumOf { CategoryCatalog.builtInNames(it).size }) { "备份分类过多" }
+            val seen = mutableSetOf<Pair<Direction, String>>()
+            (0 until values.length()).map { index ->
+                val item = values.getJSONObject(index)
+                CategoryRename(Direction.valueOf(item.getString("direction")), item.getString("path"), item.getString("name")).also {
+                    it.validate()
+                    require(seen.add(it.direction to it.path)) { "备份分类重复" }
+                }
+            }
+        }
+        return ValidatedBackup(records, channels, accounts, categories,histories,reimbursement,defaultAccountUid,channelDefaultAccounts,transfers,renames)
     }
 }

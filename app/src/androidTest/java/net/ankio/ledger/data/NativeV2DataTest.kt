@@ -71,7 +71,7 @@ class NativeV2DataTest {
             db.version = 1
         }
         assertEquals(listOf(original), store.all())
-        assertEquals(16,store.readableDatabase.version)
+        assertEquals(17,store.readableDatabase.version)
         assertTrue(store.accounts().isEmpty())
         assertTrue(store.customCategories().isEmpty())
         store.readableDatabase.rawQuery("SELECT received_at FROM capture_events WHERE event_key = ?",
@@ -103,7 +103,7 @@ class NativeV2DataTest {
         assertEquals(bill, store.get(bill.id))
         assertEquals(account, store.getAccount(account.id))
         assertEquals(listOf(category), store.customCategories())
-        assertEquals(16,store.readableDatabase.version)
+        assertEquals(17,store.readableDatabase.version)
         assertTrue(store.screenshotIds().isEmpty())
     }
 
@@ -143,6 +143,42 @@ class NativeV2DataTest {
         store.deleteAccount(edited.id)
         assertNull(store.getAccount(edited.id))
         assertEquals(listOf(bill.copy(accountUid=null,accountEffect=0)), store.all())
+    }
+
+    @Test fun categoryRenameSurvivesUpgradeAndBackupWithoutRewritingBills() {
+        val direction = Direction.EXPENSE
+        val path = "交通/打车租车"
+        val original = record()
+        val saved = store.saveEdited(original.copy(bill = original.bill.copy(category = path)))
+        // 构造真正缺少新表的 v16 库，确保升级只新增名称表。
+        store.writableDatabase.apply { execSQL("DROP TABLE category_names"); version = 16 }
+        store.close()
+        store = LedgerStore(context, databaseName)
+        assertEquals(saved, store.get(saved.id))
+        store.renameCategory(CategoryRename(direction, "交通", "出行费用"))
+        store.renameCategory(CategoryRename(direction, path, "网约车辆"))
+        expectFailure { store.renameCategory(CategoryRename(direction, "交通", "购物")) }
+        expectFailure { store.addCategory(CustomCategory("网约车辆", direction, "交通")) }
+        assertTrue("默认分类仍使用原路径", "交通" in store.topLevelCategoryNames(direction))
+        assertEquals("出行费用/网约车辆", store.categoryLabel(direction, path))
+        assertEquals(saved, store.get(saved.id))
+        val readView = LedgerReadView(store)
+        for (query in listOf("交通", "出行费用", "网约车辆")) {
+            assertEquals(saved.id, readView.records("2026-10", search = query, direction = direction.name)
+                .getJSONArray("records").getJSONObject(0).getLong("id"))
+        }
+        val backup = LedgerBackup.decode(LedgerBackup.encode(store, channels).byteInputStream())
+        val otherName = "$databaseName-restored"
+        try {
+            LedgerStore(context, otherName).use { restored ->
+                assertEquals(1, LedgerBackup.restore(restored, backup))
+                assertEquals(path, restored.all().single().bill.category)
+                assertEquals("出行费用/网约车辆", restored.categoryLabel(direction, path))
+                restored.renameCategory(CategoryRename(direction, "交通", "本机出行"))
+                assertEquals(0, LedgerBackup.restore(restored, backup))
+                assertEquals("本机出行/网约车辆", restored.categoryLabel(direction, path))
+            }
+        } finally { context.deleteDatabase(otherName) }
     }
 
     @Test fun versionTwoBackupRoundTripsEveryEntityAndRepeatedMergeKeepsLocalEdits() {

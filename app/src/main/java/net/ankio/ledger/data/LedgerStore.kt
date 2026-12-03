@@ -42,7 +42,7 @@ sealed class IngestResult {
 
 data class DeletedRecord(val id:Long,val expiresAt:Long)
 
-class LedgerStore(context: Context, private val name: String = "ledger.db", private val screenshots: ScreenshotStore = ScreenshotStore.get(context)) : SQLiteOpenHelper(context, name, null, 16) {
+class LedgerStore(context: Context, private val name: String = "ledger.db", private val screenshots: ScreenshotStore = ScreenshotStore.get(context)) : SQLiteOpenHelper(context, name, null, 17) {
     internal val reimbursementContext: Context = context.applicationContext
     private val appContext: Context = context.applicationContext
     internal val reimbursementDirectory = java.io.File(context.filesDir, "reimbursement-originals/" + UUID.nameUUIDFromBytes(name.toByteArray()).toString())
@@ -88,10 +88,11 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         AccountPostings.create(db)
         AccountTransfers.createSchema(db)
         createShareProviderColumn(db)
+        CategoryNames.create(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..15 && newVersion==16) { "Unsupported database migration $oldVersion → $newVersion" }
+        check(oldVersion in 1..16 && newVersion==17) { "Unsupported database migration $oldVersion → $newVersion" }
         if(oldVersion<13)upgradeLegacy(db,oldVersion,13)
         if(oldVersion<14) {
             AccountPostings.create(db)
@@ -100,6 +101,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         createShareProviderColumn(db)
         // 两级分类：先备份旧分类文本，再挂 parent 列并迁移旧内置值。
         if(oldVersion<16)migrateCategories(db)
+        CategoryNames.create(db)
     }
 
     /**
@@ -1303,6 +1305,30 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         } finally { db.endTransaction() }
     }
 
+    internal fun categoryRenames() = CategoryNames.read(readableDatabase)
+
+    internal fun categoryLabel(direction: Direction?, path: String): String =
+        if (direction == null) path else CategoryNames.labels(categoryRenames(), direction, path)
+
+    @Synchronized internal fun renameCategory(rename: CategoryRename) {
+        rename.validate()
+        require(CategoryNames.nameAvailable(rename, categoryRenames(), customCategories())) { "同级分类已使用这个名称" }
+        CategoryNames.set(writableDatabase, rename)
+    }
+
+    internal fun mergeCategoryRenames(incoming: List<CategoryRename>) {
+        val local = categoryRenames().toMutableList()
+        val custom = customCategories()
+        // 合并备份时，本机改名和已用名称优先，避免覆盖用户在本机的修改。
+        for (rename in incoming) {
+            if (local.none { it.direction == rename.direction && it.path == rename.path } &&
+                CategoryNames.nameAvailable(rename, local, custom)) {
+                CategoryNames.set(writableDatabase, rename)
+                local += rename
+            }
+        }
+    }
+
     fun categoryNames(direction: Direction): List<String> {
         val builtIn = CategoryCatalog.builtInNames(direction)
         // 自定义一级存自身名称，自定义二级存“一级/二级”，与 records.category 的约定一致。
@@ -1353,10 +1379,12 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             require(CategoryCatalog.isTopLevel(category.direction, category.parent) || category.parent in customParents) {
                 "上级分类不存在"
             }
-            require(category.name !in CategoryCatalog.childNames(category.direction, category.parent)) {
-                "分类已存在"
-            }
         }
+        val siblings = if (category.parent == null) CategoryCatalog.topLevelNames(category.direction)
+            else CategoryCatalog.childNames(category.direction, category.parent)
+        require(category.name !in siblings && categoryRenames().none {
+            it.direction == category.direction && it.path.substringBeforeLast('/', "") == category.parent.orEmpty() && it.name == category.name
+        }) { "同级分类已使用这个名称" }
         return writableDatabase.insertWithOnConflict("custom_categories", null, categoryValues(category),
             SQLiteDatabase.CONFLICT_IGNORE) != -1L
     }
