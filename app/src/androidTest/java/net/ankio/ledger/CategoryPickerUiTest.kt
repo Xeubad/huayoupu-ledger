@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import net.ankio.ledger.data.CategoryIcons
 import net.ankio.ledger.ui.MainActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -141,6 +142,25 @@ class CategoryPickerUiTest {
             }
         } finally {
             app.store.delete(review.id);app.store.delete(posted.id);app.changed()
+        }
+    }
+
+    @Test fun everyIconChoiceRendersInThePicker() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val web = WebUiProbe(scenario)
+            web.ready()
+            web.run("go('settings');document.getElementById('category-management-entry').click()")
+            web.await("document.getElementById('category-manager')")
+            web.run("document.querySelector('[data-category-edit=餐饮]').click()")
+            web.await("document.getElementById('category-editor') && document.querySelectorAll('[data-icon-choice]').length>1")
+            // 候选数量与数据层一致，且每个图标都能从打包字体渲染出字形，防止只加数据忘了字体。
+            assertTrue(web.value("""
+                (()=>{const buttons=Array.from(document.querySelectorAll('[data-icon-choice]'));
+                return buttons.length===${CategoryIcons.choices.size + 1} && buttons.every(b=>{
+                const icon=b.querySelector('i'),content=icon&&getComputedStyle(icon,'::before').content;
+                return !!content&&content!=='none'&&content!=='normal'&&content!=='""';
+                })})()
+            """.trimIndent()) == "true")
         }
     }
 
