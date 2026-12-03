@@ -46,7 +46,8 @@
 .asst-count{font-size:12px;color:#8b93a6}
 .asst-detail{align-self:flex-start;padding:6px 11px;border-radius:11px;background:#eef2f8;color:#33405a;font-size:12px}
 .asst-composer{display:flex;gap:8px;align-items:flex-end;padding:10px 2px}
-.asst-composer.sticky{position:sticky;bottom:88px;background:linear-gradient(180deg,#f4f7fb00,#f4f7fb 30%);z-index:3}
+/* 吸底时用不透明底色，避免卡片文字从输入栏后面透出来。 */
+.asst-composer.sticky{position:sticky;bottom:88px;background:#f4f7fb;box-shadow:0 -14px 18px -14px #1b243430;z-index:3}
 .asst-composer textarea{flex:1;resize:none;max-height:120px;padding:11px 14px;border-radius:16px;border:1px solid #dde3ee;background:#fff;font-size:14px;line-height:1.5}
 .asst-composer .primary{padding:11px 18px;border-radius:14px;background:#16866c;color:#fff;font-weight:600}
 .asst-composer button:not(.primary){padding:11px 18px;border-radius:14px;background:#f2d7d3;color:#a33b2c;font-weight:600}
