@@ -30,7 +30,13 @@ class VisionAiShotProbe {
             println("GO=" + web.text("(()=>{try{go('settings');return 'ok:'+page}catch(e){return 'ERR:'+e.message}})()"))
             web.await("document.querySelector('#settings').classList.contains('mobile-active')", 10_000)
             web.await("visionAi && visionAi.enabled===true")
-            web.run("document.querySelector('.vision-ai-settings').scrollIntoView({block:'center'})")
+            // 缩小页面并把 AI 视觉识别卡片滚到可视区顶部，避免被下方卡片遮挡。
+            web.run("document.body.style.zoom='0.65'")
+            web.run(
+                "(()=>{const s=document.querySelector('#settings');" +
+                    "const t=document.querySelector('.vision-ai-settings');" +
+                    "s.scrollTop += t.getBoundingClientRect().top - 120})()"
+            )
             SystemClock.sleep(800)
             // 用 shell 权限直接截图到公共目录，避免测试结束卸载 APK 后取不到。
             instrumentation.uiAutomation.executeShellCommand(
