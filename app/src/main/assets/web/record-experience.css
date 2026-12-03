@@ -88,5 +88,3 @@
 .no-flex-gap .reference-record .actions>*+*{margin-left:0}
 @media(max-width:370px){.reference-record .reference-field>span,.reference-record #bill-reimbursement-editor>span{font-size:14px;gap:12px}.reference-record .record-select-surface{gap:5px;padding:5px 7px;font-size:12px}.reference-record .reference-field #time-label{font-size:13px}.reference-record .amount-field{--record-amount-size:42px}.reference-record #record-original{font-size:11px}.no-flex-gap .reference-record .reference-field>span>.record-line-icon,.no-flex-gap .reference-record #bill-reimbursement-editor>span>.record-line-icon{margin-right:12px}}
 @media(prefers-reduced-motion:reduce){.reference-switch:after{transition:none}}
-
-.reference-record #share-provider{width:45%;min-width:0;min-height:44px;border:1px solid #dbe5eb;border-radius:12px;padding:6px 8px;background:var(--paper,#fff);color:inherit;font:inherit;font-size:14px}

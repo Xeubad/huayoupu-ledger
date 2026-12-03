@@ -248,8 +248,6 @@ class LedgerWebBridge(private val activity: MainActivity) {
             .put("tags",JSONArray(BillTags.encode(record.tags))).put("note",record.note).put("amountCents",record.bill.amountCents?:JSONObject.NULL).put("direction",record.bill.direction?.name?:JSONObject.NULL)
             .put("occurredAt",record.bill.occurredAt).put("state",record.state.name).put("source",record.capture.source.name)
             .put("paymentProvider",paymentProvider(record.capture)?:JSONObject.NULL)
-            .put("userProvider",record.userProvider?:JSONObject.NULL)
-            .put("sharedImage",record.capture.source==Source.IMAGE && record.capture.origin=="share")
             .put("refund",record.bill.refund?.let { JSONObject().put("provider",it.provider).put("originalAmountCents",it.originalAmountCents).put("refundedCents",it.refundedCents).put("mode",it.mode).put("refundId",it.refundId?:JSONObject.NULL) }?:JSONObject.NULL))
             .put("rawText",record.capture.text).put("history",JSONArray().apply {
             app.store.captureHistory(id).forEach { item ->
@@ -386,15 +384,8 @@ class LedgerWebBridge(private val activity: MainActivity) {
                     capture = Capture(Source.MANUAL, "manual", "", now),
                     bill = ParsedBill(null, null, "", "其他", now, null, true, ""),
                     state = RecordState.POSTED)
-                val userProvider = if (input.has("userProvider")) {
-                    checkInput(base.capture.source==Source.IMAGE && base.capture.origin=="share" &&
-                        base.state==RecordState.REVIEW && refund==null,"只能在分享截图的确认页设置支付渠道")
-                    string(input,"userProvider",7).also {
-                        checkInput(it in setOf("","wechat","alipay"),"请选择有效的支付渠道")
-                    }.ifEmpty { null }
-                } else base.userProvider
+                // 旧渠道标注仅随记录兼容保留，账户选择统一交给既有 accountUid 链路。
                 val saved = app.store.saveEdited(base.copy(
-                    userProvider = userProvider,
                     bill = base.bill.copy(amountCents = cents, direction = direction,
                         merchant = merchant, category = category, occurredAt = occurredAt,
                         reliable = true, reason = "", timeExplicit = if(original!=null && occurredAt==base.bill.occurredAt)base.bill.timeExplicit else true),

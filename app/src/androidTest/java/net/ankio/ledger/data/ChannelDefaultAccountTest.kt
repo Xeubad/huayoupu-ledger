@@ -29,6 +29,29 @@ class ChannelDefaultAccountTest {
     private fun decode(json:String)=LedgerBackup.decode(json.byteInputStream())
     private fun reject(block:()->Unit) { assertTrue("Expected rejection",runCatching(block).isFailure) }
 
+    @Test fun legacyShareProviderSurvivesRestoreAndDoesNotRouteAccounts()=withStore { store,context,_ ->
+        val global=store.saveAccount(LedgerAccount(name="合成通用账户",amountCents=10000))
+        val alipay=store.saveAccount(LedgerAccount(name="合成支付宝默认账户",amountCents=10000))
+        store.setDefaultAccount(global.uid)
+        store.setChannelDefaultAccount("alipay",alipay.uid)
+        val channels=ChannelSettings(context)
+        val legacy=bill("share",Source.IMAGE).copy(state=RecordState.REVIEW,userProvider="alipay")
+        val cleared=bill("share",Source.IMAGE,time=at+60_000).copy(state=RecordState.REVIEW)
+        val backup=decode(LedgerBackup.encode(listOf(legacy,cleared),channels))
+        assertEquals(2,LedgerBackup.restore(store,backup))
+        assertEquals(0,LedgerBackup.restore(store,backup))
+        val restored=store.all().associateBy { it.uid }
+        val posted=store.saveEdited(restored.getValue(legacy.uid).copy(userProvider="wechat"))
+        assertEquals("alipay",posted.userProvider)
+        assertEquals(global.uid,posted.accountUid)
+        val explicitNone=store.saveEdited(restored.getValue(cleared.uid),accountSelectionSpecified=true)
+        assertNull(store.saveEdited(explicitNone.copy(note="合成重开编辑")).accountUid)
+        assertEquals(9300L,store.getAccount(global.id)!!.amountCents)
+        assertEquals(10000L,store.getAccount(alipay.id)!!.amountCents)
+        val exported=LedgerBackup.encode(listOf(posted),channels,store.accounts())
+        assertEquals("alipay",decode(exported).records.single().userProvider)
+    }
+
     @Test fun exactAppOriginUsesAnyChosenAccountAndUnknownManualImageUseGlobal()=withStore { store,_,_ ->
         val historical=store.saveEdited(bill())
         assertEquals(RecordState.POSTED,historical.state);assertNull(historical.accountUid);assertEquals(0L,historical.accountEffect)
@@ -150,7 +173,7 @@ class ChannelDefaultAccountTest {
         source.setDefaultAccount(global.uid);source.setChannelDefaultAccount("wechat",bank.uid);source.setChannelDefaultAccount("alipay",global.uid)
         source.saveEdited(bill())
         val encoded=LedgerBackup.encode(source,ChannelSettings(context));val backup=decode(encoded)
-        assertEquals(8,JSONObject(encoded).getInt("version"));assertEquals(source.channelDefaultAccounts(),backup.channelDefaultAccounts)
+        assertEquals(9,JSONObject(encoded).getInt("version"));assertEquals(source.channelDefaultAccounts(),backup.channelDefaultAccounts)
         withStore { target,_,_ ->
             assertEquals(1,LedgerBackup.restore(target,backup));assertEquals(0,LedgerBackup.restore(target,backup))
             assertEquals(source.channelDefaultAccounts(),target.channelDefaultAccounts());assertEquals(global.uid,target.defaultAccount()!!.uid)

@@ -24,14 +24,14 @@ const AccountExperience=(()=>{
   if(detail&&page==='account-detail')renderDetail(false);
  }
  function choose(title,current,onChoose,allowNone=true,noneLabel='不关联账户'){
-  showSheet(title,`${allowNone?`<button class="account-choice" data-account-uid="">${icon('ban')}<span>${noneLabel}</span>${!current?icon('check'):''}</button>`:''}<div class="account-picker">${orderedAccounts().map(a=>`<button class="account-choice ${a.uid===current?'selected':''}" data-account-uid="${a.uid}" aria-label="${escapeText(a.name)}，余额${money(a.amountCents)}">${symbol(a)}<span><b>${escapeText(a.name)}</b><small>${fmt(a.amountCents)}</small></span>${a.uid===current?icon('check'):''}</button>`).join('')||'<p class="sheet-copy">请先在资产页添加账户。</p>'}</div>`);
+  showSheet(title,`${allowNone?`<button class="account-choice" data-account-uid="">${icon('ban')}<span>${noneLabel}</span>${current===null?icon('check'):''}</button>`:''}<div class="account-picker">${orderedAccounts().map(a=>`<button class="account-choice ${a.uid===current?'selected':''}" data-account-uid="${a.uid}" aria-label="${escapeText(a.name)}，余额${money(a.amountCents)}">${symbol(a)}<span><b>${escapeText(a.name)}</b><small>${fmt(a.amountCents)}</small></span>${a.uid===current?icon('check'):''}</button>`).join('')||'<p class="sheet-copy">请先在资产页添加账户。</p>'}</div>`);
   $('sheet').classList.add('account-picker-sheet');
   UiScroll.mount(document.querySelector('.account-picker'),5);
   $('sheet-content').querySelectorAll('[data-account-uid]').forEach(b=>b.onclick=()=>{try{onChoose(b.dataset.accountUid||null);closeSheet();}catch(error){notify(error.message)}});
  }
  function choosePreference(channel){
   const key={common:'isDefault',wechat:'isWechatDefault',alipay:'isAlipayDefault'}[channel];
-  choose(`${{common:'通用',wechat:'微信',alipay:'支付宝'}[channel]}默认账户`,accounts.find(a=>a[key])?.uid,uid=>{
+  choose(`${{common:'通用',wechat:'微信',alipay:'支付宝'}[channel]}默认账户`,accounts.find(a=>a[key])?.uid??null,uid=>{
    if(!native)throw Error('请在 Android 应用中设置账户');parse(native.setAccountPreference(channel,uid||''));refresh();assets();
   },channel!=='common','跟随通用默认');
  }

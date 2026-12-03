@@ -677,10 +677,8 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         }
         require(amount <= Money.MAX_CENTS) { "金额过大" }
         require(record.bill.direction != null) { "请选择收入或支出" }
-        require(record.userProvider==null || record.userProvider in setOf("wechat","alipay") &&
-            record.capture.source==Source.IMAGE && record.capture.origin=="share") { "支付渠道无效" }
-        // 仅在确认普通分享草稿时接受渠道标注，后续编辑保留原选择。
-        val userProvider=if(previous?.state==RecordState.REVIEW && previous.bill.refund==null) record.userProvider else previous?.userProvider
+        // 旧渠道标注只读兼容，确认与编辑均不得创建或修改它，也不参与账户路由。
+        val userProvider=previous?.userProvider
         // Category/note edits must not erase the native success-page provenance used by later details.
         val provenance=previous?.takeIf { isAutomaticPayment(it) && it.bill.amountCents==record.bill.amountCents &&
             it.bill.direction==record.bill.direction && it.bill.merchant==record.bill.merchant &&

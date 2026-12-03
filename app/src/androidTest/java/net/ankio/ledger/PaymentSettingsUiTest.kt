@@ -22,7 +22,13 @@ class PaymentSettingsUiTest {
             app.channels.setAutomaticEnabled(false)
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val web=WebUiProbe(scenario);web.ready();web.run("go('settings')")
-                web.await("document.querySelectorAll('[data-payment-app]').length===2 && document.querySelectorAll('.account-preferences>button').length===3 && !document.querySelector('#screenshot-storage') && !document.querySelector('#automatic-toggle')")
+                web.await("document.querySelectorAll('[data-payment-app]').length===2")
+                // 逐项锁定基线入口，避免遗漏入口时仅凭按钮总数通过。
+                assertEquals("bill-report-entry,backup,privacy-banner", web.text("""
+                    [...document.querySelectorAll('.account-preferences>button')]
+                        .map(button => button.id || button.className).join(',')
+                """.trimIndent()))
+                assertEquals("true", web.value("!document.querySelector('#screenshot-storage') && !document.querySelector('#automatic-toggle')"))
                 web.await("[...document.querySelectorAll('[data-payment-app]')].every(e=>e.getAttribute('aria-checked')==='false') && document.querySelectorAll('#settings .steps .step').length===3")
                 web.run("document.querySelector('#backup').click()")
                 web.await("document.querySelector('#export-backup') && document.querySelector('#restore-backup')")

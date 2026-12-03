@@ -11,6 +11,8 @@ const RecordExperience=(()=>{
  function showSupplement(){closeSheet(false);showSheet('标签与更多信息','<div id="record-more"></div>');const node=$('record-supplement');supplementHome=document.createComment('record-supplement-home');node.before(supplementHome);$('record-more').append(node);node.hidden=false;node.open=true}
  function defaultAccount(){return accounts.find(a=>a.isDefault)}
  function accountLabel(uid){return accounts.find(a=>a.uid===uid)?.name||'未关联账户'}
+ // 待确认时省略账户才走默认路由；明确选过「不关联」则保留空值。
+ function usesDefaultOnSave(){return draft.state==='REVIEW'&&!draft.refund&&!draft.accountUid&&!draft.accountSelectionSpecified&&accounts.length>0}
  function manualFields(reset=false){
   if(reset)manual={accountUid:defaultAccount()?.uid||null,accountSpecified:true,occurredAt:Date.now()};
   if(!$('manual-account'))return;
@@ -48,9 +50,9 @@ const RecordExperience=(()=>{
    const time=document.createElement('div');time.className='reference-field';time.innerHTML=`<span>${line('clock')}交易时间</span>`;move($('time-label'),time);move($('occurred-at'),time);
    const note=document.querySelector('#import .note-row');
    const reimbursement=$('bill-reimbursement-editor');
-   fields.append(account,category);move($('share-provider-field'),fields);fields.append(time);move(reimbursement,fields);move(note,fields);
+   fields.append(account,category,time);move(reimbursement,fields);move(note,fields);
    document.querySelector('#import .confirm-card').after(fields);
-   $('record-account').onclick=()=>AccountExperience.choose($('direction').dataset.value==='INCOME'?'选择存入账户':'选择支出账户',draft.accountUid,uid=>{draft.accountUid=uid;draft.accountSelectionSpecified=true;render();remember()});
+   $('record-account').onclick=()=>AccountExperience.choose($('direction').dataset.value==='INCOME'?'选择存入账户':'选择支出账户',usesDefaultOnSave()?undefined:draft.accountUid??null,uid=>{draft.accountUid=uid;draft.accountSelectionSpecified=true;render();remember()});
    const toggle=document.createElement('button');toggle.id='record-reimbursement-switch';toggle.type='button';toggle.className='reference-switch';toggle.setAttribute('role','switch');toggle.setAttribute('aria-label','标记为待报销');toggle.onclick=()=>{const yes=$('reimbursement-yes').getAttribute('aria-pressed')!=='true';document.querySelectorAll('#bill-reimbursement-editor [data-reimbursement]').forEach(b=>b.setAttribute('aria-pressed',String((b.dataset.reimbursement==='true')===yes)));render();remember()};reimbursement.append(toggle);
    const advanced=document.createElement('details');advanced.id='record-supplement';advanced.hidden=true;advanced.innerHTML='<summary>标签与更多信息</summary>';
    [$('bill-labels-editor'),$('review-reason'),$('refund-match'),$('original-message'),editor.querySelector('.editor-tools')].forEach(node=>move(node,advanced));
@@ -63,7 +65,8 @@ const RecordExperience=(()=>{
   const income=$('direction').dataset.value==='INCOME',isDefault=a&&(a.isDefault||a.isWechatDefault&&draft.paymentProvider==='wechat'||a.isAlipayDefault&&draft.paymentProvider==='alipay');
   $('record-attachment').hidden=income;
   const symbol=a?.kind==='wechat'?'<i class="fa-brands fa-weixin record-wechat" aria-hidden="true"></i>':a?AccountExperience.symbol(a):line('card');
-  $('record-account').innerHTML='<span class="record-select-surface">'+symbol+`<span class="record-select-value">${escapeText(accountLabel(draft.accountUid))}${isDefault?' (默认)':''}</span>`+line('down')+'</span>';$('record-account').disabled=working;
+  const accountText=usesDefaultOnSave()?'保存时使用默认账户':accountLabel(draft.accountUid)+(isDefault?' (默认)':'');
+  $('record-account').innerHTML='<span class="record-select-surface">'+symbol+`<span class="record-select-value">${escapeText(accountText)}</span>`+line('down')+'</span>';$('record-account').disabled=working;
   const categoryValue=$('category').textContent,categoryIcon=iconForCategory(categoryValue);$('category').innerHTML='<span class="record-select-surface">'+(categoryIcon?icon(categoryIcon):line('bolt'))+`<span class="record-select-value">${escapeText(categoryValue)}</span>`+line('down')+'</span>';
   $('record-account-label').textContent=income?'存入账户':'支出账户';
   $('record-reimbursement-switch').setAttribute('aria-checked',$('reimbursement-yes').getAttribute('aria-pressed'));$('record-reimbursement-switch').disabled=working;

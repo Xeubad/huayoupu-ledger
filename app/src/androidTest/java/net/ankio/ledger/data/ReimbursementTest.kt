@@ -90,7 +90,7 @@ class ReimbursementTest {
         val item=record(System.currentTimeMillis()).copy(tags=listOf("项目A","报销材料"),requiresReimbursement=true)
         val backup=LedgerBackup.encode(listOf(item),ChannelSettings(context))
         fun decode(value:JSONObject)=LedgerBackup.decode(ByteArrayInputStream(value.toString().toByteArray())).records.single()
-        val current=JSONObject(backup);assertEquals(8,current.getInt("version"))
+        val current=JSONObject(backup);assertEquals(9,current.getInt("version"))
         assertEquals(item,decode(current))
         val notRequired=JSONObject(backup);notRequired.getJSONArray("records").getJSONObject(0).put("requiresReimbursement",false)
         assertFalse(decode(notRequired).requiresReimbursement)

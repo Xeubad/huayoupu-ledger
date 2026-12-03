@@ -231,7 +231,7 @@ class AccountsReferenceDataTest {
         source.saveEdited(bill(amount=200),a.uid,true)
         val saved=AccountTransfers(source).save(AccountTransfer(fromUid=a.uid,toUid=b.uid,amountCents=1000,occurredAt=at+1,note="保留 \\\"\n备注"))
         val json=LedgerBackup.encode(source,ChannelSettings(context))
-        assertEquals(8,JSONObject(json).getInt("version"))
+        assertEquals(9,JSONObject(json).getInt("version"))
         val portable=LedgerBackup.decode(json.byteInputStream())
         assertEquals(listOf(saved),portable.transfers);assertFalse(portable.accounts.single { it.uid==b.uid }.includedInAssets)
         val zip=ByteArrayOutputStream().also { LedgerArchive.write(source,ChannelSettings(context),it) }.toByteArray()
