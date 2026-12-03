@@ -47,9 +47,8 @@ class CaptureProcessor(private val app: LedgerApp, private val client: OcrClient
                 app.tasks.diagnose(taskId,"stage","duplicate_before_model")
                 app.changed();return IngestResult.DuplicateSkipped
             }
-            taskId?.let { app.tasks.diagnose(it,"stage","local_recognition") }
+            taskId?.let { app.tasks.diagnose(it,"stage","local_recognition");app.tasks.diagnose(it,"engine","local") }
             val recognized = recognize(guard)
-            taskId?.let { app.tasks.diagnose(it,"engine",recognized.engine) }
             currentCoroutineContext().ensureActive()
             beforeAccept()
             if(!guard())throw CancellationException("识别已停止")
