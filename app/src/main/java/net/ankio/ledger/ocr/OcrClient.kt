@@ -92,11 +92,11 @@ class OcrClient(
         val memoryHit = automaticDecision?.source.let { it == CategoryResolver.MEMORY || it == CategoryResolver.HISTORY }
         val automaticCloud = automatic && !memoryHit && visionSettings.allowsAutomaticCategory(origin)
         if (!cloudAllowed && !automaticCloud) {
-            // 记忆/历史命中时直接采用决策分类，不再调用模型。
-            return if (memoryHit && local.bill != null) local.copy(
-                bill = local.bill?.copy(category = automaticDecision!!.category),
-                categorySource = automaticDecision!!.source,
-            ) else local
+            // 云端不可用时仍应用本地记忆/历史，关闭 AI 也能按商户档案归类；未命中则保留本地规则结果。
+            val decision = categoryDecision(local.bill, null)
+            return if (local.bill != null && decision != null && decision.source != CategoryResolver.FALLBACK)
+                local.copy(bill = local.bill.copy(category = decision.category), categorySource = decision.source)
+            else local
         }
         val key = apiKey ?: return local
         return try {
