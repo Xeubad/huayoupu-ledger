@@ -6,6 +6,7 @@ import net.ankio.ledger.core.Direction
 import net.ankio.ledger.core.ParsedBill
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -46,6 +47,39 @@ class VisionAiRecognitionTest {
         assertTrue(settings.allows("image"))
         assertTrue(settings.allows("shake:com.tencent.mm"))
         assertFalse(settings.allows("payment_auto:com.tencent.mm"))
+    }
+
+    @Test
+    fun manualSharePrefersVisionOverLocalSkip() = runBlocking {
+        settings.save(true, true, "custom", "https://example.invalid/v1", "model", 0, "key")
+        // 本地把订单页判成非账单，手动分享仍应先问模型。
+        val backend = RecognitionBackend { _, _, _, _, _, _ ->
+            RecognitionResult("页面文字", null, engine = "local", skipReason = "不是支付页面")
+        }
+        val vision = VisionAiClient(VisionAiTransport { _, _, _ ->
+            """{"choices":[{"message":{"content":"{\"is_bill\":true,\"amount\":\"16.58\",\"direction\":\"expense\",\"merchant\":\"朴大叔拌饭\",\"occurred_at\":\"13:25\"}"}}]}"""
+        })
+        val result = OcrClient(context, backend, vision, settings)
+            .recognizePrepared(byteArrayOf(1, 2, 3), origin = "share")
+        assertEquals("vision_ai", result.engine)
+        assertEquals(1658L, result.bill?.amountCents)
+        assertNull(result.skipReason)
+    }
+
+    @Test
+    fun automaticPathNeverCallsVision() = runBlocking {
+        settings.save(true, true, "custom", "https://example.invalid/v1", "model", 0, "key")
+        var calls = 0
+        val localBill = ParsedBill(1234L, Direction.EXPENSE, "本地商户", "其他", 1_800_000_000_000L, null, true, "")
+        val backend = RecognitionBackend { _, _, _, _, _, _ -> RecognitionResult("本地原文", localBill, engine = "local") }
+        val vision = VisionAiClient(VisionAiTransport { _, _, _ ->
+            calls++
+            """{"choices":[]}"""
+        })
+        val result = OcrClient(context, backend, vision, settings)
+            .recognizePrepared(byteArrayOf(1, 2, 3), origin = "payment_auto:com.tencent.mm")
+        assertEquals(0, calls)
+        assertEquals("local", result.engine)
     }
 
     @Test

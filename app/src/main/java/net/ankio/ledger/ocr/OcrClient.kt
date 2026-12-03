@@ -30,13 +30,36 @@ class OcrClient(
         expenseOnly: Boolean = false,
         origin: String = "",
     ): RecognitionResult {
+        val config = visionSettings.config()
+        val apiKey = visionSettings.apiKey()
+        val cloudAllowed = !expenseOnly && livePaymentAt == null && visionSettings.allows(origin)
+        // 手动导入和分享优先交给模型判断：本地规则面向支付成功页，容易把外卖、网购等订单页误判为非账单。
+        val visionFirst = cloudAllowed && apiKey != null && (origin == "share" || origin == "image")
+        if (visionFirst) {
+            var visionError: Exception? = null
+            val bill = try {
+                vision.recognize(image, config, apiKey!!, System.currentTimeMillis())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                visionError = error
+                null
+            }
+            // 模型失败或判定不是账单时仍跑本地，保证有回退结果和商户图标定位。
+            val local = backend.recognize(image, onPrepared, stillAllowed, livePaymentAt, expenseOnly, origin)
+            if (bill == null) {
+                return fallback(local, visionError?.let { (it as? RecognitionException)?.userMessage ?: "视觉 AI 不可用，已回退本地识别" }
+                    ?: "模型判断不是账单")
+            }
+            if (!stillAllowed()) throw CancellationException("识别已停止")
+            return merge(local, bill)
+        }
         val local = backend.recognize(image, onPrepared, stillAllowed, livePaymentAt, expenseOnly, origin)
         // 自动记账、实时成功页和已判定跳过的页面永不走云端。
-        if (expenseOnly || livePaymentAt != null || local.skipReason != null || !visionSettings.allows(origin)) return local
-        val config = visionSettings.config()
-        val apiKey = visionSettings.apiKey() ?: return local
+        if (!cloudAllowed || local.skipReason != null) return local
+        val key = apiKey ?: return local
         return try {
-            val bill = vision.recognize(image, config, apiKey, System.currentTimeMillis())
+            val bill = vision.recognize(image, config, key, System.currentTimeMillis())
                 ?: return fallback(local, "模型判断不是账单")
             if (!stillAllowed()) throw CancellationException("识别已停止")
             merge(local, bill)
@@ -102,7 +125,8 @@ class OcrClient(
             merchantIcon = if (iconMatches) local.merchantIcon else null,
             iconStatus = if (iconMatches) local.iconStatus else "not_located",
             iconDetails = listOf("engine=vision_ai", local.iconDetails).filter { it.isNotBlank() }.joinToString("; "),
-            skipReason = local.skipReason,
+            // 模型给出可靠账单时忽略本地「不像账单」的判定，否则分享订单页仍会被跳过。
+            skipReason = if (reliable) null else local.skipReason,
             engine = "vision_ai",
         )
     }
