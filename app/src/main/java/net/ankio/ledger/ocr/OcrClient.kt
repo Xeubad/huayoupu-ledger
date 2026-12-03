@@ -113,8 +113,8 @@ class OcrClient(
         }
     }
 
-    private fun categoryHint(bill: ParsedBill?): CategoryMemory.Suggestion =
-        bill?.let { categoryMemory.suggest(it.merchant, it.direction ?: Direction.EXPENSE) }
+    private fun categoryHint(bill: ParsedBill?, merchant: String = bill?.merchant.orEmpty()): CategoryMemory.Suggestion =
+        bill?.let { categoryMemory.suggest(merchant, it.direction ?: Direction.EXPENSE) }
             ?: CategoryMemory.Suggestion(null, emptyMap(), emptyList())
 
     /** 方向未知时合并收支两套档案去重，最多 5 条。 */
@@ -124,9 +124,14 @@ class OcrClient(
             .distinctBy { it.merchant }.take(5)
 
     /** 商户记忆或历史统计已能给出结论时，自动路径不再调用模型。 */
-    private fun categoryDecision(bill: ParsedBill?, aiSuggestion: String?): CategoryResolver.Decision? {
+    private fun categoryDecision(bill: ParsedBill?, aiSuggestion: String?, modelMerchant: String? = null): CategoryResolver.Decision? {
         bill ?: return null
-        val hint = categoryHint(bill)
+        // 先按本地识别的商户查档案；本地 OCR 常把支付应用名（微信支付、美团支付）当成商户，
+        // 这类名字查不到档案时，再用模型给出的商户名查一次，避免记忆永远命中不了。
+        var hint = categoryHint(bill, bill.merchant)
+        if (hint.memory == null && !modelMerchant.isNullOrBlank() && modelMerchant != bill.merchant) {
+            hint = categoryHint(bill, modelMerchant)
+        }
         return CategoryResolver.resolve(
             bill.direction ?: Direction.EXPENSE, hint.memory, hint.history, aiSuggestion, bill.category,
             hint.categories.toSet(),
@@ -169,7 +174,7 @@ class OcrClient(
             if (amountMismatch) add("金额与本地识别不一致")
         }.joinToString("；")
         // 分类按 记忆 > 历史 > AI > 本地规则 决策，模型建议必须能在本地分类树中找到。
-        val decision = categoryDecision(localBill, bill.category) ?: CategoryResolver.Decision(
+        val decision = categoryDecision(localBill, bill.category, bill.merchant) ?: CategoryResolver.Decision(
             localBill?.category ?: "其他",
             CategoryResolver.FALLBACK,
         )
