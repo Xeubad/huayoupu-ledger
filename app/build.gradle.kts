@@ -1,6 +1,13 @@
 import org.gradle.api.tasks.PathSensitivity
 
-plugins { id("com.android.application"); kotlin("android") }
+plugins { id("com.android.application") }
+
+kotlin {
+    compilerOptions {
+        // AGP 9 内置 Kotlin 用 compilerOptions 取代 android.kotlinOptions。
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21
+    }
+}
 
 val forkRelease = providers.gradleProperty("ledgerFork").orNull == "true"
 val ledgerAbi = providers.gradleProperty("ledgerAbi").getOrElse("arm64-v8a")
@@ -31,7 +38,7 @@ fun releaseNotesLiteral(version: String): String {
 }
 
 val webProtectionDirectory = rootProject.layout.projectDirectory.dir("tools/web-protection")
-val installReleaseWebTools by tasks.registering(Exec::class) {
+val installReleaseWebTools = tasks.register<Exec>("installReleaseWebTools") {
     description = "Installs the locked, build-time-only JavaScript protection tool."
     inputs.files(webProtectionDirectory.file("package.json"), webProtectionDirectory.file("package-lock.json"))
     outputs.dir(webProtectionDirectory.dir("node_modules"))
@@ -43,40 +50,10 @@ val installReleaseWebTools by tasks.registering(Exec::class) {
     }
 }
 
-abstract class PrepareLedgerAssets : DefaultTask() {
-    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val sourceAssets: DirectoryProperty
-    @get:Internal
-    abstract val protectionTools: DirectoryProperty
-    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val protectionSources: ConfigurableFileCollection
-    @get:Input abstract val protectJavaScript: Property<Boolean>
-    @get:Input abstract val targetAbi: Property<String>
-    @get:Input abstract val runtimeCoordinates: ListProperty<String>
-    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val v6Inputs: ConfigurableFileCollection
-    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
-
-    @TaskAction fun prepare() {
-        project.exec {
-            commandLine("node", protectionTools.file("prepare-assets.cjs").get().asFile.absolutePath,
-                sourceAssets.get().asFile.absolutePath, outputDirectory.get().asFile.absolutePath,
-                if (protectJavaScript.get()) "release" else "debug")
-        }
-        run {
-            val coordinates = temporaryDir.resolve("coordinates.txt")
-            coordinates.writeText(runtimeCoordinates.get().joinToString("\n"))
-            project.exec {
-                commandLine(project.providers.gradleProperty("ledgerPython").getOrElse("python"),
-                    project.rootProject.file("scripts/prepare-ledger-v6-assets.py"),
-                    "--output", outputDirectory.get().asFile, "--abi", targetAbi.get(), "--coordinates", coordinates)
-            }
-        }
-    }
-}
+// PrepareLedgerAssets 已迁到 buildSrc：Gradle 9 不允许实例化脚本内定义的任务类。
 android {
     namespace = "net.ankio.ledger"
-    compileSdk = 36
+    compileSdk = 37
     // Keep the fixed Chinese interface available even when installed on an English device.
     bundle { language { enableSplit = false } }
     defaultConfig {
@@ -100,10 +77,17 @@ android {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
-    kotlinOptions { jvmTarget = "21" }
+    // jvmTarget 已在顶部 kotlin.compilerOptions 设置，默认跟随 targetCompatibility。
     buildFeatures { buildConfig = true }
+    // ADK 经 google-auth-library 带入多个 jar，各自带 META-INF/INDEX.LIST 等非运行时元数据，
+    // 打包时会因路径重复而失败；这些文件对 APK 运行无意义，统一排除。
+    packaging {
+        resources {
+            excludes += setOf("META-INF/INDEX.LIST", "META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/*.kotlin_module")
+        }
+    }
     // Every variant consumes one generated copy: no duplicate asset overlays and no source rewriting.
-    sourceSets.getByName("main").assets.setSrcDirs(emptyList<String>())
+    sourceSets.getByName("main").assets.directories.clear()
     if (forkRelease) {
         // 只有 fork 发行渠道需要联网检查和调用系统安装器。
         listOf("debug", "release").forEach { sourceSets.getByName(it).manifest.srcFile("src/fork/AndroidManifest.xml") }
@@ -157,6 +141,14 @@ dependencies {
     implementation(project(":paddle-ocr-sdk"))
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    // 评估用：ADK Kotlin Android 核心与 OpenAI 兼容接入，验证依赖树能否在 AGP 9 下解析。
+    implementation("com.google.adk:google-adk-kotlin-core-android:1.7.0") {
+        // kxml2 与 Android 平台内置的 org.xmlpull.v1 / KXmlParser 重复，R8 会报 library/program class 冲突。
+        exclude(group = "net.sf.kxml", module = "kxml2")
+    }
+    implementation("com.google.adk:google-adk-kotlin-integrations-openai-android:1.7.0") {
+        exclude(group = "net.sf.kxml", module = "kxml2")
+    }
     testImplementation("junit:junit:4.13.2")
     // Android 单元测试里的 org.json 是桩实现，视觉 AI 解析测试需要真实 JSON。
     testImplementation("org.json:json:20240303")
