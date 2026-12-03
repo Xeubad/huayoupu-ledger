@@ -452,7 +452,7 @@ function customChildren(type,parent){return (customCategories[type]||[]).filter(
 function categoryValue(parent,child){return child?`${parent}/${child}`:parent}
 function beginManual(reset=true){
  if(manualOpen)return;if(manualClosing)closeManual(false);closeSheet(false);if(recordPanelOpen)closeRecordPanel(false);
- if(reset){manualType='expense';manualCategory='餐饮';$('manual-form').reset();$('manual-note-count').textContent='0/500'}drawCategories();
+ if(reset){manualType='expense';manualCategory='餐饮';expandedCategory='';$('manual-form').reset();$('manual-note-count').textContent='0/500'}drawCategories();
  manualReturnControl=lastControl;manualAnchor=clickOrigin()||capsuleBounds();manualHome=document.createComment('manual-home');$('manual').before(manualHome);$('manual-panel').querySelector('.manual-panel-content').append($('manual'));
  RecordExperience.manualFields(reset);manualOpen=true;$('manual-panel').hidden=false;$('manual-shade').hidden=false;PanelFocus.activate($('manual-panel'),manualReturnControl);
  FluidMotion.run($('manual-panel'),manualAnchor,false,()=>{$('manual-panel').focus({preventScroll:true})},$('manual-shade'));remember();
@@ -468,27 +468,36 @@ function clearManualAmount(){$('manual-amount').value='';remember()}
 function manualKey(key){const input=$('manual-amount');let value=input.value;if(key==='backspace')value=value.slice(0,-1);else if(key==='.') {if(value.includes('.'))return;value=(value||'0')+'.'}else{const next=value+key;if(next.length>14||next.includes('.')&&next.split('.')[1].length>2)return;value=next.replace(/^0+(?=\d)/,'')}input.value=value;remember()}
 
 function drawCategories(){
- // 一级先展示；点一级只展开它的二级，二级或“仅记为一级”才完成选择。
+ // 点一级即可入账，展开仅用于继续细分，不要求额外确认一级。
+ $('manual').classList.toggle('category-expanded',!!expandedCategory);
  const type=manualType,groups=categoryGroups(type);
  const tops=[...groups,...customTop(type).map(c=>({name:c.name,icon:'tag',children:[]}))];
  const selectedParent=String(manualCategory||'').split('/')[0];
  if(!tops.some(g=>g.name===selectedParent))manualCategory=tops[0]?.name||'';
  if(expandedCategory&&!tops.some(g=>g.name===expandedCategory))expandedCategory='';
  const kidsOf=g=>[...(g.children||[]),...customChildren(type,g.name).map(c=>c.name)];
- $('category-grid').innerHTML=tops.map(g=>{
+ const topButton=g=>{
   const open=expandedCategory===g.name,kids=kidsOf(g);
-  const top=`<button type="button" class="category-choice ${selectedParent===g.name?'active':''}" data-category-parent="${escapeText(g.name)}" aria-pressed="${selectedParent===g.name}" aria-expanded="${open}"><span><i class="fa-solid fa-${g.icon||'tag'}" aria-hidden="true"></i></span>${escapeText(g.name)}${kids.length?`<em class="category-more" aria-hidden="true">${open?'▴':'▾'}</em>`:''}</button>`;
-  if(!open)return top;
-  const children=kids.map(name=>`<button type="button" class="category-choice category-child ${manualCategory===categoryValue(g.name,name)?'active':''}" data-category="${escapeText(categoryValue(g.name,name))}">${escapeText(name)}</button>`).join('');
-  return top+`<div class="category-children" role="group" aria-label="${escapeText(g.name)}二级分类">${children}<button type="button" class="category-choice category-child plain ${manualCategory===g.name?'active':''}" data-category="${escapeText(g.name)}">仅记为「${escapeText(g.name)}」</button></div>`;
- }).join('');
+  return `<button type="button" class="category-choice ${selectedParent===g.name?'active':''}" data-category-parent="${escapeText(g.name)}" aria-pressed="${selectedParent===g.name}" aria-expanded="${open}"><span><i class="fa-solid fa-${g.icon||'tag'}" aria-hidden="true"></i></span>${escapeText(g.name)}${kids.length?`<em class="category-more" aria-hidden="true">${open?'▴':'▾'}</em>`:''}</button>`;
+ };
+ const openGroup=tops.find(g=>g.name===expandedCategory&&kidsOf(g).length);
+ const children=openGroup?`<div class="category-children" role="group" aria-label="${escapeText(openGroup.name)}二级分类">${kidsOf(openGroup).map(name=>{const value=categoryValue(openGroup.name,name),icon=iconForCategory(value);return `<button type="button" class="category-choice category-child ${manualCategory===value?'active':''}" data-category="${escapeText(value)}" aria-pressed="${manualCategory===value}"><i class="fa-solid fa-${icon||'tag'}" aria-hidden="true"></i><span>${escapeText(name)}</span></button>`}).join('')}</div>`:'';
+ // 二级插在父级所在整行之后，不拆散同一行的其他一级；滚动仅发生在分类区。
+ const grid=$('category-grid'),columns=getComputedStyle(grid).gridTemplateColumns.split(' ').length||4;
+ const rowEnd=openGroup?Math.min(tops.length,Math.ceil((tops.indexOf(openGroup)+1)/columns)*columns)-1:-1;
+ grid.innerHTML=tops.map((g,index)=>topButton(g)+(index===rowEnd?children:'')).join('');
  $('category-grid').querySelectorAll('[data-category-parent]').forEach(b=>b.onclick=()=>{
   const name=b.dataset.categoryParent,group=tops.find(t=>t.name===name);
-  // 没有二级的一级（如“其他支出”、自定义一级）点一下就是选中，否则只展开。
-  if(!kidsOf(group).length){manualCategory=name;expandedCategory='';drawCategories();remember();return}
-  expandedCategory=expandedCategory===name?'':name;drawCategories();remember()
+  // 和卡皮一致：点一级直接记为一级，同时展开二级供进一步细分；再点同一级收起。
+  manualCategory=name;
+  expandedCategory=!kidsOf(group).length||expandedCategory===name?'':name;
+  drawCategories();
+  // 直接调整内部滚动位置，避免 scrollIntoView 连带移动整个记账面板。
+  const parent=grid.querySelector('[aria-expanded="true"]');
+  grid.scrollTop=parent?grid.scrollTop+parent.getBoundingClientRect().top-grid.getBoundingClientRect().top:0;
+  remember()
  });
- $('category-grid').querySelectorAll('[data-category]').forEach(b=>b.onclick=()=>{manualCategory=b.dataset.category;expandedCategory='';drawCategories();remember()});
+ $('category-grid').querySelectorAll('[data-category]').forEach(b=>b.onclick=()=>{manualCategory=b.dataset.category;expandedCategory='';drawCategories();grid.scrollTop=0;remember()});
  document.querySelectorAll('#manual-type button').forEach(b=>b.classList.toggle('active',b.dataset.type===manualType));
 }
 document.querySelectorAll('#manual-type button').forEach(b=>b.onclick=()=>{manualType=b.dataset.type;manualCategory=manualType==='income'?'工作收入':'餐饮';expandedCategory='';drawCategories();remember()});
@@ -531,7 +540,25 @@ const categoryAliases=[
  [/人情|礼物|礼品|赠/,'gift'],[/转账/,'money-bill-transfer'],[/工资|薪资/,'wallet'],[/奖金|奖励/,'award'],[/退款|退货/,'rotate-left'],
  [/投资|理财|利息/,'chart-line'],[/办公|工作/,'briefcase']
 ];
-function iconForCategory(name){const value=String(name||'其他').trim(),parent=value.split(/\s*[/／]\s*/)[0];const built=[...(categoryTree.expense||[]),...(categoryTree.income||[])].find(c=>c.name===parent);return built?.icon||categoryAliases.find(([pattern])=>pattern.test(parent))?.[1]||categoryAliases.find(([pattern])=>pattern.test(value))?.[1]||''}
+// 二级别名单独成表并优先于一级规则，避免“零食”先被一级的“餐”命中。
+const childAliases=[
+ [/奶茶/,'mug-saucer'],[/咖啡/,'mug-hot'],[/火锅/,'fire-burner'],[/烧烤/,'fire'],[/甜品|蛋糕/,'ice-cream'],[/零食/,'cookie-bite'],
+ [/水果/,'apple-whole'],[/食材|买菜/,'carrot'],[/饮品/,'bottle-water'],[/用餐|吃饭/,'utensils'],
+ [/房租/,'house'],[/物业/,'building'],[/水电|燃气/,'bolt'],[/话费|网费/,'phone'],[/装修/,'paint-roller'],[/维修/,'screwdriver-wrench'],
+ [/健身/,'dumbbell'],[/电影|演出/,'film'],[/游戏/,'gamepad'],[/会员/,'play'],[/旅游|度假/,'suitcase'],
+ [/看病|治疗/,'stethoscope'],[/药品|药/,'pills'],[/牙科/,'tooth'],[/医美/,'spa'],[/体检|疫苗/,'syringe'],[/保健/,'heart-pulse'],
+ [/学费/,'graduation-cap'],[/培训/,'chalkboard-user'],[/课程/,'book-open'],[/图书/,'book'],[/文具/,'pen-ruler'],[/软件/,'laptop'],
+ [/宠物食品/,'bone'],[/宠物用品/,'basket-shopping'],[/宠物医疗/,'briefcase-medical'],[/宠物服务/,'scissors'],
+ [/婴幼儿食品/,'bottle-water'],[/母婴用品/,'baby'],[/母婴服务/,'hand-holding-heart'],
+ [/红包/,'envelope'],[/送礼/,'gift'],[/请客/,'utensils'],[/公益|捐赠/,'hand-holding-heart'],
+ [/保险|险/,'shield-halved'],[/停车|过路/,'square-parking'],[/加油|充电/,'charging-station'],[/保养/,'wrench'],[/打车|租车/,'taxi'],
+ [/公共交通/,'bus'],[/骑行/,'bicycle'],[/城际/,'train'],[/数码/,'mobile-screen'],[/家电/,'plug'],[/服饰/,'shirt'],[/美妆|护肤/,'spa'],
+ [/快递|运费/,'truck-fast'],[/烟草/,'smoking'],[/个护/,'scissors'],
+ [/工资/,'wallet'],[/奖金/,'award'],[/津贴|补贴/,'hand-holding-dollar'],[/加班/,'clock'],[/兼职|副业/,'person-digging'],[/稿酬|劳务/,'pen-nib'],
+ [/销售/,'store'],[/服务收入/,'handshake'],[/利息/,'piggy-bank'],[/理财收益/,'chart-line'],[/股息|分红/,'coins'],
+ [/礼金/,'envelope'],[/赠与/,'gift'],[/租金/,'house'],[/出售/,'tag'],[/意外/,'wand-magic-sparkles'],[/报销/,'receipt']
+];
+function iconForCategory(name){const value=String(name||'其他').trim(),parts=value.split(/\s*[/／]\s*/),parent=parts[0],child=parts[1]||'';const built=[...(categoryTree.expense||[]),...(categoryTree.income||[])].find(c=>c.name===parent);const childIcon=child&&childAliases.find(([pattern])=>pattern.test(child))?.[1];return childIcon||built?.icon||categoryAliases.find(([pattern])=>pattern.test(parent))?.[1]||categoryAliases.find(([pattern])=>pattern.test(value))?.[1]||''}
 function categoryBadge(name){const icon=iconForCategory(name),key=icon||String(name||'其他'),tone=Array.from(key).reduce((sum,c)=>sum+c.codePointAt(0),0)%5;return `<span class="circle category-icon category-tone-${tone}">${icon?`<i class="fa-solid fa-${icon}" aria-hidden="true"></i>`:`<span class="category-initial" aria-hidden="true">${escapeText(Array.from(String(name||'其他'))[0])}</span>`}</span>`}
 
 function categoryTotals(list){const groups={};list.forEach(r=>groups[r.category]=(groups[r.category]||0)+statisticalAmount(r));return Object.entries(groups).sort((a,b)=>b[1]-a[1]).map(([name,amount])=>({name,amount}))}

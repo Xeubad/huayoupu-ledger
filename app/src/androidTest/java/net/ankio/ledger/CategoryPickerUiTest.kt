@@ -1,0 +1,135 @@
+package net.ankio.ledger
+
+import android.graphics.Bitmap
+import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import net.ankio.ledger.ui.MainActivity
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** 用实际 WebView 的布局边界验收，避免仅检查 DOM 存在却漏掉键盘遮挡。 */
+@RunWith(AndroidJUnit4::class)
+class CategoryPickerUiTest {
+    @Test fun expenseChildrenAreVisibleImmediatelyAndParentRemainsSelectable() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val web = WebUiProbe(scenario)
+            open(web, "expense")
+            web.run("document.querySelector('[data-category-parent=餐饮]').click()")
+            assertEquals("餐饮", web.text("manualCategory"))
+            web.await("document.querySelector('.category-children')")
+            capture(web, "category-expense-expanded.png")
+            assertLayout(web)
+            assertExpandedVisible(web)
+            web.run("document.querySelector('[data-category=\"餐饮/奶茶\"]').click()")
+            assertEquals("餐饮/奶茶", web.text("manualCategory"))
+            web.run("document.querySelector('[data-category-parent=餐饮]').click()")
+            assertEquals("餐饮", web.text("manualCategory"))
+            web.run("document.querySelector('[data-category-parent=餐饮]').click()")
+            assertTrue(web.value("!document.querySelector('.category-children')") == "true")
+        }
+    }
+
+    @Test fun incomeChildrenDoNotPushKeyboardOutsidePanel() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val web = WebUiProbe(scenario)
+            open(web, "income")
+            web.run("document.querySelector('[data-category-parent=工作收入]').click()")
+            assertEquals("工作收入", web.text("manualCategory"))
+            assertExpandedVisible(web)
+            assertLayout(web)
+            capture(web, "category-income-expanded.png")
+        }
+    }
+
+    @Test fun shortPhoneKeepsCategoryChoicesAndSaveReachable() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val web = WebUiProbe(scenario)
+            open(web, "expense")
+            // 改变真实 WebView 视口以触发小屏媒体查询，不修改模拟器的系统显示设置。
+            scenario.onActivity { activity ->
+                val density = activity.resources.displayMetrics.density
+                activity.webView.layoutParams = activity.webView.layoutParams.apply {
+                    height = (620 * density).toInt()
+                    width = (320 * density).toInt()
+                }
+            }
+            web.await("innerHeight<=621 && innerWidth<=321")
+            web.run("document.querySelector('[data-category-parent=餐饮]').click()")
+            assertLayout(web)
+            assertExpandedVisible(web)
+            assertTrue("小屏保存文案须完整显示", web.value("(()=>{const e=document.querySelector('.entry-save');return e.scrollWidth<=e.clientWidth+1&&getComputedStyle(e).whiteSpace==='nowrap'})()") == "true")
+            capture(web, "category-short-phone.png")
+        }
+    }
+
+    @Test fun everyBuiltInChildHasAnAvailableIconAndCustomChildrenFallbackToParent() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val web = WebUiProbe(scenario)
+            open(web, "expense")
+            assertTrue("每个内置二级按钮都须有本地图标", web.value("""
+                (()=>{for(const type of ['expense','income']){
+                document.querySelector('#manual-type [data-type='+type+']').click();
+                for(const group of categoryGroups(type)){
+                if(!group.children.length)continue;
+                Array.from(document.querySelectorAll('[data-category-parent]')).find(e=>e.dataset.categoryParent===group.name).click();
+                const buttons=Array.from(document.querySelectorAll('.category-child'));
+                if(buttons.length<group.children.length || buttons.some(b=>{
+                const icon=b.querySelector('i'),content=icon&&getComputedStyle(icon,'::before').content;
+                return !content || content==='none' || content==='normal' || content==='\"\"'
+                }))return false;
+                // 文字被压成竖排或溢出按钮时同样视为失败。
+                if(buttons.some(b=>b.scrollHeight>b.clientHeight+1||b.scrollWidth>b.clientWidth+1))return false;
+                }}return true})()
+            """.trimIndent()) == "true")
+            assertEquals("mug-saucer", web.text("iconForCategory('餐饮/奶茶')"))
+            assertEquals("wallet", web.text("iconForCategory('工作收入/工资')"))
+            assertEquals("utensils", web.text("iconForCategory('餐饮/自定义分类')"))
+        }
+    }
+
+    private fun open(web: WebUiProbe, type: String) {
+        web.ready()
+        web.run("closeManual(false);beginManual();document.querySelector('#manual-type [data-type=$type]').click()")
+        web.await("manualOpen && !document.querySelector('#manual-panel').classList.contains('fluid-active')")
+    }
+
+    private fun assertExpandedVisible(web: WebUiProbe) {
+        assertTrue("展开后父级和第一行二级须同时可见：" + geometry(web), web.value("""
+            (()=>{const g=document.querySelector('#category-grid').getBoundingClientRect(),
+            c=document.querySelector('.category-children button').getBoundingClientRect(),
+            p=document.querySelector('[data-category-parent][aria-expanded=true]').getBoundingClientRect();
+            return p.top>=g.top-1 && c.bottom<=g.bottom+1})()
+        """.trimIndent()) == "true")
+    }
+
+    private fun assertLayout(web: WebUiProbe) {
+        assertTrue("分类区和键盘必须各占独立可用区域：" + geometry(web), web.value("""
+            (()=>{const g=document.querySelector('#category-grid').getBoundingClientRect(),
+            k=document.querySelector('.entry-keyboard').getBoundingClientRect(),
+            s=document.querySelector('.entry-save').getBoundingClientRect(),
+            p=document.querySelector('#manual-panel').getBoundingClientRect(),
+            f=document.querySelector('#manual-form');
+            return g.height>=64 && g.bottom<=k.top+1 && s.bottom<=p.bottom+1 && f.scrollHeight<=f.clientHeight+1})()
+        """.trimIndent()) == "true")
+    }
+
+    private fun geometry(web: WebUiProbe) = web.text("""
+        JSON.stringify(['#manual-panel','#manual-form','.entry-import','#category-grid','.category-children','.entry-keyboard'].map(s=>{
+        const e=document.querySelector(s);if(!e)return [s,null];const r=e.getBoundingClientRect(),c=getComputedStyle(e);
+        return [s,{top:r.top,bottom:r.bottom,height:r.height,client:e.clientHeight,scroll:e.scrollHeight,overflow:c.overflowY,display:c.display}]}))
+    """.trimIndent())
+
+    private fun capture(web: WebUiProbe, name: String) {
+        // evaluateJavascript 完成并不代表屏幕已合成新画面，等待真实绘制后再截图。
+        web.run("window.categoryCaptureReady=false;requestAnimationFrame(()=>requestAnimationFrame(()=>window.categoryCaptureReady=true))")
+        web.await("window.categoryCaptureReady")
+        android.os.SystemClock.sleep(1_000)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val bitmap = instrumentation.uiAutomation.takeScreenshot() ?: error("无法截取模拟器画面")
+        try { instrumentation.targetContext.openFileOutput(name, 0).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        finally { bitmap.recycle() }
+    }
+}
