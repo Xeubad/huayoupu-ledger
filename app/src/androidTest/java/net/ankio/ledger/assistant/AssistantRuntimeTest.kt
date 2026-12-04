@@ -83,13 +83,13 @@ class AssistantRuntimeTest {
         }
     }
 
-    /** 工具调用后，第二次请求只能看到受控状态，看不到金额、商户或备注。 */
+    /** 工具结果把查询数据交给模型，但内部条件字段和备注不出站。 */
     @Test
-    fun toolResultOnlyExposesStatus() = withStore { store ->
+    fun toolResultCarriesQueryDataButNotNotes() = withStore { store ->
         store.merge(listOf(row("2026-11-02", 123456, "秘密商户", "私密备注")))
         val transport = FakeTransport(listOf(
-            FakeTransport.toolCall("ledger_summary", """{"from":"2026-11-01","through":"2026-11-30"}"""),
-            FakeTransport.text("已为你查到，结果见下方卡片"),
+            FakeTransport.toolCall("ledger_list", """{"from":"2026-11-01","through":"2026-11-30"}"""),
+            FakeTransport.text("这个月有一笔 1234.56 元"),
         ))
         val cards = mutableListOf<JSONObject>()
         val result = runBlocking {
@@ -103,7 +103,7 @@ class AssistantRuntimeTest {
         }
         assertEquals("ok", result.status)
         assertEquals(1, cards.size)
-        assertEquals(123456L, cards[0].getJSONObject("totals").getLong("expense"))
+        assertEquals(123456L, cards[0].getJSONArray("rows").getJSONObject(0).getLong("amount"))
         assertEquals(2, transport.requests.size)
 
         // 第一次请求：只有用户问句与工具声明。
@@ -115,14 +115,13 @@ class AssistantRuntimeTest {
         assertFalse("first=$first", first.contains("私密备注"))
         assertFalse("first=$first", first.contains("123456"))
 
-        // 第二次请求：工具结果只剩 status。
+        // 第二次请求：查询结果随工具消息回给模型，内部条件和备注不出站。
         val second = transport.requests[1].toString()
         assertTrue("second=$second", second.contains("status"))
-        assertFalse("second=$second", second.contains("123456"))
-        assertFalse("second=$second", second.contains("秘密商户"))
+        assertTrue("second=$second", second.contains("123456"))
+        assertTrue("second=$second", second.contains("秘密商户"))
         assertFalse("second=$second", second.contains("私密备注"))
-        assertFalse("second=$second", second.contains("calculatedAt"))
-        assertFalse("second=$second", second.contains("totals"))
+        assertFalse("second=$second", second.contains("detail"))
     }
 
     /** 历史回放只带问句与状态，不带上一轮的卡片数字。 */
@@ -213,7 +212,8 @@ class AssistantRuntimeTest {
             .filter { it.optString("role") == "tool" }
         assertEquals(2, toolMessages.size)
         assertEquals(setOf("call_0", "call_1"), toolMessages.map { it.getString("tool_call_id") }.toSet())
-        assertFalse(second.toString().contains("6600"))
+        // 两个工具的结果都要带上金额，模型才能基于完整数据回答。
+        assertTrue(second.toString().contains("6600"))
         assertFalse(second.toString().contains("秘密商户"))
     }
 }

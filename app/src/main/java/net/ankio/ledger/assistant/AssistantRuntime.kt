@@ -105,11 +105,10 @@ class AssistantRuntime(
         const val APP_NAME = "huayoupu_ledger"
         const val AGENT_NAME = "ledger_assistant"
         const val USER_ID = "local"
-        // 调用次数放宽后预计耗时更长，总预算同步放宽，避免正常的多次查询被误判超时。
-        const val TIMEOUT_MS = 60_000L
-        // 真实模型常会连着查几个工具；4 次容易在最后一轮被拦下，留出足够余量。
-        const val MAX_LLM_CALLS = 8
-        const val MAX_TOOL_CALLS = 6
+        // 模型能看到查询结果后，会自行决定是否继续查；预算只防死循环，不再按固定轮次收口。
+        const val TIMEOUT_MS = 90_000L
+        const val MAX_LLM_CALLS = 16
+        const val MAX_TOOL_CALLS = 12
         const val MAX_HISTORY_TURNS = 6
     }
 }

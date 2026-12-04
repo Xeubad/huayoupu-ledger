@@ -28,14 +28,8 @@ import kotlin.coroutines.coroutineContext
 object AssistantOutbound {
     private val MESSAGE_KEYS = setOf("role", "content", "tool_calls", "tool_call_id")
 
-    /** 工具结果只允许回传固定状态，其余键（金额、笔数、分组）在出站前再裁剪一次。 */
-    val TOOL_RESULT_KEYS = setOf("status", "display")
-
-    /** 两次工具结果足够回答一轮问题；再多通常是模型在反复重试。 */
-    private const val TOOL_ROUNDS_BEFORE_ANSWER = 2
-
-    /** 查询收口提醒：只追加在本机发出的请求里，不写入会话。 */
-    private const val SETTLE_HINT = "查询已完成，结果已在本地卡片展示。请直接用一句话回答我，不要再调用工具，也不要输出工具调用格式的文本。"
+    /** 工具结果按白名单出站：查询结果与状态可以给模型，内部条件字段不行。 */
+    val TOOL_RESULT_KEYS = setOf("status", "message", "query", "trend", "card")
 
     fun request(
         model: String,
@@ -58,13 +52,6 @@ object AssistantOutbound {
             if (results.isEmpty()) messages.put(message(content)) else results.forEach { messages.put(toolMessage(it)) }
         }
         body.put("messages", messages)
-        // 模型拿到两次查询结果后仍可能继续要工具，形成死循环直到调用次数上限。
-        // 部分模型对 tool_choice=none 会把原生工具调用模板写进正文，改成追加一句提醒更稳。
-        // 并行调用会被合并进同一条消息，按结果条数计数。
-        val answeredTools = request.contents.sumOf { content -> content.parts.count { it.functionResponse != null } }
-        if (answeredTools >= TOOL_ROUNDS_BEFORE_ANSWER) {
-            messages.put(JSONObject().put("role", "user").put("content", SETTLE_HINT))
-        }
         val tools = JSONArray()
         for (declaration in declarations) {
             tools.put(JSONObject().put("type", "function").put("function", function(declaration)))

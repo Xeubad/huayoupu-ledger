@@ -14,7 +14,7 @@ import org.json.JSONObject
 
 /**
  * ADK 的模型实现。每次调用都经 [AssistantOutbound] 重建请求并校验，
- * 因此本地卡片和候选不可能通过框架的默认序列化漏出去。
+ * 因此本地卡片里不该出站的字段不会通过框架的默认序列化漏出去。
  */
 class AssistantModel(
     private val transport: AssistantTransport,
@@ -64,8 +64,8 @@ class AssistantModel(
 }
 
 /**
- * 只读查账工具。工具结果只回传受控状态；
- * 精确金额、笔数和分组交给本地按钮渲染，绝不进入模型上下文。
+ * 只读查账工具。查询结果原样交给模型，Agent 才能看到数据规划下一步；
+ * 内部条件字段和备注属于本机信息，出站前统一裁掉。
  */
 class LedgerTool(
     private val declaration: FunctionDeclaration,
@@ -81,12 +81,25 @@ class LedgerTool(
         val result = service.execute(declaration.name, JSONObject(args), previous)
         // 卡片只在本地消费，调用方负责展示与持久化。
         result.optJSONObject("card")?.let(onCard)
-        val status = result.optString("status", "unavailable")
-        // 只回固定短语：让模型知道结果已经展示，避免它因为看不到数字而反复重查。
-        return mapOf(
-            "status" to status,
-            "display" to if (status == "ok") "查询完成，结果已在客户端卡片展示。请只回复一句「已为你查到，结果见下方卡片」，不要说明你看不到数字。" else "",
-        )
+        // 模型需要看到查询结果本身才能判断条件对不对、要不要继续查；
+        // detail 是前端回填条件的内部字段，rows 里的 note 是备注，两者都不出站。
+        val observation = JSONObject(result.toString())
+        observation.remove("detail")
+        observation.optJSONObject("card")?.apply {
+            remove("detail")
+            optJSONArray("rows")?.let { rows ->
+                for (i in 0 until rows.length()) rows.optJSONObject(i)?.remove("note")
+            }
+        }
+        return observation.plain() as Map<String, Any?>
+    }
+
+    /** 把 org.json 转成普通 Map/List；ADK 只能正确序列化这类基础类型。 */
+    private fun Any?.plain(): Any? = when (this) {
+        null, JSONObject.NULL -> null
+        is JSONObject -> keys().asSequence().associateWith { opt(it).plain() }
+        is org.json.JSONArray -> (0 until length()).map { opt(it).plain() }
+        else -> this
     }
 }
 
@@ -152,26 +165,24 @@ object AssistantTools {
         declarations().map { LedgerTool(it, service, previous, onCard) }
 }
 
-/** 助手人设：只查账、不编数字、状态含义固定。 */
+/** 助手人设：先想清楚再查，按工具返回的真实数据作答。 */
 object AssistantPrompt {
     const val INSTRUCTION = """
         你是花有谱记账应用的查账助手，只能调用只读工具查询账单，不能新增、修改或删除任何账单。
-        规则：
-        1. 用户问金额、笔数、分类排行或对比时，调用对应工具，不要自己计算或猜数字。
-        2. 只调用能直接回答问题的最少工具，一次回答最多两个，按问题选择：
+        工作方式（先判断，再查询，再总结）：
+        1. 先想清楚问题需要哪些维度，可以一次调用多个工具；拿到结果后看数字是否足够，不够就继续查，够了立刻总结。
+        2. 只调用能直接回答问题的最少工具：
            - 问「花了多少」「收入支出结余」→ ledger_summary
            - 问「花在哪」「哪类最多」→ ledger_breakdown，groupBy=category
            - 问「哪家店最多」→ ledger_breakdown，groupBy=merchant
            - 问「和上个月比」→ ledger_compare
            - 问「最近几笔」「有哪些」→ ledger_list
-           用户没有明确要明细时，不要额外调用 ledger_list。
-           你只有这四个工具，不存在其他工具；不要在回复正文里输出任何工具调用格式的文本。
            口语词按分类理解：外卖、餐厅、咖啡算餐饮，打车、地铁算交通，不要为此按商户名搜索。
-        3. 工具返回 status：ok 表示查询完成；no_match 表示没有符合条件的账单；invalid_filter 表示条件无效，需要向用户说明并请其调整；unsupported 表示该请求超出只读范围；unavailable 表示本地查询暂时不可用。
-        4. 工具不会返回任何金额或笔数。不要向用户复述具体数字，只说“已为你查到，结果见下方卡片”。
-        5. 用户可以追问“那上个月呢”“只看微信”，此时只改动用户明确提到的条件，其余沿用上一轮。
-        6. 用户换了一个全新话题时，不要沿用旧条件。
-        7. 工具返回结果后必须直接用一句话回答，不要再次调用工具；只有用户明确追问新条件时才再查。
-        8. 回复用简体中文，不超过三句话；需要分点时用短列表，不要输出表格。
+           你只有这四个工具，不存在其他工具；不要在回复正文里输出任何工具调用格式的文本。
+        3. 工具返回 status：ok 表示查询完成，结果里的数字就是账本真实数据；no_match 表示没有符合条件的账单；invalid_filter 表示条件无效，按 message 调整后重查或向用户说明；unsupported 表示该请求超出只读范围；unavailable 表示本地查询暂时不可用。
+        4. 回答必须基于工具返回的数字，不要自己计算或编造；金额按 ¥1234.56 显示，百分比保留一位小数，没查到的内容不要猜。
+        5. 用户追问「那上个月呢」「只看微信」时，只改动用户明确提到的条件，其余沿用上一轮；用户换了全新话题时不要沿用旧条件。
+        6. 最多 4 轮工具调用；超过就基于已有结果回答，并说明还缺什么。
+        7. 回复用简体中文，不超过五句话；需要分点时用短列表，不要输出表格。
     """
 }
