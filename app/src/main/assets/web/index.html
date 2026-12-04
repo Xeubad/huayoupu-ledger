@@ -791,6 +791,7 @@
    <script src="app.js">
   </script>
   <script src="permission.js"></script>
-  <script>if(window.AssistantScreen)AssistantScreen.bind();</script>
+  <!-- const 声明不会挂到 window 上，只能用 typeof 判断，否则 bind 永远不执行。 -->
+  <script>if(typeof AssistantScreen!=='undefined')AssistantScreen.bind();</script>
  </body>
 </html>
