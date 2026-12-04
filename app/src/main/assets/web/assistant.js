@@ -7,6 +7,8 @@ const AssistantScreen = (() => {
   let poller = null;
   let pollDeadline = 0;
   let busy = false;
+  // 已渲染过的轮数：轮询会重建整段 HTML，只有新增的轮次才播入场动画，避免反复闪烁。
+  let renderedTurns = 0;
 
   const el = (id) => document.getElementById(id);
   const money = (cents) => {
@@ -110,6 +112,7 @@ const AssistantScreen = (() => {
     box.querySelectorAll('.asst-session').forEach((button) => {
       button.onclick = () => {
         currentId = button.dataset.id;
+        renderedTurns = 0;
         session = readSession(currentId);
         drawList();
         drawLog();
@@ -123,6 +126,7 @@ const AssistantScreen = (() => {
     if (!box) return;
     const turns = session?.turns || [];
     if (turns.length === 0) {
+      renderedTurns = 0;
       box.innerHTML = `<div class="asst-empty">
         <p>试试这样问：</p>
         <button type="button" data-q="这个月外卖花了多少">这个月外卖花了多少</button>
@@ -132,7 +136,8 @@ const AssistantScreen = (() => {
       box.querySelectorAll('[data-q]').forEach((b) => (b.onclick = () => send(b.dataset.q)));
       return;
     }
-    box.innerHTML = turns.map(renderTurn).join('');
+    box.innerHTML = turns.map((turn, i) => renderTurn(turn, i >= renderedTurns)).join('');
+    renderedTurns = turns.length;
     box.querySelectorAll('[data-detail]').forEach((button) => {
       button.onclick = () => openDetail(JSON.parse(button.dataset.detail));
     });
@@ -144,7 +149,7 @@ const AssistantScreen = (() => {
     if (log) log.scrollTop = log.scrollHeight;
   }
 
-  function renderTurn(turn) {
+  function renderTurn(turn, isNew) {
     const state = turn.state || 'completed';
     const status = turn.status || '';
     const cards = turn.cards || [];
@@ -155,7 +160,7 @@ const AssistantScreen = (() => {
     else if (state === 'failed') notes.push({ text: turn.error || '查询失败，可重试', error: true });
     else if (status && status !== 'ok') notes.push({ text: statusText(status) });
     if (turn.explanation) notes.push({ text: turn.explanation });
-    return `<div class="asst-turn">
+    return `<div class="asst-turn${isNew ? ' is-new' : ''}">
       <div class="asst-question">${escapeHtml(turn.question || '')}</div>
       <div class="asst-answer">
         ${notes.map((note) => `<p class="asst-note${note.error ? ' is-error' : ''}">${escapeHtml(note.text)}</p>`).join('')}
@@ -186,10 +191,18 @@ const AssistantScreen = (() => {
       </div>`).join('');
     } else if (card.kind === 'compare') {
       const ratio = card.ratio == null ? '' : `${(card.ratio * 100).toFixed(1)}%`;
+      const delta = Number(card.delta || 0);
+      // 颜色看「对用户是否有利」：支出少花是好事，收入多赚才是好事，不能只看正负。
+      const income = card.direction === 'INCOME';
+      const tone = delta === 0 ? '' : (income ? delta > 0 : delta < 0) ? ' is-good' : ' is-bad';
+      // 趋势折线图标在 12px 下会糊成波浪线，改用实心箭头更清楚。
+      const arrow = delta === 0 ? 'fa-minus' : delta > 0 ? 'fa-arrow-up' : 'fa-arrow-down';
       body = `<div class="asst-summary">
         ${stat('本期', money(card.current), `${shortDay(card.from)} ~ ${shortDay(card.through)}`)}
         ${stat('对比期', money(card.base), `${shortDay(card.baseFrom)} ~ ${shortDay(card.baseThrough)}`)}
-        ${stat('差额', money(card.delta), ratio)}
+        <div class="asst-stat asst-delta${tone}"><span>差额</span>
+          <strong><i class="fa-solid ${arrow}" aria-hidden="true"></i>${money(Math.abs(delta))}</strong>
+          <small>${ratio}</small></div>
       </div>`;
     } else if (card.kind === 'list') {
       body = (card.rows || []).map((row) => `<div class="asst-row is-list">
@@ -325,6 +338,7 @@ const AssistantScreen = (() => {
     const created = JSON.parse(bridge.assistantNew());
     if (!created.ok) return;
     currentId = created.session.id;
+    renderedTurns = 0;
     session = created.session;
     readSnapshot();
     draw();

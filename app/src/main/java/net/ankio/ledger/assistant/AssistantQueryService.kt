@@ -128,7 +128,9 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
             ratio < -0.005 -> "lower"
             else -> "flat"
         }
+        // 方向决定「增加是好是坏」，前端据此给差额上色。
         val card = JSONObject().put("kind", "compare").put("metric", metric)
+            .put("direction", f.direction)
             .put("from", f.from.toString()).put("through", f.through.toString())
             .put("baseFrom", base.first.toString()).put("baseThrough", base.second.toString())
             .put("filters", f.labels()).put("calculatedAt", System.currentTimeMillis())

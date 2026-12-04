@@ -63,6 +63,10 @@
 .asst-empty button:active{background:#e6e9ec}
 
 .asst-turn{display:flex;flex-direction:column;gap:10px}
+/* 只有新出现的一轮做一次极短入场；轮询重建的旧轮次不加，避免闪烁。 */
+@keyframes asst-turn-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.asst-turn.is-new{animation:asst-turn-in .2s ease-out both}
+@media(prefers-reduced-motion:reduce){.asst-turn.is-new{animation:none}}
 .asst-question{align-self:flex-end;max-width:82%;padding:9px 13px;border-radius:12px 12px 3px 12px;
   background:#eceef1;color:#15181d;font-size:14px;line-height:1.55}
 .asst-answer{display:flex;flex-direction:column;gap:9px;align-self:flex-start;width:100%}
@@ -83,6 +87,11 @@
   letter-spacing:-.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .asst-stat small{font-size:10.5px;color:#9aa1ab;font-variant-numeric:tabular-nums;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 差额：涨跌箭头贴着数字，颜色只表达「有利/不利」，不引入第二套强调色。 */
+.asst-delta strong{display:flex;align-items:baseline;gap:3px}
+.asst-delta strong i{font-size:12px;flex-shrink:0}
+.asst-delta.is-good strong,.asst-delta.is-good small{color:#16866c}
+.asst-delta.is-bad strong,.asst-delta.is-bad small{color:#b84a3f}
 
 .asst-row{display:grid;grid-template-columns:auto 1fr auto auto;align-items:center;gap:10px;
   padding:8px 0;border-top:1px solid #f0f1f3}
