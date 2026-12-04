@@ -29,7 +29,13 @@ object AssistantOutbound {
     private val MESSAGE_KEYS = setOf("role", "content", "tool_calls", "tool_call_id")
 
     /** 工具结果只允许回传固定状态，其余键（金额、笔数、分组）在出站前再裁剪一次。 */
-    val TOOL_RESULT_KEYS = setOf("status")
+    val TOOL_RESULT_KEYS = setOf("status", "display")
+
+    /** 两次工具结果足够回答一轮问题；再多通常是模型在反复重试。 */
+    private const val TOOL_ROUNDS_BEFORE_ANSWER = 2
+
+    /** 查询收口提醒：只追加在本机发出的请求里，不写入会话。 */
+    private const val SETTLE_HINT = "查询已完成，结果已在本地卡片展示。请直接用一句话回答我，不要再调用工具，也不要输出工具调用格式的文本。"
 
     fun request(
         model: String,
@@ -39,8 +45,26 @@ object AssistantOutbound {
     ): JSONObject {
         val body = JSONObject().put("model", model).put("temperature", 0)
         val messages = JSONArray()
-        for (content in request.contents) messages.put(message(content))
+        // ADK 把人设放在 config.systemInstruction，不在 contents 里；漏掉它会丢掉全部规则，
+        // 模型就会反复要工具、臆造工具名。这里必须先补一条 system 消息。
+        request.config.systemInstruction?.let { instruction ->
+            val text = instruction.parts.mapNotNull { it.text?.takeIf(String::isNotBlank) }.joinToString("\n")
+            if (text.isNotBlank()) messages.put(JSONObject().put("role", "system").put("content", text))
+        }
+        for (content in request.contents) {
+            // 并行工具调用会被 ADK 合并进同一条消息；必须逐个回成 tool 消息，
+            // 否则有一个 tool_call 没有对应结果，真实模型会认为没查到而反复重试。
+            val results = content.parts.mapNotNull { it.functionResponse }
+            if (results.isEmpty()) messages.put(message(content)) else results.forEach { messages.put(toolMessage(it)) }
+        }
         body.put("messages", messages)
+        // 模型拿到两次查询结果后仍可能继续要工具，形成死循环直到调用次数上限。
+        // 部分模型对 tool_choice=none 会把原生工具调用模板写进正文，改成追加一句提醒更稳。
+        // 并行调用会被合并进同一条消息，按结果条数计数。
+        val answeredTools = request.contents.sumOf { content -> content.parts.count { it.functionResponse != null } }
+        if (answeredTools >= TOOL_ROUNDS_BEFORE_ANSWER) {
+            messages.put(JSONObject().put("role", "user").put("content", SETTLE_HINT))
+        }
         val tools = JSONArray()
         for (declaration in declarations) {
             tools.put(JSONObject().put("type", "function").put("function", function(declaration)))
@@ -58,12 +82,7 @@ object AssistantOutbound {
         }
         val texts = content.parts.mapNotNull { it.text?.takeIf(String::isNotBlank) }
         val calls = content.parts.mapNotNull { it.functionCall }
-        val results = content.parts.mapNotNull { it.functionResponse }
         return when {
-            results.isNotEmpty() -> JSONObject()
-                .put("role", "tool")
-                .put("tool_call_id", results.first().id ?: results.first().name)
-                .put("content", JSONObject(scopedResult(results.first().response)).toString())
             calls.isNotEmpty() -> JSONObject()
                 .put("role", "assistant")
                 .put("content", texts.joinToString("\n"))
@@ -76,6 +95,13 @@ object AssistantOutbound {
             else -> JSONObject().put("role", role).put("content", texts.joinToString("\n"))
         }
     }
+
+    /** 每个工具调用单独回一条 tool 消息，保证与 assistant 里的 tool_calls 一一对应。 */
+    private fun toolMessage(result: com.google.adk.kt.types.FunctionResponse): JSONObject =
+        JSONObject()
+            .put("role", "tool")
+            .put("tool_call_id", result.id ?: result.name)
+            .put("content", JSONObject(scopedResult(result.response)).toString())
 
     /** 只剩 [TOOL_RESULT_KEYS] 中的键；防御工具实现意外返回额外字段。 */
     private fun scopedResult(response: Map<String, Any?>): Map<String, Any?> =
@@ -156,7 +182,13 @@ object AssistantOutbound {
             delta.optString("id").takeIf { it.isNotBlank() }?.let { draft.id = it }
             val fn = delta.optJSONObject("function")
             fn?.optString("name")?.takeIf { it.isNotBlank() }?.let { draft.name = it }
-            fn?.optString("arguments")?.let { draft.arguments.append(it) }
+            fn?.optString("arguments")?.takeIf { it.isNotEmpty() }?.let { fragment ->
+                // 少数中转站按累计方式回传参数（每片都是完整 JSON），直接追加会拼出无效参数。
+                if (fragment.startsWith("{") && runCatching { JSONObject(draft.arguments.toString()) }.isSuccess) {
+                    draft.arguments.setLength(0)
+                }
+                draft.arguments.append(fragment)
+            }
         }
         return true
     }

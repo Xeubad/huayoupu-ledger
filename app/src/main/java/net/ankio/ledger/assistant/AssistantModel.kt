@@ -31,6 +31,8 @@ class AssistantModel(
         val url = baseUrl.trimEnd('/') + "/chat/completions"
         val body = AssistantOutbound.request(model, request, declarations, stream)
         AssistantOutbound.validate(body)
+        // 记录的轮次信息用于真机排查"步骤太多"：能看出模型是否在反复要工具。
+        android.util.Log.d("Assistant", "模型请求：已有工具结果=${request.contents.sumOf { c -> c.parts.count { it.functionResponse != null } }}，发送工具=${body.has("tools")}")
         if (!stream) {
             emit(AssistantOutbound.response(transport.complete(url, apiKey, body)))
             return@flow
@@ -51,6 +53,7 @@ class AssistantModel(
             AssistantOutbound.accumulate(chunk, calls)
         }
         val finalCalls = calls.toSortedMap().values.map { it.toCall() }
+        android.util.Log.d("Assistant", "模型返回：文本=${text.length} 字，工具调用=${finalCalls.map { it.name }}")
         if (chunks == 0 || (text.isBlank() && finalCalls.isEmpty())) {
             // 上游要么把流式请求当普通请求整段返回，要么流里没有可用内容；退回一次性读取兜底。
             emit(AssistantOutbound.response(transport.complete(url, apiKey, AssistantOutbound.request(model, request, declarations, false))))
@@ -78,7 +81,12 @@ class LedgerTool(
         val result = service.execute(declaration.name, JSONObject(args), previous)
         // 卡片只在本地消费，调用方负责展示与持久化。
         result.optJSONObject("card")?.let(onCard)
-        return mapOf("status" to result.optString("status", "unavailable"))
+        val status = result.optString("status", "unavailable")
+        // 只回固定短语：让模型知道结果已经展示，避免它因为看不到数字而反复重查。
+        return mapOf(
+            "status" to status,
+            "display" to if (status == "ok") "查询完成，结果已在客户端卡片展示。请只回复一句「已为你查到，结果见下方卡片」，不要说明你看不到数字。" else "",
+        )
     }
 }
 
@@ -157,6 +165,8 @@ object AssistantPrompt {
            - 问「和上个月比」→ ledger_compare
            - 问「最近几笔」「有哪些」→ ledger_list
            用户没有明确要明细时，不要额外调用 ledger_list。
+           你只有这四个工具，不存在其他工具；不要在回复正文里输出任何工具调用格式的文本。
+           口语词按分类理解：外卖、餐厅、咖啡算餐饮，打车、地铁算交通，不要为此按商户名搜索。
         3. 工具返回 status：ok 表示查询完成；no_match 表示没有符合条件的账单；invalid_filter 表示条件无效，需要向用户说明并请其调整；unsupported 表示该请求超出只读范围；unavailable 表示本地查询暂时不可用。
         4. 工具不会返回任何金额或笔数。不要向用户复述具体数字，只说“已为你查到，结果见下方卡片”。
         5. 用户可以追问“那上个月呢”“只看微信”，此时只改动用户明确提到的条件，其余沿用上一轮。

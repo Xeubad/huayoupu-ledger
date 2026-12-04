@@ -57,6 +57,17 @@ class AssistantRuntimeTest {
                 "choices", org.json.JSONArray().put(JSONObject().put("message", JSONObject()
                     .put("role", "assistant").put("content", content)))
             )
+            /** 一次响应里并行请求多个工具，ADK 会把结果合并进同一条消息。 */
+            fun toolCalls(vararg calls: Pair<String, String>) = JSONObject().put(
+                "choices", org.json.JSONArray().put(JSONObject().put("message", JSONObject()
+                    .put("role", "assistant").put("content", JSONObject.NULL)
+                    .put("tool_calls", org.json.JSONArray().apply {
+                        calls.forEachIndexed { index, (name, arguments) ->
+                            put(JSONObject().put("id", "call_$index").put("type", "function")
+                                .put("function", JSONObject().put("name", name).put("arguments", arguments)))
+                        }
+                    })))
+            )
             fun error(message: String) = JSONObject().put("error", JSONObject().put("message", message))
         }
     }
@@ -98,6 +109,8 @@ class AssistantRuntimeTest {
         // 第一次请求：只有用户问句与工具声明。
         val first = transport.requests[0].toString()
         assertTrue("first=$first", first.contains("这个月花了多少"))
+        // 人设放在 config.systemInstruction，出站时必须补成 system 消息，否则模型没有规则可用。
+        assertTrue("first=$first", first.contains("你是花有谱记账应用的查账助手"))
         assertFalse("first=$first", first.contains("秘密商户"))
         assertFalse("first=$first", first.contains("私密备注"))
         assertFalse("first=$first", first.contains("123456"))
@@ -174,5 +187,33 @@ class AssistantRuntimeTest {
         val tools = transport.requests[0].getJSONArray("tools")
         val names = (0 until tools.length()).map { tools.getJSONObject(it).getJSONObject("function").getString("name") }
         assertEquals(setOf("ledger_summary", "ledger_breakdown", "ledger_compare", "ledger_list"), names.toSet())
+    }
+
+    /** 并行工具调用必须逐个回 tool 消息，缺一条真实模型会认为没查到而反复重试。 */
+    @Test
+    fun parallelToolCallsEachGetResultMessage() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 6600, "秘密商户")))
+        val transport = FakeTransport(listOf(
+            FakeTransport.toolCalls(
+                "ledger_summary" to """{"from":"2026-11-01","through":"2026-11-30"}""",
+                "ledger_breakdown" to """{"from":"2026-11-01","through":"2026-11-30","groupBy":"category"}""",
+            ),
+            FakeTransport.text("已为你查到，结果见下方卡片"),
+        ))
+        runBlocking {
+            AssistantRuntime(AssistantQueryService(store, zone), transport).run(
+                baseUrl = "https://example.test/v1", apiKey = "k", model = "m",
+                question = "这个月花了多少", onCard = {},
+            )
+        }
+        val second = transport.requests[1]
+        val messages = second.getJSONArray("messages")
+        val toolMessages = (0 until messages.length())
+            .map { messages.getJSONObject(it) }
+            .filter { it.optString("role") == "tool" }
+        assertEquals(2, toolMessages.size)
+        assertEquals(setOf("call_0", "call_1"), toolMessages.map { it.getString("tool_call_id") }.toSet())
+        assertFalse(second.toString().contains("6600"))
+        assertFalse(second.toString().contains("秘密商户"))
     }
 }
