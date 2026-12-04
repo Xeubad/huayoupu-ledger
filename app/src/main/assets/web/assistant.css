@@ -91,6 +91,13 @@
 .asst-answer{display:flex;flex-direction:column;gap:9px;align-self:flex-start;width:100%}
 .asst-note{margin:0;font-size:14.5px;color:#3f4650;line-height:1.75}
 .asst-note.is-error{color:#a34a3a}
+/* 解释可能带粗体和短列表，行距和字号沿用说明文字，只补块级间距。 */
+.asst-md p{margin:0 0 6px}
+.asst-md p:last-child{margin-bottom:0}
+.asst-md ul{margin:0 0 6px;padding-left:18px}
+.asst-md li{margin:2px 0}
+.asst-md strong{font-weight:600;color:#15181d}
+.asst-md code{padding:1px 4px;border-radius:4px;background:#eceef1;font-size:.95em}
 
 /* 结果卡：浅灰底、无描边，和白页面拉开一层，不做色块仪表盘。 */
 .asst-card{display:flex;flex-direction:column;gap:12px;padding:14px 16px;border:0;

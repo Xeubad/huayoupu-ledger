@@ -79,6 +79,8 @@ const AssistantScreen = (() => {
         drawList();
         drawLog();
         drawComposer();
+        // 新内容到达时跟到底部，不打断用户上翻查看历史的手势。
+        if (running || before) scrollBottom();
       }
       if (!running && Date.now() > pollDeadline) stopPolling();
     }, 900);
@@ -179,11 +181,11 @@ const AssistantScreen = (() => {
     else if (state === 'interrupted') notes.push({ text: '本轮已停止' });
     else if (state === 'failed') notes.push({ text: turn.error || '查询失败，可重试', error: true });
     else if (status && status !== 'ok') notes.push({ text: statusText(status) });
-    if (turn.explanation) notes.push({ text: turn.explanation });
     return `<div class="asst-turn${isNew ? ' is-new' : ''}">
       <div class="asst-question">${escapeHtml(turn.question || '')}</div>
       <div class="asst-answer">
         ${notes.map((note) => `<p class="asst-note${note.error ? ' is-error' : ''}">${escapeHtml(note.text)}</p>`).join('')}
+        ${turn.explanation ? `<div class="asst-note asst-md">${renderMarkdown(turn.explanation)}</div>` : ''}
         ${cards.map(renderCard).join('')}
       </div>
     </div>`;
@@ -235,6 +237,29 @@ const AssistantScreen = (() => {
     return `<div class="asst-card">${head}${body}
       <button type="button" class="asst-detail" data-detail="${detail}">在统计中查看明细</button>
     </div>`;
+  }
+
+  /** 只处理模型常用的少量语法：粗体、行内代码、无序列表和分段。先转义再替换，避免 HTML 注入。 */
+  function renderMarkdown(text) {
+    const inline = (line) => line
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>');
+    const out = [];
+    let listOpen = false;
+    const closeList = () => { if (listOpen) { out.push('</ul>'); listOpen = false; } };
+    for (const raw of escapeHtml(text || '').split(/\r?\n/)) {
+      const item = raw.match(/^\s*[-*]\s+(.*)$/);
+      if (item) {
+        if (!listOpen) { out.push('<ul>'); listOpen = true; }
+        out.push(`<li>${inline(item[1])}</li>`);
+        continue;
+      }
+      closeList();
+      // 空行只用来分段，不生成空段落。
+      if (raw.trim()) out.push(`<p>${inline(raw.trim())}</p>`);
+    }
+    closeList();
+    return out.join('');
   }
 
   function stat(label, value, sub) {
@@ -341,6 +366,7 @@ const AssistantScreen = (() => {
     session = readSession(currentId);
     drawLog();
     drawComposer();
+    scrollBottom();
     pollDeadline = Date.now() + 60_000;
     startPolling();
   }
