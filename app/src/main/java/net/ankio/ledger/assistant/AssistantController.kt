@@ -69,6 +69,9 @@ class AssistantController(private val app: LedgerApp) {
                         collected.removeAll { it.optString("kind") + ":" + it.optString("groupBy", "") == key }
                         collected += card
                         if (collected.size > MAX_CARDS) collected.removeAt(0)
+                        // 卡片的数字本地就能算出来，不必等解释文本写完再显示。
+                        sessions.cardsTurn(sessionId, index, JSONArray(collected.toList()))
+                        app.changed()
                     },
                     onText = { delta ->
                         streamed.append(delta)

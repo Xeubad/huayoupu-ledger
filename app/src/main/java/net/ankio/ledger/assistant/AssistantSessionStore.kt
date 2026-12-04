@@ -70,6 +70,16 @@ class AssistantSessionStore(context: Context) {
         write(session)
     }
 
+    /** 工具一返回就把卡片写进运行中的轮次，解释还在生成时卡片已经可见。 */
+    @Synchronized fun cardsTurn(id: String, index: Int, cards: JSONArray) {
+        val session = read(id) ?: return
+        val turn = session.getJSONArray("turns").optJSONObject(index) ?: return
+        if (turn.optString("state") != "running") return
+        turn.put("cards", cards)
+        session.put("updatedAt", System.currentTimeMillis())
+        write(session)
+    }
+
     /** 流式文本先写进当前运行中的轮次，页面轮询时就能逐字出现。 */
     @Synchronized fun streamTurn(id: String, index: Int, explanation: String) {
         val session = read(id) ?: return

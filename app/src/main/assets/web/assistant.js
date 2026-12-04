@@ -183,8 +183,10 @@ const AssistantScreen = (() => {
     const cards = turn.cards || [];
     // 每条说明带错误标记，失败文案单独着色，其余保持中性灰。
     const notes = [];
-    // 已有流式文本时不再显示「正在查询」，否则同一段内容会出现两行提示。
-    if (state === 'running' && !turn.explanation) notes.push({ text: statusText('running') });
+    // 已有流式文本时不再显示「正在查询」；卡片先到时换成整理说明的提示。
+    if (state === 'running' && !turn.explanation) {
+      notes.push({ text: cards.length ? '已查到，正在整理说明…' : statusText('running') });
+    }
     else if (state === 'interrupted') notes.push({ text: '本轮已停止' });
     else if (state === 'failed') notes.push({ text: turn.error || '查询失败，可重试', error: true });
     else if (status && status !== 'ok') notes.push({ text: statusText(status) });
