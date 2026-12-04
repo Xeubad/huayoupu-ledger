@@ -9,6 +9,8 @@ const AssistantScreen = (() => {
   let busy = false;
   // 已渲染过的轮数：轮询会重建整段 HTML，只有新增的轮次才播入场动画，避免反复闪烁。
   let renderedTurns = 0;
+  // 统计卡默认收起，用户点「查看统计」才展开；轮询重建 HTML 后按这个集合恢复。
+  const expandedStats = new Set();
 
   const el = (id) => document.getElementById(id);
   const money = (cents) => {
@@ -164,10 +166,26 @@ const AssistantScreen = (() => {
       box.querySelectorAll('[data-q]').forEach((b) => (b.onclick = () => send(b.dataset.q)));
       return;
     }
-    box.innerHTML = turns.map((turn, i) => renderTurn(turn, i >= renderedTurns)).join('');
+    box.innerHTML = turns.map((turn, i) => renderTurn(turn, i >= renderedTurns, `${session.id}:${i}`)).join('');
     renderedTurns = turns.length;
     box.querySelectorAll('[data-detail]').forEach((button) => {
       button.onclick = () => openDetail(JSON.parse(button.dataset.detail));
+    });
+    box.querySelectorAll('[data-stats]').forEach((button) => {
+      const key = button.dataset.stats;
+      const body = button.nextElementSibling;
+      // 统计卡是可选内容：默认只显示入口，由用户决定要不要展开。
+      const apply = (open) => {
+        body.hidden = !open;
+        button.setAttribute('aria-expanded', String(open));
+        button.textContent = open ? '收起统计' : `查看统计 (${body.children.length})`;
+      };
+      apply(expandedStats.has(key));
+      button.onclick = () => {
+        const next = !expandedStats.has(key);
+        if (next) expandedStats.add(key); else expandedStats.delete(key);
+        apply(next);
+      };
     });
   }
 
@@ -177,7 +195,7 @@ const AssistantScreen = (() => {
     if (log) log.scrollTop = log.scrollHeight;
   }
 
-  function renderTurn(turn, isNew) {
+  function renderTurn(turn, isNew, key) {
     const state = turn.state || 'completed';
     const status = turn.status || '';
     const cards = turn.cards || [];
@@ -196,7 +214,10 @@ const AssistantScreen = (() => {
         ${notes.map((note) => `<p class="asst-note${note.error ? ' is-error' : ''}">${escapeHtml(note.text)}</p>`).join('')}
         ${turn.explanation ? `<div class="asst-note asst-md${state === 'running' ? ' is-streaming' : ''}">${renderMarkdown(turn.explanation)}</div>` : ''}
         ${state === 'failed' && turn.errorDetail ? `<p class="asst-diag">诊断码：${escapeHtml(turn.errorDetail)}</p>` : ''}
-        ${cards.map(renderCard).join('')}
+        ${cards.length ? `<div class="asst-stats">
+          <button type="button" class="asst-stats-toggle" data-stats="${escapeHtml(key)}" aria-expanded="false">查看统计 (${cards.length})</button>
+          <div class="asst-stats-body" hidden>${cards.map(renderCard).join('')}</div>
+        </div>` : ''}
       </div>
     </div>`;
   }

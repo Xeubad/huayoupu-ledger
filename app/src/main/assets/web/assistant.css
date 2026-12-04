@@ -106,6 +106,14 @@
 @keyframes asst-caret{50%{opacity:0}}
 @media(prefers-reduced-motion:reduce){.asst-md.is-streaming::after{animation:none}}
 
+/* 统计卡默认收起：只有入口按钮可见，展开后才出现卡片，避免问「吃了什么」也弹统计。 */
+.asst-stats{display:flex;flex-direction:column;gap:8px}
+.asst-stats-toggle{align-self:flex-start;padding:6px 12px;border:0;border-radius:14px;
+  background:#f2f4f6;color:#16866c;font-size:12.5px;font-weight:500}
+.asst-stats-toggle:active{background:#e6e9ec}
+.asst-stats-body{display:flex;flex-direction:column;gap:9px}
+.asst-stats-body[hidden]{display:none}
+
 /* 结果卡：浅灰底、无描边，和白页面拉开一层，不做色块仪表盘。 */
 .asst-card{display:flex;flex-direction:column;gap:12px;padding:14px 16px;border:0;
   border-radius:14px;background:#f6f7f9}
