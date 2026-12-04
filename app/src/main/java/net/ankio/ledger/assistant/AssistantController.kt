@@ -83,12 +83,15 @@ class AssistantController(private val app: LedgerApp) {
                         }
                     },
                 )
+            } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
+                // 总预算超时也走失败态，否则轮次会一直停在运行中。
+                AssistantResult(status = "failed", error = "模型服务响应超时，请重试")
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
-                // 原始异常只进日志，页面只看到受控文案，避免把传输层术语暴露给用户。
-                android.util.Log.w("Assistant", "查询失败", error)
-                AssistantResult(status = "failed", error = "查询中断，请重试")
+                // 原始异常只进日志，页面只看到按类型翻译过的文案，避免暴露传输层术语。
+                android.util.Log.w("Assistant", "查询失败: ${error.javaClass.simpleName}", error)
+                AssistantResult(status = "failed", error = failureText(error))
             }
             val state = when {
                 result.status == "failed" -> "failed"
@@ -118,6 +121,23 @@ class AssistantController(private val app: LedgerApp) {
         val last = turns.optJSONObject(turns.length() - 1) ?: return
         if (last.optString("state") != "running") return
         sessions.finishTurn(sessionId, turns.length() - 1, JSONObject(last.toString()).put("state", "interrupted"))
+    }
+
+    /** 把底层异常翻译成用户能照着处理的一句话；细节仍只进日志。 */
+    private fun failureText(error: Exception): String = when (error) {
+        is AssistantHttpException -> when (error.code) {
+            401, 403 -> "模型服务拒绝访问，请检查 API Key"
+            404 -> "服务地址或模型名不对，请到 AI 设置中核对"
+            408 -> "模型服务响应超时，请重试"
+            429 -> "模型服务请求太频繁，稍后再试"
+            in 500..599 -> "模型服务暂时不可用，稍后再试"
+            else -> "模型服务返回错误（HTTP ${error.code}）"
+        }
+        is AssistantServiceException -> "模型服务返回错误：${error.message?.take(60) ?: ""}"
+        is java.net.SocketTimeoutException -> "模型服务响应超时，请重试"
+        is java.net.UnknownHostException, is java.net.ConnectException -> "网络不通，请检查网络或服务地址"
+        is java.io.IOException -> "网络连接中断，请重试"
+        else -> "查询中断，请重试"
     }
 
     /** 可回放上下文：只保留问句与受控状态。 */

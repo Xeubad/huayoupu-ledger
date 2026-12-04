@@ -201,6 +201,8 @@ class HttpAssistantTransport(private val timeoutMs: Int = 30_000) : AssistantTra
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Authorization", "Bearer $apiKey")
+            // 部分中转/CDN 会强制压缩，未解压的响应无法解析，这里明确要求原样传输。
+            setRequestProperty("Accept-Encoding", "identity")
         }
         try {
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
@@ -228,6 +230,7 @@ class HttpAssistantTransport(private val timeoutMs: Int = 30_000) : AssistantTra
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Authorization", "Bearer $apiKey")
             setRequestProperty("Accept", "text/event-stream")
+            setRequestProperty("Accept-Encoding", "identity")
         }
         try {
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
@@ -254,3 +257,6 @@ class HttpAssistantTransport(private val timeoutMs: Int = 30_000) : AssistantTra
 
 /** 保留状态码，界面据此区分认证失败、限流和超时。 */
 class AssistantHttpException(val code: Int, val body: String) : Exception("HTTP $code")
+
+/** 服务在流里返回业务错误（如模型不可用），与 HTTP 状态码无关。 */
+class AssistantServiceException(message: String) : Exception(message)

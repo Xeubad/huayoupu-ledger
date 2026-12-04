@@ -40,18 +40,23 @@ class AssistantModel(
         var chunks = 0
         transport.stream(url, apiKey, body).collect { chunk ->
             chunks++
+            // 部分中转站在流里直接返回业务错误，不能当成空回答吞掉。
+            chunk.optJSONObject("error")?.let {
+                throw AssistantServiceException(it.optString("message").ifBlank { "模型服务返回错误" })
+            }
             AssistantOutbound.textDelta(chunk).takeIf { it.isNotEmpty() }?.let {
                 text.append(it)
                 onDelta?.invoke(it)
             }
             AssistantOutbound.accumulate(chunk, calls)
         }
-        if (chunks == 0) {
-            // 上游把流式请求当普通请求整段返回时，退回一次性读取。
+        val finalCalls = calls.toSortedMap().values.map { it.toCall() }
+        if (chunks == 0 || (text.isBlank() && finalCalls.isEmpty())) {
+            // 上游要么把流式请求当普通请求整段返回，要么流里没有可用内容；退回一次性读取兜底。
             emit(AssistantOutbound.response(transport.complete(url, apiKey, AssistantOutbound.request(model, request, declarations, false))))
             return@flow
         }
-        emit(AssistantOutbound.response(text.toString(), calls.toSortedMap().values.map { it.toCall() }))
+        emit(AssistantOutbound.response(text.toString(), finalCalls))
     }
 }
 
