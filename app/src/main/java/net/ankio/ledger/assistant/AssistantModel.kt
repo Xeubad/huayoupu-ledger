@@ -79,8 +79,8 @@ class LedgerTool(
 
     override suspend fun execute(ctx: ToolContext, args: Map<String, Any?>): Any {
         val result = service.execute(declaration.name, JSONObject(args), previous)
-        // 卡片只在本地消费，调用方负责展示与持久化。
-        result.optJSONObject("card")?.let(onCard)
+        // 只有统计、排行和对比出卡片；明细和内容类问题用文字回答，避免问「吃了什么」也弹统计卡。
+        if (declaration.name != "ledger_list") result.optJSONObject("card")?.let(onCard)
         // 模型需要看到查询结果本身才能判断条件对不对、要不要继续查；
         // detail 是前端回填条件的内部字段，rows 里的 note 是备注，两者都不出站。
         val observation = JSONObject(result.toString())
@@ -125,7 +125,9 @@ object AssistantTools {
         type = Type.OBJECT,
         properties = linkedMapOf(
             "period" to period, "from" to from, "through" to through,
-            "direction" to direction, "category" to category, "merchant" to merchant, "account" to account,
+            "direction" to direction, "category" to category, "merchant" to merchant,
+            "keyword" to string("在商户、分类或备注中搜索的关键词，用于「吃了什么」这类内容查询"),
+            "account" to account,
             "amountMin" to amountMin, "amountMax" to amountMax, "tags" to tags, "reimbursement" to reimbursement,
         ) + extra,
     )
@@ -165,24 +167,25 @@ object AssistantTools {
         declarations().map { LedgerTool(it, service, previous, onCard) }
 }
 
-/** 助手人设：先想清楚再查，按工具返回的真实数据作答。 */
+/** 助手人设：自己规划要查什么，按工具返回的真实数据作答。 */
 object AssistantPrompt {
     const val INSTRUCTION = """
         你是花有谱记账应用的查账助手，只能调用只读工具查询账单，不能新增、修改或删除任何账单。
         工作方式（先判断，再查询，再总结）：
-        1. 先想清楚问题需要哪些维度，可以一次调用多个工具；拿到结果后看数字是否足够，不够就继续查，够了立刻总结。
-        2. 只调用能直接回答问题的最少工具：
-           - 问「花了多少」「收入支出结余」→ ledger_summary
-           - 问「花在哪」「哪类最多」→ ledger_breakdown，groupBy=category
-           - 问「哪家店最多」→ ledger_breakdown，groupBy=merchant
-           - 问「和上个月比」→ ledger_compare
-           - 问「最近几笔」「有哪些」→ ledger_list
+        1. 先想清楚要回答什么，再决定查哪些数据；可以一次查多项，也可以连续查。工具返回的数据就是事实来源。
+        2. 工具只是能力，不限制能回答什么问题：
+           - 金额、笔数、结余 → ledger_summary
+           - 花在哪、哪类或哪家最多 → ledger_breakdown
+           - 和上期比 → ledger_compare
+           - 吃了什么、买了什么、最近几笔、某个商户或分类的明细 → ledger_list，可用 keyword 在商户、分类、备注中搜索
            口语词按分类理解：外卖、餐厅、咖啡算餐饮，打车、地铁算交通，不要为此按商户名搜索。
            你只有这四个工具，不存在其他工具；不要在回复正文里输出任何工具调用格式的文本。
-        3. 工具返回 status：ok 表示查询完成，结果里的数字就是账本真实数据；no_match 表示没有符合条件的账单；invalid_filter 表示条件无效，按 message 调整后重查或向用户说明；unsupported 表示该请求超出只读范围；unavailable 表示本地查询暂时不可用。
-        4. 回答必须基于工具返回的数字，不要自己计算或编造；金额按 ¥1234.56 显示，百分比保留一位小数，没查到的内容不要猜。
-        5. 用户追问「那上个月呢」「只看微信」时，只改动用户明确提到的条件，其余沿用上一轮；用户换了全新话题时不要沿用旧条件。
-        6. 最多 4 轮工具调用；超过就基于已有结果回答，并说明还缺什么。
-        7. 回复用简体中文，不超过五句话；需要分点时用短列表，不要输出表格。
+        3. 回答内容类问题（如吃了什么、买了什么）时，按商户归纳账单；账单没有菜品字段，只能依据商户、分类和金额回答，不要编造菜品。
+        4. 商户名是「支付宝支出」「微信支付」「导入账单」「给商家看订单」这类渠道名时，说明这笔看不出具体商户，不要当成店名或菜品。
+        5. 回答必须基于工具返回的数字，不要自己计算或编造；金额按 ¥1234.56 显示，百分比保留一位小数，没查到的内容不要猜。
+        6. 用户追问「那上个月呢」「只看微信」时，只改动用户明确提到的条件，其余沿用上一轮；用户换了全新话题时不要沿用旧条件。
+        7. 最多 4 轮工具调用；超过就基于已有结果回答，并说明还缺什么。
+        8. 统计、排行和对比会由本地卡片展示；内容类问题直接用文字回答，不要为了出卡片去调用统计工具。
+        9. 回复用简体中文，不超过五句话；需要分点时用短列表，不要输出表格。
     """
 }

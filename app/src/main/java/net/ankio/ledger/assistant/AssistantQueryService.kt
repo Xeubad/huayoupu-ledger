@@ -25,6 +25,8 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
         val direction: String = "",
         val category: String? = null,
         val merchant: String? = null,
+        /** 在商户、分类和备注中做包含匹配；备注只参与本地筛选，不会随结果出站。 */
+        val keyword: String? = null,
         val accountUid: String? = null,
         val accountName: String? = null,
         val amountMin: Long? = null,
@@ -38,6 +40,7 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
             if (direction.isNotEmpty()) put(JSONObject().put("label", "方向").put("value", if (direction == "INCOME") "收入" else "支出"))
             category?.let { put(JSONObject().put("label", "分类").put("value", it)) }
             merchant?.let { put(JSONObject().put("label", "商户").put("value", it)) }
+            keyword?.let { put(JSONObject().put("label", "关键词").put("value", it)) }
             accountName?.let { put(JSONObject().put("label", "账户").put("value", it)) }
             if (amountMin != null || amountMax != null) {
                 val text = when {
@@ -184,6 +187,8 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
         }
         val category = merged.optString("category").trim().takeIf { it.isNotEmpty() }?.let { resolveCategory(it, direction) }
         val merchant = merged.optString("merchant").trim().takeIf { it.isNotEmpty() }?.let { resolveMerchant(it) }
+        val keyword = merged.optString("keyword").trim().takeIf { it.isNotEmpty() }
+            ?.also { if (it.length > 50) throw IllegalArgumentException("关键词过长") }
         val account = merged.optString("account").trim().takeIf { it.isNotEmpty() }?.let { resolveAccount(it) }
         val min = merged.opt("amountMin")?.takeIf { it != JSONObject.NULL }?.let { money(it) }
         val max = merged.opt("amountMax")?.takeIf { it != JSONObject.NULL }?.let { money(it) }
@@ -196,7 +201,7 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
         val reviewOnly = merged.optString("state") == "review"
         return Filters(
             from = range.first, through = range.second, direction = direction,
-            category = category, merchant = merchant,
+            category = category, merchant = merchant, keyword = keyword,
             accountUid = account?.first, accountName = account?.second,
             amountMin = min, amountMax = max, tags = tags,
             reimbursement = reimbursement, reviewOnly = reviewOnly,
@@ -336,6 +341,12 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
             args += it; args += it; args += it
         }
         f.merchant?.let { clauses += "r.merchant=?"; args += it }
+        f.keyword?.let {
+            // 备注只在这里参与匹配，查询结果里的 note 会在出站前裁掉。
+            clauses += "(r.merchant LIKE ? ESCAPE '\\' OR r.category LIKE ? ESCAPE '\\' OR r.note LIKE ? ESCAPE '\\')"
+            val like = "%${likeEscape(it)}%"
+            args += like; args += like; args += like
+        }
         f.accountUid?.let { clauses += "r.account_uid=?"; args += it }
         f.amountMin?.let { clauses += "$amount>=?"; args += it.toString() }
         f.amountMax?.let { clauses += "$amount<=?"; args += it.toString() }
@@ -397,7 +408,8 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
     private fun detailArgs(f: Filters): JSONObject = JSONObject()
         .put("from", f.from.toString()).put("through", f.through.toString())
         .put("direction", f.direction).put("category", f.category ?: JSONObject.NULL)
-        .put("merchant", f.merchant ?: JSONObject.NULL).put("accountUid", f.accountUid ?: JSONObject.NULL)
+        .put("merchant", f.merchant ?: JSONObject.NULL).put("keyword", f.keyword ?: JSONObject.NULL)
+        .put("accountUid", f.accountUid ?: JSONObject.NULL)
         .put("amountMin", f.amountMin ?: JSONObject.NULL).put("amountMax", f.amountMax ?: JSONObject.NULL)
         .put("tags", JSONArray(f.tags)).put("reimbursement", f.reimbursement)
         .put("state", if (f.reviewOnly) "review" else "posted")
@@ -405,7 +417,7 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
         .put("carry", JSONObject()
             .put("from", f.from.toString()).put("through", f.through.toString())
             .put("direction", if (f.direction.isEmpty()) "" else f.direction.lowercase())
-            .put("category", f.category ?: "").put("merchant", f.merchant ?: "")
+            .put("category", f.category ?: "").put("merchant", f.merchant ?: "").put("keyword", f.keyword ?: "")
             .put("account", f.accountName ?: "")
             .put("amountMin", f.amountMin ?: JSONObject.NULL)
             .put("amountMax", f.amountMax ?: JSONObject.NULL)
@@ -432,6 +444,10 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
 
     private fun startMillis(date: LocalDate): Long = date.atStartOfDay(zone).toInstant().toEpochMilli()
 
+    /** 转义 LIKE 的通配符，避免用户输入 % 或 _ 时把整表匹配出来。 */
+    private fun likeEscape(text: String): String =
+        text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
     private fun money(value: Any): Long = when (value) {
         is Int -> value.toLong()
         is Long -> value
@@ -444,7 +460,7 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
         val DATE = Regex("\\d{4}-\\d{2}-\\d{2}")
         // 白名单键：未知参数一律丢弃，防止模型塞入任意筛选表达式。
         val ARG_KEYS = setOf(
-            "period", "from", "through", "direction", "category", "merchant", "account",
+            "period", "from", "through", "direction", "category", "merchant", "keyword", "account",
             "amountMin", "amountMax", "tags", "reimbursement", "state",
         )
     }
