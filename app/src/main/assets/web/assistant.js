@@ -117,6 +117,7 @@ const AssistantScreen = (() => {
         drawList();
         drawLog();
         drawComposer();
+        closeHistory();
       };
     });
   }
@@ -342,6 +343,7 @@ const AssistantScreen = (() => {
     session = created.session;
     readSnapshot();
     draw();
+    closeHistory();
   }
 
   function removeSession() {
@@ -353,6 +355,7 @@ const AssistantScreen = (() => {
     ensureSession();
     session = currentId ? readSession(currentId) : null;
     draw();
+    closeHistory();
   }
 
   /** 跳转统计页并按卡片实际区间重算，方便核对来源记录。 */
@@ -365,11 +368,30 @@ const AssistantScreen = (() => {
     StatisticsPeriod.setCustom(detail.from, detail.through);
   }
 
+  /** 抽屉打开前重读一次列表，避免显示过期会话。 */
+  function openHistory() {
+    readSnapshot();
+    drawList();
+    const dialog = el('asst-history');
+    if (dialog && !dialog.open) dialog.showModal();
+  }
+
+  function closeHistory() {
+    const dialog = el('asst-history');
+    if (dialog && dialog.open) dialog.close();
+  }
+
   function bind() {
     el('asst-send').onclick = () => send();
     el('asst-stop').onclick = stop;
     el('asst-new').onclick = newSession;
     el('asst-remove').onclick = removeSession;
+    el('asst-history-open').onclick = openHistory;
+    el('asst-history-close').onclick = closeHistory;
+    // 点遮罩关抽屉：dialog 自身是唯一的 backdrop 命中目标。
+    el('asst-history').addEventListener('click', (event) => {
+      if (event.target === event.currentTarget) closeHistory();
+    });
     el('asst-question').addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && !event.shiftKey) {
         event.preventDefault();
