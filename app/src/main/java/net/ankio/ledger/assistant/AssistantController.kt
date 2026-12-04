@@ -91,7 +91,7 @@ class AssistantController(private val app: LedgerApp) {
             } catch (error: Exception) {
                 // 原始异常只进日志，页面只看到按类型翻译过的文案，避免暴露传输层术语。
                 android.util.Log.w("Assistant", "查询失败: ${error.javaClass.simpleName}", error)
-                AssistantResult(status = "failed", error = failureText(error), detail = error.javaClass.simpleName.take(40))
+                AssistantResult(status = "failed", error = failureText(error), detail = diagnostic(error))
             }
             val state = when {
                 result.status == "failed" -> "failed"
@@ -140,6 +140,14 @@ class AssistantController(private val app: LedgerApp) {
         is java.net.UnknownHostException, is java.net.ConnectException -> "网络不通，请检查网络或服务地址"
         is java.io.IOException -> "网络连接中断，请重试"
         else -> "查询中断，请重试"
+    }
+
+    /** 诊断码：异常类名加上项目内的第一个栈帧，页面一屏就能看全。 */
+    private fun diagnostic(error: Exception): String {
+        val frame = error.stackTrace.firstOrNull { it.className.startsWith("net.ankio") }
+            ?: error.stackTrace.firstOrNull()
+        val at = frame?.let { "${it.fileName ?: it.className}:${it.lineNumber}" }.orEmpty()
+        return (error.javaClass.simpleName + if (at.isBlank()) "" else " @ $at").take(80)
     }
 
     /** 可回放上下文：只保留问句与受控状态。 */
