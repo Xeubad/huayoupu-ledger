@@ -1,5 +1,6 @@
 package net.ankio.ledger.ui
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
@@ -283,6 +284,8 @@ class MainActivity : Activity() {
         if (!ready) { finish(); return }
         webView.evaluateJavascript("window.LedgerUI.back()") { handled -> if (handled != "true") finish() }
     }
+    // Android 13 起已注册 OnBackInvokedCallback；这里只兜底 API 30-32 的实体返回键。
+    @SuppressLint("GestureBackNavigation")
     @Deprecated("Native activity back navigation")
     override fun onBackPressed() = handleBack()
     private var captureRestoreEpoch=0
