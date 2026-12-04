@@ -377,7 +377,8 @@ const AssistantScreen = (() => {
     drawLog();
     drawComposer();
     scrollBottom();
-    pollDeadline = Date.now() + 60_000;
+    // 轮询最多持续 90 秒（超过助手的 60 秒总预算），避免长回答还没写完就停止刷新。
+    pollDeadline = Date.now() + 90_000;
     startPolling();
   }
 

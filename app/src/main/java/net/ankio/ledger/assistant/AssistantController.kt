@@ -136,6 +136,8 @@ class AssistantController(private val app: LedgerApp) {
         }
         is AssistantServiceException -> "模型服务返回错误：${error.message?.take(60) ?: ""}"
         is AssistantProtocolException -> "返回内容无法识别，请检查 API 地址是否以 /v1 结尾"
+        is com.google.adk.kt.agents.LlmCallsLimitExceededException ->
+            "查询步骤太多，没能给出结论，换个更具体的问法试试"
         is java.net.SocketTimeoutException -> "模型服务响应超时，请重试"
         is java.net.UnknownHostException, is java.net.ConnectException -> "网络不通，请检查网络或服务地址"
         is java.io.IOException -> "网络连接中断，请重试"
