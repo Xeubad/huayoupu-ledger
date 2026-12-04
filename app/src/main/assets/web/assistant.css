@@ -54,9 +54,11 @@
 .asst-history-actions button:active{background:#5b647212}
 
 .asst-sessions{flex:1 1 auto;display:flex;flex-direction:column;overflow-y:auto;min-height:0}
-/* 分组标题只做定位，弱化到比会话标题小一号、浅一档。 */
-.asst-group{margin:12px 0 2px;padding:0 10px;font-size:12px;color:#9aa1ab}
-.asst-group:first-child{margin-top:0}
+/* 分组标题只做定位，弱化到比会话标题小一号、浅一档。
+   吸顶用白色背景盖住滚过内容，间距改 padding 提供，margin 会留下透明缝。 */
+.asst-group{position:sticky;top:0;z-index:1;margin:0;padding:10px 10px 4px;
+  background:#fff;font-size:12px;color:#9aa1ab}
+.asst-group:first-child{padding-top:0}
 .asst-session{display:flex;align-items:center;gap:8px;width:100%;max-width:none;
   padding:13px 10px;border-radius:11px;background:transparent;text-align:left;border:0;
   border-bottom:1px solid #f2f4f6}
