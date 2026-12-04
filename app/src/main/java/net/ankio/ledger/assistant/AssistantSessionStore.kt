@@ -36,7 +36,7 @@ class AssistantSessionStore(context: Context) {
         val session = JSONObject()
             .put("version", VERSION)
             .put("id", UUID.randomUUID().toString())
-            .put("title", title.take(40))
+            .put("title", title.take(TITLE_MAX))
             .put("createdAt", now)
             .put("updatedAt", now)
             .put("turns", JSONArray())
@@ -55,7 +55,7 @@ class AssistantSessionStore(context: Context) {
             .put("question", question)
             .put("state", "running")
             .put("createdAt", System.currentTimeMillis()))
-        if (session.optString("title").isBlank()) session.put("title", question.take(40))
+        if (session.optString("title").isBlank()) session.put("title", question.take(TITLE_MAX))
         session.put("updatedAt", System.currentTimeMillis())
         write(session)
         return index
@@ -129,6 +129,8 @@ class AssistantSessionStore(context: Context) {
 
     private companion object {
         const val VERSION = 1
+        // 抽屉列表一行大约放得下 20 个汉字，留一点余量后靠省略号收尾。
+        const val TITLE_MAX = 24
         val SAFE_ID = Regex("[A-Za-z0-9-]{8,64}")
     }
 }
