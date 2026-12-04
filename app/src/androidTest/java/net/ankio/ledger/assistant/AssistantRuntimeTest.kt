@@ -122,6 +122,18 @@ class AssistantRuntimeTest {
         assertTrue("second=$second", second.contains("秘密商户"))
         assertFalse("second=$second", second.contains("私密备注"))
         assertFalse("second=$second", second.contains("detail"))
+        // 明细行只留模型答题需要的字段：本地记录 ID、精确时间戳和内部状态都不出站。
+        val messages = transport.requests[1].getJSONArray("messages")
+        val toolContent = (0 until messages.length())
+            .map { messages.getJSONObject(it) }
+            .first { it.optString("role") == "tool" }
+            .getString("content")
+        val row = JSONObject(toolContent).getJSONObject("card").getJSONArray("rows").getJSONObject(0)
+        assertTrue("row=$row", row.has("merchant"))
+        assertFalse("row=$row", row.has("id"))
+        assertFalse("row=$row", row.has("occurredAt"))
+        assertFalse("row=$row", row.has("state"))
+        assertFalse("row=$row", row.has("note"))
     }
 
     /** 历史回放只带问句与状态，不带上一轮的卡片数字。 */
