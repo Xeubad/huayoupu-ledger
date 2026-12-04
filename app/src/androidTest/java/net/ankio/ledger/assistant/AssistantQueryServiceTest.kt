@@ -225,6 +225,21 @@ class AssistantQueryServiceTest {
         assertEquals("higher", card.getString("trend"))
     }
 
+    /** 按金额排序取出金额最大的几笔，不能按备注列排序。 */
+    @Test
+    fun listByAmountSortsLargestFirst() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 1000), row("2026-11-03", 9000), row("2026-11-04", 5000)))
+        val result = AssistantQueryService(store, zone).execute(
+            "ledger_list",
+            JSONObject().put("from", "2026-11-01").put("through", "2026-11-30")
+                .put("sort", "amount").put("limit", 2),
+        )
+        val rows = result.getJSONObject("card").getJSONArray("rows")
+        assertEquals(2, rows.length())
+        assertEquals(9000L, rows.getJSONObject(0).getLong("amount"))
+        assertEquals(5000L, rows.getJSONObject(1).getLong("amount"))
+    }
+
     /** 待确认账单单独列出，不影响已入账汇总。 */
     @Test
     fun reviewOnlyListsPendingRecords() = withStore { store ->

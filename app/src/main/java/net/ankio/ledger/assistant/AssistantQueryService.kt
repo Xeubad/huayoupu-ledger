@@ -378,7 +378,8 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
     private fun records(f: Filters, sort: String, limit: Int): JSONArray {
         val amount = ReimbursementStore.statisticalAmountSql()
         val (condition, args) = where(f)
-        val order = if (sort == "amount") "3 DESC,r.occurred_at DESC,r.id DESC" else "r.occurred_at DESC,r.id DESC"
+        // 按序号排序（SQLite 从 1 开始）：第 5 列才是统计金额；写错列会按备注排序。
+        val order = if (sort == "amount") "5 DESC,r.occurred_at DESC,r.id DESC" else "r.occurred_at DESC,r.id DESC"
         val rows = JSONArray()
         store.readableDatabase.rawQuery(
             "SELECT r.id,r.merchant,r.category,r.note,$amount,r.direction,r.occurred_at,r.state FROM records r " +
