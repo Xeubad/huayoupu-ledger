@@ -402,14 +402,22 @@ const AssistantScreen = (() => {
 
   function removeSession() {
     if (!currentId) return;
-    if (!confirm('删除这个会话？历史卡片会一起删除。')) return;
-    bridge.assistantDelete(currentId);
-    currentId = null;
-    readSnapshot();
-    ensureSession();
-    session = currentId ? readSession(currentId) : null;
-    draw();
-    closeHistory();
+    // WebView 默认不弹 confirm()，直接返回 false 会让删除永远不执行，改用应用内确认层。
+    showSheet('删除这个会话？', `<p class="sheet-copy">历史卡片会一起删除。</p>
+      <div class="sheet-actions">
+        <button type="button" onclick="closeSheet()">取消</button>
+        <button type="button" class="primary" id="asst-remove-confirm">删除</button>
+      </div>`);
+    el('asst-remove-confirm').onclick = () => {
+      closeSheet();
+      bridge.assistantDelete(currentId);
+      currentId = null;
+      readSnapshot();
+      ensureSession();
+      session = currentId ? readSession(currentId) : null;
+      draw();
+      closeHistory();
+    };
   }
 
   /** 跳转统计页并按卡片实际区间重算，方便核对来源记录。 */
