@@ -34,10 +34,12 @@ class AssistantQueryServiceTest {
         category: String = "餐饮",
         direction: Direction = Direction.EXPENSE,
         state: RecordState = RecordState.POSTED,
+        note: String = "",
     ) = LedgerRecord(
         capture = Capture(Source.MANUAL, "assistant-test", "", at(day)),
         bill = ParsedBill(amount, direction, merchant, category, at(day), null, true, "", true),
         state = state,
+        note = note,
     )
 
     private fun withStore(block: (LedgerStore) -> Unit) {
@@ -223,6 +225,85 @@ class AssistantQueryServiceTest {
         assertEquals(1000L, card.getLong("delta"))
         assertEquals(0.5, card.getDouble("ratio"), 0.0001)
         assertEquals("higher", card.getString("trend"))
+    }
+
+    /** keyword 可在备注中匹配，解决「吃了什么」这类内容查询。 */
+    @Test
+    fun keywordMatchesNote() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 1000, note = "重庆火锅"), row("2026-11-03", 2000)))
+        val result = AssistantQueryService(store, zone).execute(
+            "ledger_list",
+            JSONObject().put("from", "2026-11-01").put("through", "2026-11-30").put("keyword", "火锅"),
+        )
+        val rows = result.getJSONObject("card").getJSONArray("rows")
+        assertEquals(1, rows.length())
+        assertEquals(1000L, rows.getJSONObject(0).getLong("amount"))
+    }
+
+    /** keyword 在商户和分类中同样能命中。 */
+    @Test
+    fun keywordMatchesMerchantAndCategory() = withStore { store ->
+        store.merge(listOf(
+            row("2026-11-02", 1000, merchant = "瑞幸咖啡", category = "餐饮/咖啡"),
+            row("2026-11-03", 2000, merchant = "地铁", category = "交通"),
+        ))
+        val service = AssistantQueryService(store, zone)
+        fun hit(keyword: String) = service.execute(
+            "ledger_list",
+            JSONObject().put("from", "2026-11-01").put("through", "2026-11-30").put("keyword", keyword),
+        ).getJSONObject("card").getJSONArray("rows")
+        assertEquals(1, hit("瑞幸").length())
+        assertEquals(1, hit("交通").length())
+    }
+
+    /** % 和 _ 按字面匹配，不能当通配符把整表带出来。 */
+    @Test
+    fun keywordWildcardIsLiteral() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 1000), row("2026-11-03", 2000)))
+        val result = AssistantQueryService(store, zone).execute(
+            "ledger_list",
+            JSONObject().put("from", "2026-11-01").put("through", "2026-11-30").put("keyword", "%"),
+        )
+        assertEquals("no_match", result.getString("status"))
+    }
+
+    /** 渠道占位商户（支付宝支出）仍计入金额，不作为异常记录丢掉。 */
+    @Test
+    fun placeholderMerchantStillCounted() = withStore { store ->
+        store.merge(listOf(
+            row("2026-11-02", 2850, merchant = "支付宝支出"),
+            row("2026-11-03", 1000, merchant = "河南老式烩面"),
+        ))
+        val service = AssistantQueryService(store, zone)
+        val summary = service.execute(
+            "ledger_summary",
+            JSONObject().put("from", "2026-11-01").put("through", "2026-11-30"),
+        )
+        assertEquals(3850L, summary.getJSONObject("card").getJSONObject("totals").getLong("expense"))
+        val rows = service.execute(
+            "ledger_list",
+            JSONObject().put("from", "2026-11-01").put("through", "2026-11-30"),
+        ).getJSONObject("card").getJSONArray("rows")
+        // 当前按普通商户返回；「商户未知」标记留待展示层处理。
+        assertTrue((0 until rows.length()).any { rows.getJSONObject(it).getString("merchant") == "支付宝支出" })
+    }
+
+    /** 明细最多 20 条，count 是返回行数；总数要看 summary，不能拿它当全部命中。 */
+    @Test
+    fun listCapsAtTwentyWhileSummaryCountsAll() = withStore { store ->
+        store.merge((1..25).map { row("2026-11-%02d".format(it), it * 100L) })
+        val service = AssistantQueryService(store, zone)
+        val list = service.execute(
+            "ledger_list",
+            JSONObject().put("from", "2026-11-01").put("through", "2026-11-30"),
+        ).getJSONObject("card")
+        assertEquals(20, list.getJSONArray("rows").length())
+        assertEquals(20, list.getInt("count"))
+        val summary = service.execute(
+            "ledger_summary",
+            JSONObject().put("from", "2026-11-01").put("through", "2026-11-30"),
+        )
+        assertEquals(25, summary.getJSONObject("card").getJSONObject("totals").getInt("expenseCount"))
     }
 
     /** 按金额排序取出金额最大的几笔，不能按备注列排序。 */

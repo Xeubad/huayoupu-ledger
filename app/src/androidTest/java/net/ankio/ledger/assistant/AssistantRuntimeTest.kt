@@ -102,8 +102,8 @@ class AssistantRuntimeTest {
             )
         }
         assertEquals("ok", result.status)
-        assertEquals(1, cards.size)
-        assertEquals(123456L, cards[0].getJSONArray("rows").getJSONObject(0).getLong("amount"))
+        // 明细类查询只用文字回答，不再弹卡片。
+        assertTrue(cards.isEmpty())
         assertEquals(2, transport.requests.size)
 
         // 第一次请求：只有用户问句与工具声明。
