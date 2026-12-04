@@ -40,10 +40,12 @@ class AssistantRuntime(
         onCard: (JSONObject) -> Unit,
         /** 解释文本的增量回调，用于页面边生成边显示。 */
         onText: (String) -> Unit = {},
+        /** 本轮最后一次查询的继承条件，由调用方随轮次保存。 */
+        onCarry: (JSONObject) -> Unit = {},
     ): AssistantResult {
         val toolsUsed = AtomicInteger(0)
         val lastStatus = arrayOf("ok")
-        val tools = AssistantTools.all(queryService, previous) { card -> onCard(card) }.map { tool ->
+        val tools = AssistantTools.all(queryService, previous, { card -> onCard(card) }, onCarry).map { tool ->
             object : com.google.adk.kt.tools.FunctionTool(tool.name, tool.description) {
                 override fun declaration() = tool.declaration()
                 override suspend fun execute(ctx: com.google.adk.kt.tools.ToolContext, args: Map<String, Any?>): Any {

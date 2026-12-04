@@ -73,6 +73,8 @@ class LedgerTool(
     /** 上一轮已确认的条件，仅用于本地合并，不会进入出站内容。 */
     private val previous: JSONObject?,
     private val onCard: (JSONObject) -> Unit,
+    /** 每次查询的继承条件；明细不出卡时，追问仍要靠它。 */
+    private val onCarry: (JSONObject) -> Unit = {},
 ) : FunctionTool(name = declaration.name, description = declaration.description ?: "") {
 
     override fun declaration(): FunctionDeclaration = declaration
@@ -81,6 +83,8 @@ class LedgerTool(
         val result = service.execute(declaration.name, JSONObject(args), previous)
         // 只有统计、排行和对比出卡片；明细和内容类问题用文字回答，避免问「吃了什么」也弹统计卡。
         if (declaration.name != "ledger_list") result.optJSONObject("card")?.let(onCard)
+        // 卡片可能被 UI 收起或不出，追问条件单独回传，不依赖卡片是否展示。
+        result.optJSONObject("card")?.optJSONObject("detail")?.optJSONObject("carry")?.let(onCarry)
         // 模型需要看到查询结果本身才能判断条件对不对、要不要继续查；
         // detail 是前端回填条件的内部字段，rows 里的 note 是备注，两者都不出站。
         val observation = JSONObject(result.toString())
@@ -120,6 +124,7 @@ object AssistantTools {
     private val amountMax = integer("金额上限，单位分")
     private val tags = array("账单标签，可多个")
     private val reimbursement = Schema(type = Type.STRING, description = "报销属性：required 或 notRequired", enum = listOf("required", "notRequired"))
+    private val reset = Schema(type = Type.BOOLEAN, description = "用户换了全新话题、与上一轮无关时传 true，清空上一轮条件")
 
     private fun schema(extra: Map<String, Schema> = emptyMap()): Schema = Schema(
         type = Type.OBJECT,
@@ -129,6 +134,7 @@ object AssistantTools {
             "keyword" to string("在商户、分类或备注中搜索的关键词，用于「吃了什么」这类内容查询"),
             "account" to account,
             "amountMin" to amountMin, "amountMax" to amountMax, "tags" to tags, "reimbursement" to reimbursement,
+            "reset" to reset,
         ) + extra,
     )
 
@@ -163,8 +169,12 @@ object AssistantTools {
         ),
     )
 
-    fun all(service: AssistantQueryService, previous: JSONObject?, onCard: (JSONObject) -> Unit) =
-        declarations().map { LedgerTool(it, service, previous, onCard) }
+    fun all(
+        service: AssistantQueryService,
+        previous: JSONObject?,
+        onCard: (JSONObject) -> Unit,
+        onCarry: (JSONObject) -> Unit = {},
+    ) = declarations().map { LedgerTool(it, service, previous, onCard, onCarry) }
 }
 
 /** 助手人设：自己规划要查什么，按工具返回的真实数据作答。 */
@@ -183,7 +193,7 @@ object AssistantPrompt {
         3. 回答内容类问题（如吃了什么、买了什么）时，按商户归纳账单；账单没有菜品字段，只能依据商户、分类和金额回答，不要编造菜品。
         4. 商户名是「支付宝支出」「微信支付」「导入账单」「给商家看订单」这类渠道名时，说明这笔看不出具体商户，不要当成店名或菜品。
         5. 回答必须基于工具返回的数字，不要自己计算或编造；金额按 ¥1234.56 显示，百分比保留一位小数，没查到的内容不要猜。
-        6. 用户追问「那上个月呢」「只看微信」时，只改动用户明确提到的条件，其余沿用上一轮；用户换了全新话题时不要沿用旧条件。
+        6. 用户追问「那上个月呢」「只看微信」时，只传用户明确提到的条件，其余条件会自动沿用上一轮；用户换了全新话题时，传 reset=true 清空旧条件。
         7. 最多 4 轮工具调用；超过就基于已有结果回答，并说明还缺什么。
         8. 统计、排行和对比会由本地卡片展示；内容类问题直接用文字回答，不要为了出卡片去调用统计工具。
         9. 回复用简体中文，不超过五句话；需要分点时用短列表，不要输出表格。

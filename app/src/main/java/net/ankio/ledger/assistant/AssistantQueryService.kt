@@ -165,15 +165,14 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
     // ---- 条件解析 ----
 
     private fun filters(args: JSONObject, previous: JSONObject?, selection: JSONObject?): Filters {
-        // 追问沿用上一轮条件；若模型给出了不同的日期区间，视为新话题，从空条件开始。
-        val explicitPeriod = args.has("from") || args.has("through") || args.has("period")
-        val samePeriod = previous != null && (
-            (args.optString("from") == previous.optString("from") && args.optString("through") == previous.optString("through")) ||
-                (args.optString("period").isNotEmpty() && args.optString("period") == previous.optString("period"))
-            )
-        val merged = if (previous != null && (!explicitPeriod || samePeriod)) {
-            JSONObject(previous.toString())
-        } else JSONObject()
+        // 追问沿用上一轮条件；只有模型明确说换话题（reset）才清空。
+        // 早期实现用「日期不同=新话题」判断，导致「那上个月呢」丢掉餐饮等条件。
+        val reset = args.optBoolean("reset", false)
+        val merged = if (previous != null && !reset) JSONObject(previous.toString()) else JSONObject()
+        // 本轮显式给了周期就以本轮为准，否则上一轮的日期区间会把新周期盖掉。
+        if (args.has("from") || args.has("through") || args.has("period")) {
+            merged.remove("from"); merged.remove("through"); merged.remove("period")
+        }
         selection?.optJSONObject("filters")?.let { picked -> pickInto(merged, picked) }
         for (key in args.keys()) {
             if (key in ARG_KEYS) merged.put(key, args.get(key))

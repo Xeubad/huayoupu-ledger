@@ -136,6 +136,38 @@ class AssistantQueryServiceTest {
         assertEquals(3000L, second.getJSONObject("card").getJSONObject("totals").getLong("expense"))
     }
 
+    /** 追问只换周期时，分类等条件必须继续生效（真实模型实测踩过）。 */
+    @Test
+    fun followUpWithNewPeriodKeepsCategory() = withStore { store ->
+        store.merge(
+            listOf(
+                row("2026-11-02", 1000, category = "餐饮"),
+                row("2026-11-03", 2000, category = "交通"),
+                row("2026-10-02", 3000, category = "餐饮"),
+            )
+        )
+        val previous = JSONObject().put("from", "2026-11-01").put("through", "2026-11-30").put("category", "餐饮")
+        val result = AssistantQueryService(store, zone).execute(
+            "ledger_summary",
+            JSONObject().put("from", "2026-10-01").put("through", "2026-10-31"),
+            previous = previous,
+        )
+        assertEquals(3000L, result.getJSONObject("card").getJSONObject("totals").getLong("expense"))
+    }
+
+    /** 模型判断换了话题时传 reset，上一轮条件全部清空。 */
+    @Test
+    fun resetDropsPreviousFilters() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 1000, category = "餐饮"), row("2026-11-03", 2000, category = "交通")))
+        val previous = JSONObject().put("from", "2026-11-01").put("through", "2026-11-30").put("category", "餐饮")
+        val result = AssistantQueryService(store, zone).execute(
+            "ledger_summary",
+            JSONObject().put("reset", true).put("from", "2026-11-01").put("through", "2026-11-30"),
+            previous = previous,
+        )
+        assertEquals(3000L, result.getJSONObject("card").getJSONObject("totals").getLong("expense"))
+    }
+
     /** 新话题不带 previous，旧条件不会残留。 */
     @Test
     fun newTopicStartsWithEmptyFilters() = withStore { store ->

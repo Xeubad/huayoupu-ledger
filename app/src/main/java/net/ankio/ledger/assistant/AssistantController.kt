@@ -51,6 +51,8 @@ class AssistantController(private val app: LedgerApp) {
         val history = history(session)
         // 模型可能连着查好几个工具；同类卡片只留最后一张，并限制总数，避免一次回答堆满屏幕。
         val collected = mutableListOf<JSONObject>()
+        // 本轮用于作答的查询条件，独立于卡片保存：明细不出卡时追问仍能继承。
+        var carry: JSONObject? = null
         // 增量文本累积在内存里，按固定间隔落盘，避免每个字都重写整份会话。
         val streamed = StringBuilder()
         var lastWrite = 0L
@@ -82,6 +84,7 @@ class AssistantController(private val app: LedgerApp) {
                             app.changed()
                         }
                     },
+                    onCarry = { latest -> carry = latest },
                 )
             } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
                 // 总预算超时也走失败态，否则轮次会一直停在运行中。
@@ -102,6 +105,8 @@ class AssistantController(private val app: LedgerApp) {
                 .put("state", state)
                 .put("status", result.status)
                 .put("cards", JSONArray(collected.toList()))
+                // 追问条件跟着轮次保存，明细不出卡时也能继承。
+                .put("carry", carry ?: JSONObject.NULL)
                 .put("explanation", result.explanation)
                 .put("error", result.error)
                 .put("errorDetail", result.detail)
@@ -162,12 +167,13 @@ class AssistantController(private val app: LedgerApp) {
         }
     }
 
-    /** 最近一轮卡片里保存的继承条件。 */
+    /** 最近一轮保存的继承条件；旧会话没有该字段时回退到卡片里的 carry。 */
     private fun lastCarry(session: JSONObject): JSONObject? {
         val turns = session.optJSONArray("turns") ?: return null
         for (i in turns.length() - 1 downTo 0) {
             val turn = turns.optJSONObject(i) ?: continue
             if (turn.optString("state") != "completed") continue
+            turn.optJSONObject("carry")?.let { return it }
             val cards = turn.optJSONArray("cards") ?: continue
             val card = cards.optJSONObject(cards.length() - 1) ?: continue
             card.optJSONObject("detail")?.optJSONObject("carry")?.let { return it }
