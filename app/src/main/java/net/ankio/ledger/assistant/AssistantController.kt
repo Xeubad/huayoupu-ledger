@@ -49,7 +49,8 @@ class AssistantController(private val app: LedgerApp) {
         // 追问继承：取最近一轮已完成查询的条件，条件只在本地使用。
         val previous = lastCarry(session)
         val history = history(session)
-        val cards = JSONArray()
+        // 模型可能连着查好几个工具；同类卡片只留最后一张，并限制总数，避免一次回答堆满屏幕。
+        val collected = mutableListOf<JSONObject>()
         runningSession = sessionId
         job = app.scope.launch {
             val result = try {
@@ -60,7 +61,12 @@ class AssistantController(private val app: LedgerApp) {
                     question = text,
                     history = history,
                     previous = previous,
-                    onCard = { card -> cards.put(card) },
+                    onCard = { card ->
+                        val key = card.optString("kind") + ":" + card.optString("groupBy", "")
+                        collected.removeAll { it.optString("kind") + ":" + it.optString("groupBy", "") == key }
+                        collected += card
+                        if (collected.size > MAX_CARDS) collected.removeAt(0)
+                    },
                 )
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
@@ -77,7 +83,7 @@ class AssistantController(private val app: LedgerApp) {
                 .put("question", text)
                 .put("state", state)
                 .put("status", result.status)
-                .put("cards", cards)
+                .put("cards", JSONArray(collected.toList()))
                 .put("explanation", result.explanation)
                 .put("error", result.error)
                 .put("createdAt", System.currentTimeMillis()))
@@ -124,5 +130,7 @@ class AssistantController(private val app: LedgerApp) {
 
     private companion object {
         const val MAX_QUESTION = 500
+        // 一轮最多展示两张卡：通常对应「总览 + 明细维度」，再多就变成报表。
+        const val MAX_CARDS = 2
     }
 }
