@@ -212,7 +212,8 @@ class HttpAssistantTransport(private val timeoutMs: Int = 30_000) : AssistantTra
             val text = stream?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
             coroutineContext.ensureActive()
             if (code !in 200..299) throw AssistantHttpException(code, text.take(200))
-            JSONObject(text)
+            // 服务地址填错时常返回 HTML 错误页，这里给出可照做的提示而不是笼统的中断。
+            runCatching { JSONObject(text) }.getOrElse { throw AssistantProtocolException("模型服务返回的不是有效数据") }
         } finally {
             connection.disconnect()
         }
@@ -246,7 +247,8 @@ class HttpAssistantTransport(private val timeoutMs: Int = 30_000) : AssistantTra
                     val data = line.removePrefix("data:").trim()
                     if (data == "[DONE]") break
                     if (data.isEmpty()) continue
-                    emit(JSONObject(data))
+                    // 心跳或非 JSON 的行直接跳过，避免一行坏数据中断整段回复。
+                    runCatching { JSONObject(data) }.getOrNull()?.let { emit(it) }
                 }
             }
         } finally {
@@ -260,3 +262,6 @@ class AssistantHttpException(val code: Int, val body: String) : Exception("HTTP 
 
 /** 服务在流里返回业务错误（如模型不可用），与 HTTP 状态码无关。 */
 class AssistantServiceException(message: String) : Exception(message)
+
+/** 返回内容不是可解析的 JSON，通常是服务地址填错或不是 OpenAI 兼容接口。 */
+class AssistantProtocolException(message: String) : Exception(message)

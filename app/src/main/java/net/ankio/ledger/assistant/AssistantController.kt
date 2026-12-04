@@ -85,13 +85,13 @@ class AssistantController(private val app: LedgerApp) {
                 )
             } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
                 // 总预算超时也走失败态，否则轮次会一直停在运行中。
-                AssistantResult(status = "failed", error = "模型服务响应超时，请重试")
+                AssistantResult(status = "failed", error = "模型服务响应超时，请重试", detail = "Timeout")
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
                 // 原始异常只进日志，页面只看到按类型翻译过的文案，避免暴露传输层术语。
                 android.util.Log.w("Assistant", "查询失败: ${error.javaClass.simpleName}", error)
-                AssistantResult(status = "failed", error = failureText(error))
+                AssistantResult(status = "failed", error = failureText(error), detail = error.javaClass.simpleName.take(40))
             }
             val state = when {
                 result.status == "failed" -> "failed"
@@ -104,6 +104,7 @@ class AssistantController(private val app: LedgerApp) {
                 .put("cards", JSONArray(collected.toList()))
                 .put("explanation", result.explanation)
                 .put("error", result.error)
+                .put("errorDetail", result.detail)
                 .put("createdAt", System.currentTimeMillis()))
             runningSession = null
             job = null
@@ -134,6 +135,7 @@ class AssistantController(private val app: LedgerApp) {
             else -> "模型服务返回错误（HTTP ${error.code}）"
         }
         is AssistantServiceException -> "模型服务返回错误：${error.message?.take(60) ?: ""}"
+        is AssistantProtocolException -> "返回内容无法识别，请检查 API 地址是否以 /v1 结尾"
         is java.net.SocketTimeoutException -> "模型服务响应超时，请重试"
         is java.net.UnknownHostException, is java.net.ConnectException -> "网络不通，请检查网络或服务地址"
         is java.io.IOException -> "网络连接中断，请重试"

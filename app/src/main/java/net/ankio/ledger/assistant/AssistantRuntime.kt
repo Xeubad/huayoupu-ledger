@@ -18,6 +18,8 @@ data class AssistantResult(
     val status: String,
     val explanation: String = "",
     val error: String = "",
+    /** 诊断码：异常简单类名，仅失败时展示，方便远程定位问题。 */
+    val detail: String = "",
 )
 
 /**
@@ -77,7 +79,7 @@ class AssistantRuntime(
             if (error != null) {
                 // 上游错误只进日志，页面看到受控状态；卡片已由工具回调渲染，保持不变。
                 android.util.Log.w("Assistant", "ADK 事件错误: $error，事件数=${events.size}")
-                return AssistantResult(status = "failed", error = "解释没有返回，可查看下方卡片或重试")
+                return AssistantResult(status = "failed", error = "解释没有返回，可查看下方卡片或重试", detail = "EventError")
             }
             val explanation = events.mapNotNull { event -> event.content?.parts?.mapNotNull { it.text }?.joinToString("") }
                 .joinToString("").trim()

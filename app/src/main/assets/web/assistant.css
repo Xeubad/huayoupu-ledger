@@ -91,6 +91,8 @@
 .asst-answer{display:flex;flex-direction:column;gap:9px;align-self:flex-start;width:100%}
 .asst-note{margin:0;font-size:14.5px;color:#3f4650;line-height:1.75}
 .asst-note.is-error{color:#a34a3a}
+/* 诊断码只给排查用，压到最小号灰色，不干扰主提示。 */
+.asst-diag{margin:-4px 0 0;font-size:11px;color:#a6acb6;letter-spacing:.2px}
 /* 解释可能带粗体和短列表，行距和字号沿用说明文字，只补块级间距。 */
 .asst-md p{margin:0 0 6px}
 .asst-md p:last-child{margin-bottom:0}
