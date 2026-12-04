@@ -16,6 +16,8 @@ const AssistantScreen = (() => {
     return `${sign}¥${Math.floor(abs / 100).toLocaleString()}.${String(abs % 100).padStart(2, '0')}`;
   };
   const day = (ms) => localTime(ms).slice(0, 10);
+  /** 对比卡三列很窄，日期省掉年份只保留月-日。 */
+  const shortDay = (value) => String(value || '').slice(5) || String(value || '');
 
   /* ---------- 数据 ---------- */
 
@@ -185,8 +187,8 @@ const AssistantScreen = (() => {
     } else if (card.kind === 'compare') {
       const ratio = card.ratio == null ? '' : `${(card.ratio * 100).toFixed(1)}%`;
       body = `<div class="asst-summary">
-        ${stat('本期', money(card.current), `${card.from} 至 ${card.through}`)}
-        ${stat('对比期', money(card.base), `${card.baseFrom} 至 ${card.baseThrough}`)}
+        ${stat('本期', money(card.current), `${shortDay(card.from)} ~ ${shortDay(card.through)}`)}
+        ${stat('对比期', money(card.base), `${shortDay(card.baseFrom)} ~ ${shortDay(card.baseThrough)}`)}
         ${stat('差额', money(card.delta), ratio)}
       </div>`;
     } else if (card.kind === 'list') {
