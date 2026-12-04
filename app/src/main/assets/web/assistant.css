@@ -98,6 +98,11 @@
 .asst-md li{margin:2px 0}
 .asst-md strong{font-weight:600;color:#15181d}
 .asst-md code{padding:1px 4px;border-radius:4px;background:#eceef1;font-size:.95em}
+/* 流式输出时在末尾留一根细光标，让「还在写」这件事可见。 */
+.asst-md.is-streaming::after{content:'';display:inline-block;width:2px;height:1em;margin-left:2px;
+  vertical-align:-2px;background:#16866c;animation:asst-caret 1s steps(2) infinite}
+@keyframes asst-caret{50%{opacity:0}}
+@media(prefers-reduced-motion:reduce){.asst-md.is-streaming::after{animation:none}}
 
 /* 结果卡：浅灰底、无描边，和白页面拉开一层，不做色块仪表盘。 */
 .asst-card{display:flex;flex-direction:column;gap:12px;padding:14px 16px;border:0;

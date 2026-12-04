@@ -22,14 +22,36 @@ class AssistantModel(
     private val apiKey: String,
     private val model: String,
     private val declarations: List<FunctionDeclaration>,
+    /** 文本增量回调；上游不支持流式时不会触发。 */
+    private val onDelta: ((String) -> Unit)? = null,
 ) : Model {
     override val name: String get() = model
 
     override fun generateContent(request: LlmRequest, stream: Boolean): Flow<LlmResponse> = flow {
-        val body = AssistantOutbound.request(model, request, declarations)
-        AssistantOutbound.validate(body)
         val url = baseUrl.trimEnd('/') + "/chat/completions"
-        emit(AssistantOutbound.response(transport.complete(url, apiKey, body)))
+        val body = AssistantOutbound.request(model, request, declarations, stream)
+        AssistantOutbound.validate(body)
+        if (!stream) {
+            emit(AssistantOutbound.response(transport.complete(url, apiKey, body)))
+            return@flow
+        }
+        val text = StringBuilder()
+        val calls = mutableMapOf<Int, AssistantOutbound.FunctionCallDraft>()
+        var chunks = 0
+        transport.stream(url, apiKey, body).collect { chunk ->
+            chunks++
+            AssistantOutbound.textDelta(chunk).takeIf { it.isNotEmpty() }?.let {
+                text.append(it)
+                onDelta?.invoke(it)
+            }
+            AssistantOutbound.accumulate(chunk, calls)
+        }
+        if (chunks == 0) {
+            // 上游把流式请求当普通请求整段返回时，退回一次性读取。
+            emit(AssistantOutbound.response(transport.complete(url, apiKey, AssistantOutbound.request(model, request, declarations, false))))
+            return@flow
+        }
+        emit(AssistantOutbound.response(text.toString(), calls.toSortedMap().values.map { it.toCall() }))
     }
 }
 

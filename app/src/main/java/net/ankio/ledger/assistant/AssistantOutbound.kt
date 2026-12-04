@@ -9,6 +9,10 @@ import com.google.adk.kt.types.Schema
 import com.google.adk.kt.types.Type
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -27,7 +31,12 @@ object AssistantOutbound {
     /** 工具结果只允许回传固定状态，其余键（金额、笔数、分组）在出站前再裁剪一次。 */
     val TOOL_RESULT_KEYS = setOf("status")
 
-    fun request(model: String, request: LlmRequest, declarations: List<com.google.adk.kt.types.FunctionDeclaration>): JSONObject {
+    fun request(
+        model: String,
+        request: LlmRequest,
+        declarations: List<com.google.adk.kt.types.FunctionDeclaration>,
+        stream: Boolean = false,
+    ): JSONObject {
         val body = JSONObject().put("model", model).put("temperature", 0)
         val messages = JSONArray()
         for (content in request.contents) messages.put(message(content))
@@ -37,7 +46,7 @@ object AssistantOutbound {
             tools.put(JSONObject().put("type", "function").put("function", function(declaration)))
         }
         if (tools.length() > 0) body.put("tools", tools)
-        body.put("stream", false)
+        body.put("stream", stream)
         return body
     }
 
@@ -131,11 +140,53 @@ object AssistantOutbound {
         }
         return LlmResponse.builder().content(Content(role = "model", parts = parts)).build()
     }
+
+    /** 流式分片里的文本增量；首片常带 content:null，不能当成字符串 "null" 显示。 */
+    fun textDelta(chunk: JSONObject): String =
+        chunk.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
+            ?.opt("content")?.takeIf { it != JSONObject.NULL }?.toString().orEmpty()
+
+    /** 工具调用在流式响应里被拆成多片，只能按 index 累加后再拼回完整调用。 */
+    fun accumulate(chunk: JSONObject, calls: MutableMap<Int, FunctionCallDraft>): Boolean {
+        val deltas = chunk.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
+            ?.optJSONArray("tool_calls") ?: return false
+        for (i in 0 until deltas.length()) {
+            val delta = deltas.optJSONObject(i) ?: continue
+            val draft = calls.getOrPut(delta.optInt("index", i)) { FunctionCallDraft() }
+            delta.optString("id").takeIf { it.isNotBlank() }?.let { draft.id = it }
+            val fn = delta.optJSONObject("function")
+            fn?.optString("name")?.takeIf { it.isNotBlank() }?.let { draft.name = it }
+            fn?.optString("arguments")?.let { draft.arguments.append(it) }
+        }
+        return true
+    }
+
+    class FunctionCallDraft {
+        var id: String? = null
+        var name: String = ""
+        val arguments = StringBuilder()
+
+        fun toCall(): FunctionCall {
+            val args = runCatching { JSONObject(arguments.toString()) }.getOrDefault(JSONObject())
+            return FunctionCall(name = name, args = args.keys().asSequence().associateWith { args.get(it) }, id = id)
+        }
+    }
+
+    /** 流式结束后把累计文本和工具调用拼成一次完整响应，ADK 只看到普通的一次模型返回。 */
+    fun response(text: String, calls: List<FunctionCall>): LlmResponse {
+        val parts = mutableListOf<Part>()
+        text.trim().takeIf { it.isNotEmpty() }?.let { parts += Part(text = it) }
+        calls.forEach { parts += Part(functionCall = it) }
+        return LlmResponse.builder().content(Content(role = "model", parts = parts)).build()
+    }
 }
 
 /** 传输层可注入假实现，测试不需要真实网络。 */
-fun interface AssistantTransport {
+interface AssistantTransport {
     suspend fun complete(url: String, apiKey: String, body: JSONObject): JSONObject
+
+    /** 流式分片。默认不支持，模型层会回落到 [complete]。 */
+    fun stream(url: String, apiKey: String, body: JSONObject): Flow<JSONObject> = emptyFlow()
 }
 
 /** 零依赖 HTTP 实现；超时同时覆盖连接与读取，取消时中断协程。 */
@@ -164,6 +215,41 @@ class HttpAssistantTransport(private val timeoutMs: Int = 30_000) : AssistantTra
             connection.disconnect()
         }
     }
+
+    /** 逐行解析 SSE（`data: {...}`）；服务不支持流式时返回空流，由模型层回落。 */
+    override fun stream(url: String, apiKey: String, body: JSONObject): Flow<JSONObject> = flow {
+        val parsed = URL(url)
+        require(parsed.protocol == "http" || parsed.protocol == "https") { "仅支持 HTTP 或 HTTPS 地址" }
+        val connection = (parsed.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("Authorization", "Bearer $apiKey")
+            setRequestProperty("Accept", "text/event-stream")
+        }
+        try {
+            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                val text = connection.errorStream?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
+                throw AssistantHttpException(code, text.take(200))
+            }
+            connection.inputStream.bufferedReader().use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val data = line.removePrefix("data:").trim()
+                    if (data == "[DONE]") break
+                    if (data.isEmpty()) continue
+                    emit(JSONObject(data))
+                }
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }.flowOn(Dispatchers.IO)
 }
 
 /** 保留状态码，界面据此区分认证失败、限流和超时。 */

@@ -36,6 +36,8 @@ class AssistantRuntime(
         history: List<Pair<String, String>> = emptyList(),
         previous: JSONObject? = null,
         onCard: (JSONObject) -> Unit,
+        /** 解释文本的增量回调，用于页面边生成边显示。 */
+        onText: (String) -> Unit = {},
     ): AssistantResult {
         val toolsUsed = AtomicInteger(0)
         val lastStatus = arrayOf("ok")
@@ -53,7 +55,7 @@ class AssistantRuntime(
         }
         val agent = LlmAgent.builder()
             .name(AGENT_NAME)
-            .model(AssistantModel(transport, baseUrl, apiKey, model, tools.map { it.declaration() }))
+            .model(AssistantModel(transport, baseUrl, apiKey, model, tools.map { it.declaration() }, onText))
             .instruction(AssistantPrompt.INSTRUCTION)
             .tools(tools)
             .build()
@@ -68,7 +70,7 @@ class AssistantRuntime(
                     APP_NAME, USER_ID, sessionId,
                     Content(role = "user", parts = listOf(Part(text = prompt))),
                     emptyMap(),
-                    RunConfig(streamingMode = StreamingMode.NONE, maxLlmCalls = MAX_LLM_CALLS),
+                    RunConfig(streamingMode = StreamingMode.SSE, maxLlmCalls = MAX_LLM_CALLS),
                 ).toList()
             }
             val error = events.firstNotNullOfOrNull { it.errorMessage?.takeIf(String::isNotBlank) }

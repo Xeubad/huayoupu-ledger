@@ -51,6 +51,9 @@ class AssistantController(private val app: LedgerApp) {
         val history = history(session)
         // 模型可能连着查好几个工具；同类卡片只留最后一张，并限制总数，避免一次回答堆满屏幕。
         val collected = mutableListOf<JSONObject>()
+        // 增量文本累积在内存里，按固定间隔落盘，避免每个字都重写整份会话。
+        val streamed = StringBuilder()
+        var lastWrite = 0L
         runningSession = sessionId
         job = app.scope.launch {
             val result = try {
@@ -66,6 +69,15 @@ class AssistantController(private val app: LedgerApp) {
                         collected.removeAll { it.optString("kind") + ":" + it.optString("groupBy", "") == key }
                         collected += card
                         if (collected.size > MAX_CARDS) collected.removeAt(0)
+                    },
+                    onText = { delta ->
+                        streamed.append(delta)
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (now - lastWrite >= STREAM_WRITE_MS) {
+                            lastWrite = now
+                            sessions.streamTurn(sessionId, index, streamed.toString())
+                            app.changed()
+                        }
                     },
                 )
             } catch (error: kotlinx.coroutines.CancellationException) {
@@ -132,5 +144,7 @@ class AssistantController(private val app: LedgerApp) {
         const val MAX_QUESTION = 500
         // 一轮最多展示两张卡：通常对应「总览 + 明细维度」，再多就变成报表。
         const val MAX_CARDS = 2
+        // 约 4 次/秒，页面轮询周期比它稍长，肉眼看到的是连续添字。
+        const val STREAM_WRITE_MS = 250L
     }
 }

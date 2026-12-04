@@ -65,7 +65,8 @@ const AssistantScreen = (() => {
 
   function startPolling() {
     stopPolling();
-    poller = setInterval(() => {
+    // 运行中加密到 300ms 才能看到逐字出现；空闲时回落，减少无谓读取。
+    const tick = () => {
       if (typeof page !== 'undefined' && page !== 'assistant') {
         stopPolling();
         return;
@@ -82,12 +83,17 @@ const AssistantScreen = (() => {
         // 新内容到达时跟到底部，不打断用户上翻查看历史的手势。
         if (running || before) scrollBottom();
       }
-      if (!running && Date.now() > pollDeadline) stopPolling();
-    }, 900);
+      if (!running && Date.now() > pollDeadline) {
+        poller = null;
+        return;
+      }
+      poller = setTimeout(tick, running ? 300 : 900);
+    };
+    poller = setTimeout(tick, 200);
   }
 
   function stopPolling() {
-    if (poller) clearInterval(poller);
+    if (poller) clearTimeout(poller);
     poller = null;
   }
 
@@ -177,7 +183,8 @@ const AssistantScreen = (() => {
     const cards = turn.cards || [];
     // 每条说明带错误标记，失败文案单独着色，其余保持中性灰。
     const notes = [];
-    if (state === 'running') notes.push({ text: statusText('running') });
+    // 已有流式文本时不再显示「正在查询」，否则同一段内容会出现两行提示。
+    if (state === 'running' && !turn.explanation) notes.push({ text: statusText('running') });
     else if (state === 'interrupted') notes.push({ text: '本轮已停止' });
     else if (state === 'failed') notes.push({ text: turn.error || '查询失败，可重试', error: true });
     else if (status && status !== 'ok') notes.push({ text: statusText(status) });
@@ -185,7 +192,7 @@ const AssistantScreen = (() => {
       <div class="asst-question">${escapeHtml(turn.question || '')}</div>
       <div class="asst-answer">
         ${notes.map((note) => `<p class="asst-note${note.error ? ' is-error' : ''}">${escapeHtml(note.text)}</p>`).join('')}
-        ${turn.explanation ? `<div class="asst-note asst-md">${renderMarkdown(turn.explanation)}</div>` : ''}
+        ${turn.explanation ? `<div class="asst-note asst-md${state === 'running' ? ' is-streaming' : ''}">${renderMarkdown(turn.explanation)}</div>` : ''}
         ${cards.map(renderCard).join('')}
       </div>
     </div>`;
