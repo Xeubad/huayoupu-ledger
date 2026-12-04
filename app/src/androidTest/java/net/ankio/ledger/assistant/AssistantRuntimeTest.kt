@@ -136,6 +136,42 @@ class AssistantRuntimeTest {
         assertFalse("row=$row", row.has("note"))
     }
 
+    /** 内容类问题即使模型调了统计工具，也不向页面交卡片（实测模型会为归纳商户改调 breakdown）。 */
+    @Test
+    fun contentQuestionSuppressesCards() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 1000, "小馆")))
+        val transport = FakeTransport(listOf(
+            FakeTransport.toolCall("ledger_breakdown", """{"from":"2026-11-01","through":"2026-11-30","groupBy":"merchant"}"""),
+            FakeTransport.text("这个月吃了小馆"),
+        ))
+        val cards = mutableListOf<JSONObject>()
+        runBlocking {
+            AssistantRuntime(AssistantQueryService(store, zone), transport).run(
+                baseUrl = "https://example.test/v1", apiKey = "k", model = "m",
+                question = "这个月我都吃了什么", onCard = { cards += it },
+            )
+        }
+        assertTrue("cards=$cards", cards.isEmpty())
+    }
+
+    /** 金额类问题仍要出卡，内容词判断不能误伤「餐饮花了多少」。 */
+    @Test
+    fun amountQuestionStillEmitsCard() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 1000, "小馆")))
+        val transport = FakeTransport(listOf(
+            FakeTransport.toolCall("ledger_summary", """{"from":"2026-11-01","through":"2026-11-30"}"""),
+            FakeTransport.text("这个月餐饮花了 10.00 元"),
+        ))
+        val cards = mutableListOf<JSONObject>()
+        runBlocking {
+            AssistantRuntime(AssistantQueryService(store, zone), transport).run(
+                baseUrl = "https://example.test/v1", apiKey = "k", model = "m",
+                question = "这个月餐饮花了多少", onCard = { cards += it },
+            )
+        }
+        assertEquals(1, cards.size)
+    }
+
     /** 历史回放只带问句与状态，不带上一轮的卡片数字。 */
     @Test
     fun replayHistoryExcludesLedgerNumbers() = withStore { store ->

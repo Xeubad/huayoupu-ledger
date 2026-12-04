@@ -45,7 +45,10 @@ class AssistantRuntime(
     ): AssistantResult {
         val toolsUsed = AtomicInteger(0)
         val lastStatus = arrayOf("ok")
-        val tools = AssistantTools.all(queryService, previous, { card -> onCard(card) }, onCarry).map { tool ->
+        // 内容类问题（吃了什么、买了什么）只用文字回答；即使模型为了归纳去调统计工具，
+        // 也不把卡片交给页面。条件仍在本地合并，因此追问继承不受影响。
+        val suppressCards = isContentQuestion(question)
+        val tools = AssistantTools.all(queryService, previous, { card -> if (!suppressCards) onCard(card) }, onCarry).map { tool ->
             object : com.google.adk.kt.tools.FunctionTool(tool.name, tool.description) {
                 override fun declaration() = tool.declaration()
                 override suspend fun execute(ctx: com.google.adk.kt.tools.ToolContext, args: Map<String, Any?>): Any {
@@ -91,9 +94,19 @@ class AssistantRuntime(
         }
     }
 
+    /**
+     * 内容类问法：问「吃了什么、是不是吃了火锅」而不是金额、笔数、排行或对比。
+     * 只要出现吃买喝类动词且没有统计口径词就判为内容类，避免把「吃饭花了多少」误判。
+     */
+    private fun isContentQuestion(question: String): Boolean {
+        val contentVerb = listOf("吃", "买", "喝", "逛", "玩").any { question.contains(it) }
+        val asksAmount = listOf("多少", "几笔", "几项", "几次", "排行", "最多", "占比", "对比", "比上", "合计", "总额")
+            .any { question.contains(it) }
+        return contentVerb && !asksAmount
+    }
+
     /** 可回放上下文只保留用户问句与受控状态，裁剪到最近 6 个完整轮次。 */
-    private fun replay(history: List<Pair<String, String>>, question: String): String {
-        if (history.isEmpty()) return question
+    private fun replay(history: List<Pair<String, String>>, question: String): String {        if (history.isEmpty()) return question
         val recent = history.takeLast(MAX_HISTORY_TURNS)
         return buildString {
             appendLine("最近对话（仅供理解追问，不包含任何金额数据）：")
