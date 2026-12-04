@@ -97,18 +97,37 @@ const AssistantScreen = (() => {
     drawSetup();
   }
 
+  /** 会话按最后活动时间分组，和列表本身的时间倒序一致。 */
+  function groupLabel(ms) {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const dayMs = 86400000;
+    if (ms >= start) return '今天';
+    if (ms >= start - dayMs) return '昨天';
+    if (ms >= start - 7 * dayMs) return '近 7 天';
+    if (ms >= start - 30 * dayMs) return '近 30 天';
+    return '更早';
+  }
+
   function drawList() {
     const box = el('asst-sessions');
     if (!box) return;
     const items = snapshot.sessions || [];
+    // 按组插入小标题，同一组只出现一次。
+    let lastGroup = '';
     box.innerHTML = items.length === 0
       ? '<p class="muted small">还没有对话</p>'
-      : items.map((item) => `
+      : items.map((item) => {
+        const group = groupLabel(item.updatedAt || 0);
+        const head = group === lastGroup ? '' : `<p class="asst-group">${group}</p>`;
+        lastGroup = group;
+        return `${head}
         <button type="button" class="asst-session${item.id === currentId ? ' active' : ''}" data-id="${item.id}">
           <span class="asst-session-title">${escapeHtml(item.title || '新对话')}</span>
           ${item.running ? '<span class="asst-badge">进行中</span>' : ''}
           <span class="asst-session-time">${day(item.updatedAt)}</span>
-        </button>`).join('');
+        </button>`;
+      }).join('');
     box.querySelectorAll('.asst-session').forEach((button) => {
       button.onclick = () => {
         currentId = button.dataset.id;
