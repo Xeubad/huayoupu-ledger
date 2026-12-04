@@ -175,8 +175,9 @@ const AssistantScreen = (() => {
         ${stat('结余', money(t.balance), '')}
       </div>`;
     } else if (card.kind === 'breakdown') {
-      body = (card.rows || []).map((row, i) => `<div class="asst-row">
-        <span class="asst-rank">${i + 1}</span>
+      // 分类行用统计页同一套图标，商户分组没有图标时退回首字。
+      body = (card.rows || []).map((row) => `<div class="asst-row">
+        ${categoryBadge(row.name, card.direction)}
         <span class="asst-name">${escapeHtml(row.name)}</span>
         <span class="asst-amount">${money(row.amount)}</span>
         <span class="asst-count">${row.count} 笔</span>
@@ -189,9 +190,10 @@ const AssistantScreen = (() => {
         ${stat('差额', money(card.delta), ratio)}
       </div>`;
     } else if (card.kind === 'list') {
-      body = (card.rows || []).map((row) => `<div class="asst-row">
-        <span class="asst-name">${escapeHtml(row.merchant || '未填写商户')}</span>
-        <span class="asst-sub">${escapeHtml(row.category || '')} · ${day(row.occurredAt)}</span>
+      body = (card.rows || []).map((row) => `<div class="asst-row is-list">
+        ${categoryBadge(row.category || row.merchant || '其他', row.direction)}
+        <span class="asst-name">${escapeHtml(row.merchant || '未填写商户')}
+          <span class="asst-sub">${escapeHtml(row.category || '')} · ${day(row.occurredAt)}</span></span>
         <span class="asst-amount">${money(row.amount)}</span>
       </div>`).join('');
     }

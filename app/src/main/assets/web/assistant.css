@@ -84,11 +84,15 @@
 .asst-stat small{font-size:11px;color:#9aa1ab;font-variant-numeric:tabular-nums}
 
 .asst-row{display:grid;grid-template-columns:auto 1fr auto auto;align-items:center;gap:10px;
-  padding:9px 0;border-top:1px solid #f0f1f3}
+  padding:8px 0;border-top:1px solid #f0f1f3}
 .asst-row:first-child{border-top:0;padding-top:0}
-.asst-rank{width:16px;font-size:11px;color:#b3b8c0;font-variant-numeric:tabular-nums}
+/* 复用统计页的分类图标，但在卡片里收成 30px，不和金额抢视线。 */
+.asst-row .category-icon{width:30px;height:30px;flex-basis:30px;font-size:13px}
 .asst-name{font-size:14px;color:#15181d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.asst-sub{grid-column:2;font-size:11px;color:#9aa1ab;font-variant-numeric:tabular-nums}
+/* 明细行两行文字，图标和三列排行共用同一套网格节奏。 */
+.asst-row.is-list{grid-template-columns:auto 1fr auto}
+.asst-row.is-list .asst-name{display:flex;flex-direction:column;gap:2px;white-space:normal}
+.asst-sub{font-size:11px;color:#9aa1ab;font-variant-numeric:tabular-nums}
 .asst-amount{font-size:14px;font-weight:600;color:#15181d;font-variant-numeric:tabular-nums;white-space:nowrap}
 .asst-count{font-size:11.5px;color:#9aa1ab;font-variant-numeric:tabular-nums}
 

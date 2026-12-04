@@ -92,7 +92,9 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
         val limit = args.optInt("limit", 10).also { if (it !in 1..10) throw IllegalArgumentException("分组条数需在 1 到 10 之间") }
         val rows = group(f, groupBy, limit)
         if (rows.length() == 0) return noMatch(f)
+        // 方向随卡片下发，前端才能给每一行配对应的分类图标。
         val card = JSONObject().put("kind", "breakdown").put("groupBy", groupBy)
+            .put("direction", f.direction)
             .put("from", f.from.toString()).put("through", f.through.toString())
             .put("filters", f.labels()).put("calculatedAt", System.currentTimeMillis())
             .put("rows", rows).put("detail", detailArgs(f))
