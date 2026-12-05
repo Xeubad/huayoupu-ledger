@@ -28,11 +28,7 @@ import kotlin.coroutines.coroutineContext
 object AssistantOutbound {
     private val MESSAGE_KEYS = setOf("role", "content", "tool_calls", "tool_call_id")
 
-    /** 工具结果按白名单出站：查询结果与状态可以给模型，内部条件字段不行。 */
-    val TOOL_RESULT_KEYS = setOf("status", "message", "query", "trend", "card")
-
-    /** 明细行只给模型答题需要的字段；本地 ID、精确时间、备注和内部状态都留在手机。 */
-    private val CARD_ROW_KEYS = setOf("merchant", "category", "amount", "direction", "name", "count")
+    private val toolStatuses = setOf("ok", "no_match", "needs_clarification", "invalid_filter", "unsupported", "unavailable")
 
     fun request(
         model: String,
@@ -91,33 +87,8 @@ object AssistantOutbound {
         JSONObject()
             .put("role", "tool")
             .put("tool_call_id", result.id ?: result.name)
-            .put("content", JSONObject(scopedResult(result.response)).toString())
-
-    /** 只剩 [TOOL_RESULT_KEYS] 中的键；卡片里的明细行再按 [CARD_ROW_KEYS] 裁剪。 */
-    private fun scopedResult(response: Map<String, Any?>): Map<String, Any?> =
-        response.filterKeys { it in TOOL_RESULT_KEYS }.mapValues { (key, value) ->
-            if (key == "card" && value is Map<*, *>) scopedCard(value) else value
-        }
-
-    /**
-     * 顶层键之外还要裁明细行：list 卡的 rows 带本地记录 ID、精确时间戳和内部状态，
-     * 聚合卡行是「名称/金额/笔数」。按同一个白名单过滤，两类行都只留模型需要的字段。
-     */
-    private fun scopedCard(card: Map<*, *>): Map<String, Any?> = buildMap {
-        for ((key, value) in card) {
-            val name = key?.toString() ?: continue
-            // detail 是前端回填条件的内部字段，calculatedAt 是本机时间戳，都不出站。
-            if (name == "detail" || name == "calculatedAt") continue
-            val scoped = if (name == "rows" && value is List<*>) value.mapNotNull { row ->
-                (row as? Map<*, *>)?.let { item ->
-                    item.entries.mapNotNull { (k, v) ->
-                        k?.toString()?.takeIf { it in CARD_ROW_KEYS }?.let { it to v }
-                    }.toMap()
-                }
-            } else value
-            put(name, scoped)
-        }
-    }
+            // 固定状态白名单兜底，避免后来增加的工具字段混入请求。
+            .put("content", JSONObject().put("status", result.response["status"]?.takeIf { it in toolStatuses } ?: "unavailable").toString())
 
     fun function(declaration: com.google.adk.kt.types.FunctionDeclaration): JSONObject =
         JSONObject()

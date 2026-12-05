@@ -83,13 +83,13 @@ class AssistantRuntimeTest {
         }
     }
 
-    /** 工具结果把查询数据交给模型，但内部条件字段和备注不出站。 */
+    /** 明细用本地文字回答，模型只收到固定状态。 */
     @Test
-    fun toolResultCarriesQueryDataButNotNotes() = withStore { store ->
+    fun ledgerDetailsStayLocalAndToolReturnsOnlyStatus() = withStore { store ->
         store.merge(listOf(row("2026-11-02", 123456, "秘密商户", "私密备注")))
         val transport = FakeTransport(listOf(
             FakeTransport.toolCall("ledger_list", """{"from":"2026-11-01","through":"2026-11-30"}"""),
-            FakeTransport.text("这个月有一笔 1234.56 元"),
+            FakeTransport.text("请查看本地查询结果"),
         ))
         val cards = mutableListOf<JSONObject>()
         val result = runBlocking {
@@ -115,25 +115,18 @@ class AssistantRuntimeTest {
         assertFalse("first=$first", first.contains("私密备注"))
         assertFalse("first=$first", first.contains("123456"))
 
-        // 第二次请求：查询结果随工具消息回给模型，内部条件和备注不出站。
-        val second = transport.requests[1].toString()
-        assertTrue("second=$second", second.contains("status"))
-        assertTrue("second=$second", second.contains("123456"))
-        assertTrue("second=$second", second.contains("秘密商户"))
-        assertFalse("second=$second", second.contains("私密备注"))
-        assertFalse("second=$second", second.contains("detail"))
-        // 明细行只留模型答题需要的字段：本地记录 ID、精确时间戳和内部状态都不出站。
-        val messages = transport.requests[1].getJSONArray("messages")
+        val second = transport.requests[1]
+        assertFalse(second.toString().contains("123456"))
+        assertFalse(second.toString().contains("秘密商户"))
+        assertFalse(second.toString().contains("私密备注"))
+        val messages = second.getJSONArray("messages")
         val toolContent = (0 until messages.length())
             .map { messages.getJSONObject(it) }
             .first { it.optString("role") == "tool" }
             .getString("content")
-        val row = JSONObject(toolContent).getJSONObject("card").getJSONArray("rows").getJSONObject(0)
-        assertTrue("row=$row", row.has("merchant"))
-        assertFalse("row=$row", row.has("id"))
-        assertFalse("row=$row", row.has("occurredAt"))
-        assertFalse("row=$row", row.has("state"))
-        assertFalse("row=$row", row.has("note"))
+        assertEquals("{\"status\":\"ok\"}", toolContent)
+        assertTrue(result.explanation.contains("秘密商户"))
+        assertFalse(result.explanation.contains("私密备注"))
     }
 
     /** 内容类问题即使模型调了统计工具，也不向页面交卡片（实测模型会为归纳商户改调 breakdown）。 */
@@ -190,6 +183,8 @@ class AssistantRuntimeTest {
         assertEquals(1, choices.size)
         assertEquals("merchant", choices[0].getString("field"))
         assertEquals(2, choices[0].getJSONArray("candidates").length())
+        assertFalse(transport.requests.last().toString().contains("美团外卖"))
+        assertFalse(transport.requests.last().toString().contains("美团酒店"))
     }
 
     /** 历史回放只带问句与状态，不带上一轮的卡片数字。 */
@@ -280,8 +275,8 @@ class AssistantRuntimeTest {
             .filter { it.optString("role") == "tool" }
         assertEquals(2, toolMessages.size)
         assertEquals(setOf("call_0", "call_1"), toolMessages.map { it.getString("tool_call_id") }.toSet())
-        // 两个工具的结果都要带上金额，模型才能基于完整数据回答。
-        assertTrue(second.toString().contains("6600"))
+        assertTrue(toolMessages.all { it.getString("content") == "{\"status\":\"ok\"}" })
+        assertFalse(second.toString().contains("6600"))
         assertFalse(second.toString().contains("秘密商户"))
     }
 }

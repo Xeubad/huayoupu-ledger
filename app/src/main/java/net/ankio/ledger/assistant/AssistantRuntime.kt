@@ -48,7 +48,8 @@ class AssistantRuntime(
         onChoice: (JSONObject) -> Unit = {},
     ): AssistantResult {
         val toolsUsed = AtomicInteger(0)
-        val lastStatus = arrayOf("ok")
+        var lastStatus = "ok"
+        var localAnswer = ""
         // 内容类问题（吃了什么、买了什么）只用文字回答；即使模型为了归纳去调统计工具，
         // 也不把卡片交给页面。条件仍在本地合并，因此追问继承不受影响。
         val suppressCards = isContentQuestion(question)
@@ -58,15 +59,22 @@ class AssistantRuntime(
             onCarry = onCarry,
             selection = selection,
             onChoice = onChoice,
+            onResult = { name, result ->
+                lastStatus = result.getString("status")
+                localAnswer = when {
+                    lastStatus != "ok" -> result.optString("message")
+                    name == "ledger_list" -> listAnswer(result.getJSONObject("card"))
+                    suppressCards -> "请按商户或分类重新询问账单明细。"
+                    else -> ""
+                }
+            },
         ).map { tool ->
             object : com.google.adk.kt.tools.FunctionTool(tool.name, tool.description) {
                 override fun declaration() = tool.declaration()
                 override suspend fun execute(ctx: com.google.adk.kt.tools.ToolContext, args: Map<String, Any?>): Any {
                     // 工具调用次数硬上限：超出后不再查账，直接回不可用。
                     if (toolsUsed.incrementAndGet() > MAX_TOOL_CALLS) return mapOf("status" to "unavailable")
-                    val result = tool.execute(ctx, args)
-                    (result as? Map<*, *>)?.get("status")?.let { lastStatus[0] = it.toString() }
-                    return result
+                    return tool.execute(ctx, args)
                 }
             }
         }
@@ -96,12 +104,29 @@ class AssistantRuntime(
                 android.util.Log.w("Assistant", "ADK 事件错误: $error，事件数=${events.size}")
                 return AssistantResult(status = "failed", error = "解释没有返回，可查看下方卡片或重试", detail = "EventError")
             }
+            if (toolsUsed.get() > 0) return AssistantResult(status = lastStatus, explanation = localAnswer)
             val explanation = events.mapNotNull { event -> event.content?.parts?.mapNotNull { it.text }?.joinToString("") }
                 .joinToString("").trim()
-            return AssistantResult(status = lastStatus[0], explanation = explanation)
+            return AssistantResult(status = lastStatus, explanation = explanation)
         } finally {
             runner.close()
         }
+    }
+
+    /** 明细文字由本机按账单生成；不引用备注，也不把支付渠道当作商户。 */
+    private fun listAnswer(card: JSONObject): String {
+        val rows = card.getJSONArray("rows")
+        val seen = linkedSetOf<String>()
+        var unknown = false
+        for (i in 0 until rows.length()) {
+            val merchant = rows.getJSONObject(i).optString("merchant").trim()
+            if (merchant.isEmpty() || merchant in GENERIC_MERCHANTS) unknown = true else seen += merchant
+        }
+        return buildList {
+            if (seen.isNotEmpty()) add("查到的商户：${seen.joinToString("、")}。")
+            if (unknown) add("部分账单未记录具体商户。")
+            add("账单未记录具体商品或菜品。")
+        }.joinToString("\n")
     }
 
     /**
@@ -116,7 +141,8 @@ class AssistantRuntime(
     }
 
     /** 可回放上下文只保留用户问句与受控状态，裁剪到最近 6 个完整轮次。 */
-    private fun replay(history: List<Pair<String, String>>, question: String): String {        if (history.isEmpty()) return question
+    private fun replay(history: List<Pair<String, String>>, question: String): String {
+        if (history.isEmpty()) return question
         val recent = history.takeLast(MAX_HISTORY_TURNS)
         return buildString {
             appendLine("最近对话（仅供理解追问，不包含任何金额数据）：")
@@ -130,10 +156,11 @@ class AssistantRuntime(
         const val APP_NAME = "huayoupu_ledger"
         const val AGENT_NAME = "ledger_assistant"
         const val USER_ID = "local"
-        // 模型能看到查询结果后，会自行决定是否继续查；预算只防死循环，不再按固定轮次收口。
+        // 本地结果不回传，轮次上限只用于防止模型重复查询。
         const val TIMEOUT_MS = 90_000L
         const val MAX_LLM_CALLS = 16
         const val MAX_TOOL_CALLS = 12
         const val MAX_HISTORY_TURNS = 6
+        val GENERIC_MERCHANTS = setOf("支付宝支出", "微信支付", "导入账单", "给商家看订单")
     }
 }

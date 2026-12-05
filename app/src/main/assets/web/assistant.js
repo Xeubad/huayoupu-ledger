@@ -488,7 +488,7 @@ const AssistantScreen = (() => {
     box.hidden = false;
     const config = snapshot || {};
     box.innerHTML = `
-      <p class="asst-warn">助手默认关闭。开启后，你的问题、对话上下文和查询结果（金额、笔数、商户、分类）会发送到你在 AI 设置中填写的服务地址；备注和截图始终只留在手机。</p>
+      <p class="asst-warn">助手默认关闭。开启后，你主动发送的问题、近期问句和查询状态会发送到你在 AI 设置中填写的服务地址。查到的金额、笔数、商户、分类、备注和截图只留在手机。</p>
       <label class="asst-field"><input type="checkbox" id="asst-enabled" ${config.enabled ? 'checked' : ''}> 开启账本助手</label>
       <label class="asst-field"><input type="checkbox" id="asst-consent" ${config.chatConsent ? 'checked' : ''}> 我同意把对话发送到该服务地址</label>
       <label class="asst-field">助手文本模型<input id="asst-model" value="${escapeHtml(config.model || '')}" placeholder="例如 gpt-4o-mini"></label>

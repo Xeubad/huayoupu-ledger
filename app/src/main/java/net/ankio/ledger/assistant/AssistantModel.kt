@@ -31,8 +31,8 @@ class AssistantModel(
         val url = baseUrl.trimEnd('/') + "/chat/completions"
         val body = AssistantOutbound.request(model, request, declarations, stream)
         AssistantOutbound.validate(body)
-        // 记录的轮次信息用于真机排查"步骤太多"：能看出模型是否在反复要工具。
-        android.util.Log.d("Assistant", "模型请求：已有工具结果=${request.contents.sumOf { c -> c.parts.count { it.functionResponse != null } }}，发送工具=${body.has("tools")}")
+        // 工具调用后由手机展示答案，避免模型在看不到结果时猜测金额或商户。
+        val afterTool = request.contents.any { content -> content.parts.any { it.functionResponse != null } }
         if (!stream) {
             emit(AssistantOutbound.response(transport.complete(url, apiKey, body)))
             return@flow
@@ -48,7 +48,7 @@ class AssistantModel(
             }
             AssistantOutbound.textDelta(chunk).takeIf { it.isNotEmpty() }?.let {
                 text.append(it)
-                onDelta?.invoke(it)
+                if (!afterTool) onDelta?.invoke(it)
             }
             AssistantOutbound.accumulate(chunk, calls)
         }
@@ -56,17 +56,14 @@ class AssistantModel(
         android.util.Log.d("Assistant", "模型返回：文本=${text.length} 字，工具调用=${finalCalls.map { it.name }}")
         if (chunks == 0 || (text.isBlank() && finalCalls.isEmpty())) {
             // 上游要么把流式请求当普通请求整段返回，要么流里没有可用内容；退回一次性读取兜底。
-            emit(AssistantOutbound.response(transport.complete(url, apiKey, AssistantOutbound.request(model, request, declarations, false))))
+            emit(AssistantOutbound.response(transport.complete(url, apiKey, body.put("stream", false))))
             return@flow
         }
         emit(AssistantOutbound.response(text.toString(), finalCalls))
     }
 }
 
-/**
- * 只读查账工具。查询结果原样交给模型，Agent 才能看到数据规划下一步；
- * 内部条件字段和备注属于本机信息，出站前统一裁掉。
- */
+/** 只读查账工具：结果和候选交给本机，ADK 只拿到受控状态。 */
 class LedgerTool(
     private val declaration: FunctionDeclaration,
     private val service: AssistantQueryService,
@@ -79,6 +76,7 @@ class LedgerTool(
     private val onCarry: (JSONObject) -> Unit = {},
     /** 条件有多个匹配时回传候选，由页面渲染澄清卡。 */
     private val onChoice: (JSONObject) -> Unit = {},
+    private val onResult: (String, JSONObject) -> Unit,
 ) : FunctionTool(name = declaration.name, description = declaration.description ?: "") {
 
     override fun declaration(): FunctionDeclaration = declaration
@@ -96,25 +94,8 @@ class LedgerTool(
                 .put("term", result.optString("term"))
                 .put("candidates", result.optJSONArray("candidates") ?: org.json.JSONArray()))
         }
-        // 模型需要看到查询结果本身才能判断条件对不对、要不要继续查；
-        // detail 是前端回填条件的内部字段，rows 里的 note 是备注，两者都不出站。
-        val observation = JSONObject(result.toString())
-        observation.remove("detail")
-        observation.optJSONObject("card")?.apply {
-            remove("detail")
-            optJSONArray("rows")?.let { rows ->
-                for (i in 0 until rows.length()) rows.optJSONObject(i)?.remove("note")
-            }
-        }
-        return observation.plain() as Map<String, Any?>
-    }
-
-    /** 把 org.json 转成普通 Map/List；ADK 只能正确序列化这类基础类型。 */
-    private fun Any?.plain(): Any? = when (this) {
-        null, JSONObject.NULL -> null
-        is JSONObject -> keys().asSequence().associateWith { opt(it).plain() }
-        is org.json.JSONArray -> (0 until length()).map { opt(it).plain() }
-        else -> this
+        onResult(declaration.name, result)
+        return mapOf("status" to result.getString("status"))
     }
 }
 
@@ -171,6 +152,7 @@ object AssistantTools {
             "ledger_compare", "对比两个周期的金额或笔数，返回差额与可选比例。",
             schema(mapOf(
                 "metric" to Schema(type = Type.STRING, enum = listOf("amount", "count"), description = "对比指标"),
+                "baseline" to string("本月复盘用 recent_three_months，与前三个月同期月均对比；明确指定基期时省略"),
                 "baseFrom" to string("对比起始日期 yyyy-MM-dd"),
                 "baseThrough" to string("对比结束日期 yyyy-MM-dd"),
             )),
@@ -198,31 +180,20 @@ object AssistantTools {
         onCarry: (JSONObject) -> Unit = {},
         selection: JSONObject? = null,
         onChoice: (JSONObject) -> Unit = {},
-    ) = declarations().map { LedgerTool(it, service, previous, selection, onCard, onCarry, onChoice) }
+        onResult: (String, JSONObject) -> Unit,
+    ) = declarations().map { LedgerTool(it, service, previous, selection, onCard, onCarry, onChoice, onResult) }
 }
 
-/** 助手人设：自己规划要查什么，按工具返回的真实数据作答。 */
+/** 模型只解析查账意图，结论和明细由本机生成。 */
 object AssistantPrompt {
     const val INSTRUCTION = """
-        你是花有谱记账应用的查账助手，只能调用只读工具查询账单，不能新增、修改或删除任何账单。
-        工作方式（先判断，再查询，再总结）：
-        1. 先想清楚要回答什么，再决定查哪些数据；可以一次查多项，也可以连续查。工具返回的数据就是事实来源。
-        2. 工具只是能力，不限制能回答什么问题：
-           - 金额、笔数、结余 → ledger_summary
-           - 花在哪、哪类或哪家最多 → ledger_breakdown
-           - 和上期比 → ledger_compare
-           - 走势、逐月或逐周变化 → ledger_trend，groupBy 传 week 或 month
-           - 吃了什么、买了什么、最近几笔、某个商户或分类的明细 → ledger_list，可用 keyword 在商户、分类、备注中搜索
-           口语词按分类理解：外卖、餐厅、咖啡算餐饮，打车、地铁算交通，不要为此按商户名搜索。
-           你只有这五个工具，不存在其他工具；不要在回复正文里输出任何工具调用格式的文本。
-        3. 周期说法不要自己换算：今天、上周这类用 period；「最近 7 天」传 days=7，「近半年」传 months=6；「上季度」传 period=last_quarter；「5月1日到5日」传 from=05-01、through=05-05，年份可以省略。
-        4. 用户说「不算退款」「除了交通」「去掉工资」时，把词放进 exclude 数组；不要自己从总额里扣减，也不要在回答里假装已经扣过。
-        5. 回答内容类问题（如吃了什么、买了什么）时，按商户归纳账单；账单没有菜品字段，只能依据商户、分类和金额回答，不要编造菜品。
-        6. 商户名是「支付宝支出」「微信支付」「导入账单」「给商家看订单」这类渠道名时，说明这笔看不出具体商户，不要当成店名或菜品。
-        7. 回答必须基于工具返回的数字，不要自己计算或编造；工具返回的 amount 单位是分，回答时除以 100 换算成元，按 ¥1234.56 显示；百分比保留一位小数，没查到的内容不要猜。
-        8. 用户追问「那上个月呢」「只看微信」时，只传用户明确提到的条件，其余条件会自动沿用上一轮；用户换了全新话题时，传 reset=true 清空旧条件。工具返回 needs_clarification 时，把候选原样列出请用户选择，不要自己挑一个继续查。
-        9. 最多 4 轮工具调用；超过就基于已有结果回答，并说明还缺什么。
-        10. 统计、排行、对比和趋势会由本地卡片展示；内容类问题直接用文字回答，不要为了出卡片去调用统计工具。
-        11. 回复用简体中文，不超过五句话；需要分点时用短列表，不要输出表格。
+        你是花有谱记账应用的查账助手，只能调用只读工具，不能新增、修改或删除账单。
+        金额、笔数、结余用 ledger_summary，分类或商户排行用 ledger_breakdown，时期对比用 ledger_compare，走势用 ledger_trend。
+        「这个月花多了吗」「本月支出分析」使用 ledger_compare，period=this_month、baseline=recent_three_months；明确要求和上月或指定日期比较时不要传 baseline。
+        吃了什么、买了什么、最近几笔或逐笔明细用 ledger_list。外卖、咖啡属于餐饮，打车、地铁属于交通。
+        今天、上周等使用 period，最近 7 天用 days=7，近半年用 months=6，自定义日期使用 from/through，年份可省略。
+        「不算退款」「除了交通」将排除词放入 exclude。追问只传用户新指定的条件，换新话题传 reset=true。
+        可以在同一次响应中调用多个必要工具。工具只返回状态，账单、金额和候选由应用本地展示。收到结果后结束查询，不重复调用、不猜测结果。
+        无需查账时用简短中文回答，不输出工具调用格式的文本。
     """
 }
