@@ -16,7 +16,11 @@ import java.time.temporal.TemporalAdjusters
  * 助手专用的只读查账服务：五个工具共用一套统计口径，精确数字只落在 [JSONObject] 卡片里，
  * 交给模型的只有 [status]。所有参数都先校验再拼进参数化 SQL，不接受任意表达式。
  */
-class AssistantQueryService(private val store: LedgerStore, private val zone: ZoneId = ZoneId.systemDefault()) {
+class AssistantQueryService(
+    private val store: LedgerStore,
+    private val zone: ZoneId = ZoneId.systemDefault(),
+    private val today: () -> LocalDate = { LocalDate.now(zone) },
+) {
 
     /** 解析后的筛选条件；只在本地流转，不进入任何出站内容。 */
     private data class Filters(
@@ -324,7 +328,7 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
             if (start > end) throw IllegalArgumentException("开始日期不能晚于结束日期")
             return start to end
         }
-        val today = LocalDate.now(zone)
+        val today = today()
         // 模型不知道今天是几号，「最近 7 天」「近半年」用数字表达，晚上再落到具体日期。
         val days = args.optInt("days", 0)
         if (days != 0) {
@@ -364,18 +368,22 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
             if (start > end) throw IllegalArgumentException("对比开始日期不能晚于结束日期")
             return start to end
         }
-        val today = LocalDate.now(zone)
-        val natural = args.optString("period")
-        return when {
-            natural == "this_month" -> f.from.minusMonths(1).let { it to it.plusDays(minOf(it.lengthOfMonth().toLong(), ChronoUnit.DAYS.between(f.from, f.through)).toLong()) }
-            natural == "last_month" -> f.from.minusMonths(1).let { it to it.with(TemporalAdjusters.lastDayOfMonth()) }
-            natural == "this_week" -> f.from.minusWeeks(1).let { it to it.plusDays(ChronoUnit.DAYS.between(f.from, f.through)) }
-            natural == "last_week" -> f.from.minusWeeks(1).let { it to it.plusDays(6) }
-            // 季度按整段平移：本季取上季等长前段，上季取完整上季。
-            natural == "this_quarter" || natural == "last_quarter" ->
-                f.from.minusMonths(3).let { it to it.plusDays(ChronoUnit.DAYS.between(f.from, f.through)) }
-            natural == "this_year" -> f.from.minusYears(1).let { it to it.plusDays(minOf(it.lengthOfYear().toLong(), ChronoUnit.DAYS.between(f.from, f.through)).toLong()) }
-            natural == "last_year" -> f.from.minusYears(1).let { it to it.with(TemporalAdjusters.lastDayOfYear()) }
+        val today = today()
+        val natural = when {
+            args.has("from") || args.has("through") || args.optInt("days") != 0 || args.optInt("months") != 0 -> ""
+            else -> args.optString("period")
+        }
+        val elapsed = ChronoUnit.DAYS.between(f.from, f.through)
+        // 截止日期包含当天，上期天数较少时必须截在上期末，避免把本期账单也算进去。
+        return when (natural) {
+            "this_month" -> f.from.minusMonths(1).let { it to minOf(it.plusDays(elapsed), f.from.minusDays(1)) }
+            "last_month" -> f.from.minusMonths(1).let { it to f.from.minusDays(1) }
+            "this_week" -> f.from.minusWeeks(1).let { it to it.plusDays(elapsed) }
+            "last_week" -> f.from.minusWeeks(1).let { it to f.from.minusDays(1) }
+            "this_quarter" -> f.from.minusMonths(3).let { it to minOf(it.plusDays(elapsed), f.from.minusDays(1)) }
+            "last_quarter" -> f.from.minusMonths(3).let { it to f.from.minusDays(1) }
+            "this_year" -> f.from.minusYears(1).let { it to minOf(it.plusDays(elapsed), f.from.minusDays(1)) }
+            "last_year" -> f.from.minusYears(1).let { it to f.from.minusDays(1) }
             // 自定义周期默认对比紧邻的前一段等长区间。
             else -> {
                 val days = ChronoUnit.DAYS.between(f.from, f.through)
@@ -573,7 +581,7 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
         }
         // 用户常说「5月1日」而不带年份：按最近一次发生推断，晚于今天的算去年。
         if (MONTH_DAY.matches(text)) {
-            val today = LocalDate.now(zone)
+            val today = today()
             val date = runCatching {
                 LocalDate.of(today.year, text.substring(0, 2).toInt(), text.substring(3, 5).toInt())
             }.getOrNull() ?: return null

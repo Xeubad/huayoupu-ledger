@@ -54,6 +54,18 @@ class AssistantQueryServiceTest {
         }
     }
 
+    @Test
+    fun monthComparisonStopsAtShorterMonthEnd() = withStore { store ->
+        store.merge(listOf(row("2026-02-28", 900), row("2026-03-01", 400), row("2026-03-31", 1500)))
+        val service = AssistantQueryService(store, zone) { LocalDate.parse("2026-03-31") }
+        val card = service.execute("ledger_compare", JSONObject().put("period", "this_month"))
+            .getJSONObject("card")
+        assertEquals("2026-02-01", card.getString("baseFrom"))
+        assertEquals("2026-02-28", card.getString("baseThrough"))
+        assertEquals(900L, card.getLong("base"))
+        assertEquals(1900L, card.getLong("current"))
+    }
+
     /** 同一账本上，助手汇总的金额与笔数必须和统计页完全一致。 */
     @Test
     fun summaryMatchesStatisticsTotals() = withStore { store ->
