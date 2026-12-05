@@ -97,6 +97,12 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     }
 
     private fun addCategoryIconColumn(db:SQLiteDatabase) {
+        // SQLite 没有 ADD COLUMN IF NOT EXISTS，所以这里先看列在不在：测试用 fixture 把新库
+        // 投影回旧版本（列已存在），真实老库才是缺列要补的那种。
+        val present=db.rawQuery("PRAGMA table_info(custom_categories)",null).use { cursor ->
+            generateSequence { if(cursor.moveToNext())cursor.getString(1) else null }.any { it=="icon" }
+        }
+        if(present)return
         db.execSQL("ALTER TABLE custom_categories ADD COLUMN icon TEXT NOT NULL DEFAULT '${CustomCategory.TAG_ICON}'")
     }
 
