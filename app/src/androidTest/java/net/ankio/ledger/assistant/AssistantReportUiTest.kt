@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.awaitCancellation
 import net.ankio.ledger.LedgerApp
 import net.ankio.ledger.WebUiProbe
 import net.ankio.ledger.core.Capture
@@ -17,10 +18,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class AssistantReportUiTest {
@@ -113,10 +117,31 @@ class AssistantReportUiTest {
                 web.run("closeSheet(false);document.querySelector('.asst-report-open').click()")
                 web.await("document.querySelectorAll('[data-category-record]').length===3")
                 shot(web, "assistant-report-all", sheetOpen = true)
+                assertEquals(2, requests.size)
+                assertFalse(requests.last().toString().contains("合成餐厅"))
+                assertFalse(requests.last().toString().contains("48500"))
+
+                // 让下一轮停在传输层，确认点击停止会取消请求并保留刚完成的报告。
+                val entered = CountDownLatch(1)
+                val cancelled = CountDownLatch(1)
+                assistant.transport = object : AssistantTransport {
+                    override suspend fun complete(url: String, apiKey: String, body: JSONObject): JSONObject {
+                        entered.countDown()
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            cancelled.countDown()
+                        }
+                    }
+                }
+                web.run("closeSheet(false);document.getElementById('asst-question').value='再查一次';document.getElementById('asst-send').click()")
+                assertTrue("第二轮应进入可控传输", entered.await(10, TimeUnit.SECONDS))
+                web.run("document.getElementById('asst-stop').click()")
+                assertTrue("停止应取消传输", cancelled.await(10, TimeUnit.SECONDS))
+                web.await("!document.getElementById('asst-question').disabled && " +
+                    "document.getElementById('asst-log').textContent.includes('本轮已停止')")
+                assertEquals("¥710.00", web.text("document.querySelector('.asst-report-total strong').textContent"))
             }
-            assertEquals(2, requests.size)
-            assertFalse(requests.last().toString().contains("合成餐厅"))
-            assertFalse(requests.last().toString().contains("48500"))
         } finally {
             assistant.cancel()
             assistant.transport = priorTransport
