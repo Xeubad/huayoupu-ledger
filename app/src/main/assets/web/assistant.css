@@ -196,6 +196,29 @@
 .asst-trend-bar{height:6px;border-radius:3px;background:#e9ecef;overflow:hidden}
 .asst-trend-bar i{display:block;height:100%;border-radius:3px;background:#16866c}
 
+/* 增加额用同一尺度画横条，强调色留给总差额。 */
+.asst-report{gap:8px}
+.asst-report-total{display:grid;gap:2px;color:#39404c;font-size:13px}
+.asst-report-total strong{color:#15181d;font-size:28px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.asst-report-meta{color:#5b6472;font-size:12px;line-height:1.5;font-variant-numeric:tabular-nums}
+.asst-report-compare{display:flex;flex-wrap:wrap;gap:4px 8px;color:#39404c;font-size:14px;font-variant-numeric:tabular-nums}
+.asst-report-compare .is-bad{color:#b84a3f}
+.asst-report-compare .is-good{color:#16866c}
+.asst-report-groups{display:grid;gap:2px;margin-top:5px}
+.asst-report-groups h3{margin:0;color:#39404c;font-size:13px}
+.asst-report-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-content:center;
+  min-height:48px;padding:5px 0;background:none;text-align:left;color:#15181d;font:inherit;font-size:14px}
+.asst-report-row>span:first-child{overflow-wrap:anywhere}
+.asst-report-row strong{font-variant-numeric:tabular-nums}
+.asst-report-row .asst-trend-bar{grid-column:1/-1;height:4px;background:#e5e9ed}
+.asst-report-row .asst-trend-bar i{background:#60796b}
+.asst-report-groups.is-income .asst-trend-bar i{background:#16866c}
+.asst-report-tip{margin:2px 0 0;color:#5b6472;font-size:13px;line-height:1.55}
+.asst-report-open{display:flex;justify-content:space-between;align-items:center;min-height:48px;padding:0;
+  border-top:1px solid #e5e9ed;border-radius:0;background:none;color:#12735c;font:inherit;font-size:14px;font-weight:600}
+.asst-report-row:active,.asst-report-open:active{background:#eceef1}
+.asst-report-row:focus-visible,.asst-report-open:focus-visible{outline:2px solid #16866c;outline-offset:2px}
+
 /* 输入区：单行输入 + 实心按钮，和入口按钮同一语言。 */
 /* 固定在 flex 列尾部，不再靠 sticky 悬空。 */
 .asst-composer{flex:0 0 auto;display:flex;gap:8px;align-items:flex-end;padding:8px 0 0}

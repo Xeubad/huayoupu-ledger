@@ -66,6 +66,51 @@ class AssistantQueryServiceTest {
         assertEquals(1900L, card.getLong("current"))
     }
 
+    @Test
+    fun monthlyReportRanksChangesAcrossThreeComparableMonths() = withStore { store ->
+        store.merge(listOf(
+            row("2026-03-02", 1000), row("2026-04-02", 2000), row("2026-05-02", 3000),
+            row("2026-05-04", 700, category = "交通"), row("2026-05-18", 9000),
+            row("2026-06-02", 1400, category = "餐饮/外卖"), row("2026-06-05", 3000, category = "购物"),
+            row("2026-06-06", 1500, category = "餐饮"), row("2026-06-07", 10000, note = "退款"),
+            row("2026-06-09", 10000), row("2026-06-03", 5000, direction = Direction.INCOME),
+        ))
+        val service = AssistantQueryService(store, zone) { LocalDate.parse("2026-06-08") }
+        val args = JSONObject().put("period", "this_month").put("baseline", "recent_three_months")
+            .put("exclude", JSONArray().put("退款"))
+        val card = service.execute("ledger_compare", args).getJSONObject("card")
+        assertEquals("report", card.getString("kind"))
+        assertEquals(5900L, card.getLong("current"))
+        assertEquals(3, card.getInt("count"))
+        assertEquals(2233L, card.getLong("base"))
+        assertEquals(3667L, card.getLong("delta"))
+        assertEquals(2200L, card.getLong("previousDelta"))
+        val rows = card.getJSONArray("rows")
+        assertEquals("购物", rows.getJSONObject(0).getString("name"))
+        assertEquals(3000L, rows.getJSONObject(0).getLong("delta"))
+        assertEquals(900L, rows.getJSONObject(1).getLong("delta"))
+        assertEquals(2, rows.length())
+        val detail = card.getJSONObject("detail")
+        val all = service.reportRecords(detail, null, 0, 0).getJSONArray("records")
+        assertEquals(3, all.length())
+        val category = service.reportRecords(detail, "餐饮", 0, 0).getJSONArray("records")
+        assertEquals(2, category.length())
+        assertEquals(1400L, category.getJSONObject(1).getLong("statisticalAmountCents"))
+    }
+
+    @Test
+    fun monthlyReportKeepsCurrentAmountWhenHistoryIsMissing() = withStore { store ->
+        store.merge(listOf(row("2026-05-02", 1000), row("2026-06-04", 1500)))
+        val service = AssistantQueryService(store, zone) { LocalDate.parse("2026-06-08") }
+        val card = service.execute("ledger_compare", JSONObject().put("baseline", "recent_three_months"))
+            .getJSONObject("card")
+        assertEquals(1500L, card.getLong("current"))
+        assertEquals(1, card.getInt("count"))
+        assertTrue(card.isNull("base"))
+        assertTrue(card.isNull("delta"))
+        assertEquals(0, card.getJSONArray("rows").length())
+    }
+
     /** 同一账本上，助手汇总的金额与笔数必须和统计页完全一致。 */
     @Test
     fun summaryMatchesStatisticsTotals() = withStore { store ->

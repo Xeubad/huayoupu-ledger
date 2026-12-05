@@ -11,6 +11,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
+import kotlin.math.roundToLong
 
 /**
  * 助手专用的只读查账服务：五个工具共用一套统计口径，精确数字只落在 [JSONObject] 卡片里，
@@ -122,6 +123,15 @@ class AssistantQueryService(
         val f = filters(args, previous, selection)
         val metric = args.optString("metric", "amount")
         if (metric !in setOf("amount", "count")) throw IllegalArgumentException("对比指标只能是金额或笔数")
+        if (metric == "amount" && args.optString("baseline") == "recent_three_months" &&
+            args.optString("baseFrom").isBlank() && args.optString("baseThrough").isBlank()
+        ) {
+            val today = today()
+            require(!f.reviewOnly && f.from == today.withDayOfMonth(1) && f.through == today) {
+                "前三个月同期月均仅适用于本月至今的已入账统计"
+            }
+            return monthlyReport(f.copy(direction = f.direction.ifEmpty { "EXPENSE" }))
+        }
         val base = basePeriod(args, f)
         val current = totals(f)
         val baseTotals = totals(f.copy(from = base.first, through = base.second))
@@ -158,6 +168,54 @@ class AssistantQueryService(
         return ok(f, card).also { result ->
             if (trend != null) result.put("trend", trend)
         }
+    }
+
+    private fun monthlyReport(f: Filters): JSONObject {
+        val current = totals(f)
+        val income = f.direction == "INCOME"
+        fun amount(totals: Totals) = if (income) totals.income else totals.expense
+        val elapsed = ChronoUnit.DAYS.between(f.from, f.through)
+        val months = (1L..3L).map { offset ->
+            val start = f.from.minusMonths(offset)
+            f.copy(from = start, through = minOf(start.plusDays(elapsed), start.plusMonths(1).minusDays(1)))
+        }
+        // 有入账记录的整月才算有历史；同期或当前筛选没有命中时，金额仍可按零比较。
+        val hasHistory = months.all { range ->
+            val covered = totals(Filters(range.from, range.from.plusMonths(1).minusDays(1)))
+            covered.expenseCount + covered.incomeCount > 0
+        }
+        val value = amount(current)
+        val count = if (income) current.incomeCount else current.expenseCount
+        val card = JSONObject().put("kind", "report").put("direction", f.direction)
+            .put("from", f.from.toString()).put("through", f.through.toString())
+            .put("current", value).put("count", count).put("filters", f.labels())
+            .put("detail", detailArgs(f)).put("calculatedAt", System.currentTimeMillis())
+        val rows = JSONArray()
+        if (hasHistory) {
+            val previous = months.map { amount(totals(it)) }
+            val base = previous.average().roundToLong()
+            val delta = value - base
+            card.put("base", base).put("delta", delta).put("previousDelta", value - previous.first())
+            card.put("ratio", if (base > 0) delta.toDouble() / base else JSONObject.NULL)
+            // 每期取完整分类，再按变化量截取前三；按各期金额提前截断会漏掉新增长项。
+            val historical = mutableMapOf<String, Long>()
+            for (range in months) {
+                val groups = group(range, "category")
+                for (i in 0 until groups.length()) {
+                    val item = groups.getJSONObject(i)
+                    val name = item.getString("name")
+                    historical[name] = historical.getOrDefault(name, 0L) + item.getLong("amount")
+                }
+            }
+            val groups = group(f, "category")
+            (0 until groups.length()).map { groups.getJSONObject(it) }.mapNotNull { item ->
+                val name = item.getString("name")
+                val change = item.getLong("amount") - (historical.getOrDefault(name, 0L) / 3.0).roundToLong()
+                item.put("delta", change).takeIf { change > 0 }
+            }.sortedWith(compareByDescending<JSONObject> { it.getLong("delta") }.thenBy { it.getString("name") })
+                .take(3).forEach { rows.put(it) }
+        }
+        return ok(f, card.put("rows", rows))
     }
 
     /** 按周或按月输出时间序列；缺数据的桶补 0，走势才连续。 */
@@ -506,13 +564,14 @@ class AssistantQueryService(
         return Totals(income, expense, incomeCount, expenseCount)
     }
 
-    private fun group(f: Filters, by: String, limit: Int): JSONArray {
+    private fun group(f: Filters, by: String, limit: Int? = null): JSONArray {
         val amount = ReimbursementStore.statisticalAmountSql()
         val (condition, args) = where(f)
-        val column = if (by == "merchant") "r.merchant" else "substr(r.category,1,instr(r.category||'/','/')-1)"
+        val column = if (by == "merchant") "r.merchant" else CATEGORY_GROUP
+        val limitSql = if (limit == null) "" else " LIMIT $limit"
         val rows = JSONArray()
         store.readableDatabase.rawQuery(
-            "SELECT $column,COALESCE(SUM($amount),0),COUNT(*) FROM records r WHERE $condition GROUP BY 1 ORDER BY 2 DESC,1 LIMIT $limit",
+            "SELECT $column,COALESCE(SUM($amount),0),COUNT(*) FROM records r WHERE $condition GROUP BY 1 ORDER BY 2 DESC,1$limitSql",
             args.toTypedArray(),
         ).use { c ->
             while (c.moveToNext()) rows.put(JSONObject().put("name", c.getString(0)).put("amount", c.getLong(1)).put("count", c.getInt(2)))
@@ -520,15 +579,56 @@ class AssistantQueryService(
         return rows
     }
 
-    private fun records(f: Filters, sort: String, limit: Int): JSONArray {
+    /** 报告明细与合计共用筛选；点分类只收窄范围，不替换原查询的二级分类。 */
+    fun reportRecords(detail: JSONObject, category: String?, beforeAt: Long, beforeId: Long): JSONObject {
+        require((beforeAt == 0L && beforeId == 0L) || beforeId > 0)
+        val carry = detail.getJSONObject("carry")
+        val (from, through) = resolvePeriod(carry)
+        val direction = detail.getString("direction")
+        require(direction in setOf("EXPENSE", "INCOME"))
+        // 使用卡片保存的精确商户和账户 ID，改名后也不会重新做模糊匹配。
+        fun text(key: String) = detail.optString(key).takeIf { !detail.isNull(key) && it.isNotEmpty() }
+        fun words(key: String) = detail.getJSONArray(key).let { array ->
+            (0 until array.length()).map { array.getString(it) }
+        }
+        val f = Filters(from, through, direction,
+            category = text("category"), merchant = text("merchant"), keyword = text("keyword"),
+            accountUid = text("accountUid"), amountMin = text("amountMin")?.let(::money),
+            amountMax = text("amountMax")?.let(::money), tags = words("tags"),
+            reimbursement = detail.getString("reimbursement"), exclude = words("exclude"))
+        val limit = 50
+        val rows = records(f, "latest", limit + 1, category, beforeAt, beforeId)
+        val more = rows.length() > limit
+        if (more) rows.remove(limit)
+        // 明细弹层复用统计页的记录字段，金额沿用报告的统计口径。
+        for (i in 0 until rows.length()) {
+            val row = rows.getJSONObject(i)
+            row.put("statisticalAmountCents", row.remove("amount"))
+            row.remove("note")
+        }
+        val last = rows.optJSONObject(rows.length() - 1)
+        return JSONObject().put("ok", true).put("records", rows).put("hasMore", more)
+            .put("nextCursor", if (more && last != null) JSONObject()
+                .put("occurredAt", last.getLong("occurredAt")).put("id", last.getLong("id")) else JSONObject.NULL)
+    }
+
+    private fun records(f: Filters, sort: String, limit: Int, group: String? = null, beforeAt: Long = 0, beforeId: Long = 0): JSONArray {
         val amount = ReimbursementStore.statisticalAmountSql()
-        val (condition, args) = where(f)
+        val (condition, filters) = where(f)
+        val args = filters.toMutableList()
+        val extra = buildString {
+            if (group != null) { append(" AND $CATEGORY_GROUP=?"); args += group }
+            if (beforeId != 0L) {
+                append(" AND (r.occurred_at<? OR (r.occurred_at=? AND r.id<?))")
+                args += listOf(beforeAt.toString(), beforeAt.toString(), beforeId.toString())
+            }
+        }
         // 按序号排序（SQLite 从 1 开始）：第 5 列才是统计金额；写错列会按备注排序。
         val order = if (sort == "amount") "5 DESC,r.occurred_at DESC,r.id DESC" else "r.occurred_at DESC,r.id DESC"
         val rows = JSONArray()
         store.readableDatabase.rawQuery(
             "SELECT r.id,r.merchant,r.category,r.note,$amount,r.direction,r.occurred_at,r.state FROM records r " +
-                "WHERE $condition ORDER BY $order LIMIT $limit",
+                "WHERE $condition$extra ORDER BY $order LIMIT $limit",
             args.toTypedArray(),
         ).use { c ->
             while (c.moveToNext()) rows.put(JSONObject().put("id", c.getLong(0)).put("merchant", c.getString(1))
@@ -605,6 +705,7 @@ class AssistantQueryService(
     }.also { if (it < 0) throw IllegalArgumentException("金额不能为负") }
 
     private companion object {
+        val CATEGORY_GROUP = "substr(r.category,1,instr(r.category||'/','/')-1)"
         val DATE = Regex("\\d{4}-\\d{2}-\\d{2}")
         val MONTH_DAY = Regex("\\d{2}-\\d{2}")
         // 趋势图最多 60 个桶（约 5 年按月或 14 个月按周），再长就不适合在一屏里看。

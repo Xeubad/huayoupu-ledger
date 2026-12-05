@@ -191,7 +191,16 @@ const AssistantScreen = (() => {
     box.querySelectorAll('[data-choice-value]').forEach((button) => {
       button.onclick = () => choose(button.dataset.choiceField, button.dataset.choiceValue);
     });
-    // 卡片跳账单：沿用同一套本地筛选，从结论直接落到原始记录。
+    box.querySelectorAll('[data-report-records]').forEach((button) => {
+      button.onclick = () => {
+        const { detail, category, count, amount } = JSON.parse(button.dataset.reportRecords);
+        const direction = detail.direction;
+        const title = category == null ? '本期相关账单' : `${categoryLabel(category || '其他', direction)}账单`;
+        showStatisticsDetails(title, detail, direction, category, count, amount,
+          (beforeAt, beforeId) => bridge.assistantReportRecords(JSON.stringify(detail), category != null, category ?? '', beforeAt, beforeId));
+      };
+    });
+    // 旧卡片保留原来的账单跳转，报告使用上方的精确筛选。
     box.querySelectorAll('[data-jump-month]').forEach((node) => {
       node.onclick = () => openLedgerFiltered({
         month: node.dataset.jumpMonth,
@@ -215,6 +224,8 @@ const AssistantScreen = (() => {
     const state = turn.state || 'completed';
     const status = turn.status || '';
     const cards = turn.cards || [];
+    const reports = cards.filter((card) => card.kind === 'report');
+    const stats = cards.filter((card) => card.kind !== 'report');
     // 每条说明带错误标记，失败文案单独着色，其余保持中性灰。
     const notes = [];
     // 已有流式文本时不再显示「正在查询」；卡片先到时换成整理说明的提示。
@@ -238,9 +249,10 @@ const AssistantScreen = (() => {
         ${turn.explanation ? `<div class="asst-note asst-md${state === 'running' ? ' is-streaming' : ''}">${renderMarkdown(turn.explanation)}</div>` : ''}
         ${state === 'failed' && turn.errorDetail ? `<p class="asst-diag">诊断码：${escapeHtml(turn.errorDetail)}</p>` : ''}
         ${choices}
-        ${cards.length ? `<div class="asst-stats">
-          <button type="button" class="asst-stats-toggle" data-stats="${escapeHtml(key)}" aria-expanded="false">查看统计 (${cards.length})</button>
-          <div class="asst-stats-body" hidden>${cards.map(renderCard).join('')}</div>
+        ${reports.map(renderReport).join('')}
+        ${stats.length ? `<div class="asst-stats">
+          <button type="button" class="asst-stats-toggle" data-stats="${escapeHtml(key)}" aria-expanded="false">查看统计 (${stats.length})</button>
+          <div class="asst-stats-body" hidden>${stats.map(renderCard).join('')}</div>
         </div>` : ''}
         ${followUps.length ? `<div class="asst-follow">${followUps.map((q) =>
           `<button type="button" data-q="${escapeHtml(q)}">${escapeHtml(q)}</button>`).join('')}</div>` : ''}
@@ -269,6 +281,39 @@ const AssistantScreen = (() => {
       list = [`这个月${word}按分类排行`, '和上个月比'];
     }
     return [...new Set(list)].filter((q) => q !== turn.question).slice(0, 2);
+  }
+
+  function renderReport(card) {
+    const income = card.direction === 'INCOME';
+    const name = income ? '收入' : '支出';
+    const rows = card.rows || [];
+    const headline = card.base == null ? '历史记录不足，暂无法比较同期变化'
+      : `较前三个月同期月均${card.delta > 0 ? '增加' : card.delta < 0 ? '减少' : '持平'}`;
+    const signed = (value) => `${value > 0 ? '+' : ''}${money(value)}`;
+    const tone = card.delta > 0 ? (income ? 'is-good' : 'is-bad')
+      : card.delta < 0 ? (income ? 'is-bad' : 'is-good') : '';
+    const jump = (category, count, amount) => escapeHtml(JSON.stringify({ detail: card.detail, category, count, amount }));
+    const label = (category) => categoryLabel(category || '其他', card.direction);
+    const peak = Number(rows[0]?.delta) || 1;
+    const extraFilters = (card.filters || []).filter((filter) => !['日期', '方向'].includes(filter.label));
+    // 横条只表示增加额，金额标签给出精确数值，点整行核对本期账单。
+    return `<section class="asst-card asst-report" aria-label="本期${name}报告">
+      <div class="asst-report-total"><span>本期${name}</span><strong>${money(card.current)}</strong></div>
+      <div class="asst-report-meta">${escapeHtml(card.from)} 至 ${escapeHtml(card.through)} · ${Number(card.count)} 笔</div>
+      <div class="asst-report-compare"><span>${headline}</span>${card.base == null || card.delta === 0 ? '' :
+        `<strong class="${tone}">${signed(card.delta)}${card.ratio == null ? '' : `（${(Math.abs(card.ratio) * 100).toFixed(1)}%）`}</strong>`}</div>
+      ${card.base == null ? '' : `<div class="asst-report-meta">同期月均 ${money(card.base)} · 较上月同期 ${signed(card.previousDelta)}</div>`}
+      ${extraFilters.length ? `<div class="asst-report-meta">${escapeHtml(extraFilters.map((item) => `${item.label}：${item.value}`).join(' · '))}</div>` : ''}
+      ${rows.length ? `<div class="asst-report-groups ${income ? 'is-income' : ''}">
+        <h3>${name}增加最多的分类</h3>
+        ${rows.map((row) => `<button type="button" class="asst-report-row" data-report-records="${jump(row.name, row.count, row.amount)}">
+          <span>${escapeHtml(label(row.name))}</span><strong>${signed(row.delta)}</strong>
+          <span class="asst-trend-bar" aria-hidden="true"><i style="width:${Math.round(Number(row.delta) / peak * 100)}%"></i></span>
+        </button>`).join('')}
+      </div>` : ''}
+      ${!income && card.delta > 0 && rows.length ? `<p class="asst-report-tip">如果想控制本月支出，可以先看看增加最多的${escapeHtml(label(rows[0].name))}账单。</p>` : ''}
+      <button type="button" class="asst-report-open" data-report-records="${jump(null, card.count, card.current)}">查看全部相关账单 <span aria-hidden="true">›</span></button>
+    </section>`;
   }
 
   function renderCard(card) {

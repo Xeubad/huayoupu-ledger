@@ -125,6 +125,9 @@ class AssistantController(private val app: LedgerApp) {
         return null
     }
 
+    fun reportRecords(detail: JSONObject, category: String?, beforeAt: Long, beforeId: Long): JSONObject =
+        query.reportRecords(detail, category, beforeAt, beforeId)
+
     /** 用户在澄清卡上点了候选：用原问句加选定条件重跑一轮。 */
     fun choose(sessionId: String, field: String, value: String): String? {
         if (field !in setOf("merchant", "account")) return "不支持的澄清字段"

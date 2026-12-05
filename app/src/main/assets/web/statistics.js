@@ -404,15 +404,17 @@ function renderStatisticsTrend(summary,range,metric){
   };
  });
 }
-function showStatisticsDetails(title,range,direction,category,count,amount){
+function showStatisticsDetails(title,range,direction,category,count,amount,loadPage){
  const reimbursement=statsReimbursement;
  const groups=(direction?[direction]:['INCOME','EXPENSE']).map(direction=>({direction,rows:[],cursor:null,more:true,failed:false}));
  function load(group){
   try{
-   if(native){
+   if(native || loadPage){
     const {occurredAt=0,id=0}=group.cursor||{};
     const selected=JSON.stringify(category===null?[]:[category]);
-    const result=JSON.parse(native.statisticsRangeRecords(range.from,range.through,group.direction,selected,occurredAt,id,reimbursement));
+    // 助手报告提供原始筛选查询，直达与金额统计一致的记录。
+    const result=JSON.parse(loadPage ? loadPage(occurredAt,id) :
+      native.statisticsRangeRecords(range.from,range.through,group.direction,selected,occurredAt,id,reimbursement));
     if(!result.ok)throw Error();
     group.rows.push(...result.records);
     group.cursor=result.nextCursor;group.more=result.hasMore;

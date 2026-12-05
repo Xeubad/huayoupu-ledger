@@ -983,6 +983,15 @@ class LedgerWebBridge(private val activity: MainActivity) {
         failure(error.message ?: "新建会话失败").toString()
     }
 
+    /** 明细沿用报告的筛选条件，不能退化成按月份和关键词搜索。 */
+    @JavascriptInterface
+    fun assistantReportRecords(detail: String, grouped: Boolean, category: String, beforeAt: Long, beforeId: Long): String = try {
+        checkInput(detail.length <= 8192 && category.length <= 1024, "报告筛选无效")
+        app.assistant.reportRecords(JSONObject(detail), category.takeIf { grouped }, beforeAt, beforeId).toString()
+    } catch (_: Exception) {
+        failure("明细读取失败，请重试").toString()
+    }
+
     @JavascriptInterface
     fun assistantAsk(sessionId: String, question: String): String = try {
         checkInput(question.length <= 1000, "问题过长")

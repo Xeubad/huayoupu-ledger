@@ -339,8 +339,10 @@ function openRecord(id,keepPreview=false,anchor=null,onReturn=null){
  if(!r){notify('账单已不存在');return false}
  recordReturnAction=onReturn;
  const targetMonth=localMonth(r.occurredAt),targetFilter=r.direction==='INCOME'?'income':'expense';
- if(page!=='stats'&&(month!==targetMonth||filter!==targetFilter)){month=targetMonth;filter=targetFilter;viewLimit=200;viewKey='';refresh()}
- if(page!=='ledger'&&page!=='stats'&&page!=='account-detail')go('ledger');
+ // 助手从报告打开账单时，关闭详情应回到原来的筛选弹层。
+ const fromAssistant=page==='assistant'&&onReturn;
+ if(!fromAssistant&&page!=='stats'&&(month!==targetMonth||filter!==targetFilter)){month=targetMonth;filter=targetFilter;viewLimit=200;viewKey='';refresh()}
+ if(!fromAssistant&&page!=='ledger'&&page!=='stats'&&page!=='account-detail')go('ledger');
  recordReturnControl=control||document.activeElement;applyRecord(records.find(x=>x.id===id)||r,keepPreview);showRecordPanel(origin);remember();return true;
 }
 function pickImage(){if(draft?.id||draft?.recognitionTaskId){notify('原始截图仅供核对，不能替换；请从新增入口导入新截图');return}if(working){notify('正在识别，请稍候');return}if(native)native.importImage();else notify('请在 Android 应用中导入截图')}
