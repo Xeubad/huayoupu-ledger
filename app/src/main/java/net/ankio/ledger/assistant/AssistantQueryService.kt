@@ -201,7 +201,15 @@ class AssistantQueryService(
             val delta = (value - baseTotal / 3.0).roundToLong()
             card.put("base", base).put("delta", delta).put("previousDelta", value - previous.first())
             // 比例基于未取整的月均；不足一分的真实差值也不应被显示成持平。
-            card.put("ratio", if (baseTotal > 0) (value - baseTotal / 3.0) / (baseTotal / 3.0) else JSONObject.NULL)
+            val ratio = if (baseTotal > 0) (value - baseTotal / 3.0) / (baseTotal / 3.0) else null
+            card.put("ratio", ratio ?: JSONObject.NULL)
+            // 与对比卡同一阈值；差额取整为 0 时前端仍能按趋势给出涨跌。
+            card.put("trend", when {
+                ratio == null -> JSONObject.NULL
+                ratio > 0.005 -> "higher"
+                ratio < -0.005 -> "lower"
+                else -> "flat"
+            })
             // 每期取完整分类，再按变化量截取前三；按各期金额提前截断会漏掉新增长项。
             val historical = mutableMapOf<String, Long>()
             for (range in months) {
@@ -421,6 +429,15 @@ class AssistantQueryService(
     private fun quarterStart(date: LocalDate): LocalDate =
         LocalDate.of(date.year, ((date.monthValue - 1) / 3) * 3 + 1, 1)
 
+    /** 从「月初至今」「本周至今」等日期形状还原自然周期，供没有显式 period 的追问使用。 */
+    private fun inheritedNaturalPeriod(f: Filters, today: LocalDate): String = when {
+        f.from == today.withDayOfMonth(1) && f.through == today -> "this_month"
+        f.from == today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)) && f.through == today -> "this_week"
+        f.from == quarterStart(today) && f.through == today -> "this_quarter"
+        f.from == today.withDayOfYear(1) && f.through == today -> "this_year"
+        else -> ""
+    }
+
     /** 对比基期：进行中的周期取等长前段，已结束的自然周期取完整上一周期。 */
     private fun basePeriod(args: JSONObject, f: Filters): Pair<LocalDate, LocalDate> {
         val baseFrom = args.optString("baseFrom").trim()
@@ -434,7 +451,9 @@ class AssistantQueryService(
         val today = today()
         val natural = when {
             args.has("from") || args.has("through") || args.optInt("days") != 0 || args.optInt("months") != 0 -> ""
-            else -> args.optString("period")
+            args.has("period") -> args.optString("period")
+            // 追问只继承日期时，按日期形状还原自然周期；否则「和上个月比」会取紧邻的 5 天。
+            else -> inheritedNaturalPeriod(f, today)
         }
         val elapsed = ChronoUnit.DAYS.between(f.from, f.through)
         // 截止日期包含当天，上期天数较少时必须截在上期末，避免把本期账单也算进去。
@@ -539,8 +558,8 @@ class AssistantQueryService(
             args += like; args += like; args += like
         }
         f.accountUid?.let { clauses += "r.account_uid=?"; args += it }
-        f.amountMin?.let { clauses += "$amount>=?"; args += it.toString() }
-        f.amountMax?.let { clauses += "$amount<=?"; args += it.toString() }
+        f.amountMin?.let { clauses += "$amount>=CAST(? AS INTEGER)"; args += it.toString() }
+        f.amountMax?.let { clauses += "$amount<=CAST(? AS INTEGER)"; args += it.toString() }
         if (f.tags.isNotEmpty()) {
             for (tag in f.tags) { clauses += "instr(r.tags,?)>0"; args += BillTags.toStorage(listOf(tag)) }
         }

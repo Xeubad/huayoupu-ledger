@@ -287,12 +287,15 @@ const AssistantScreen = (() => {
     const income = card.direction === 'INCOME';
     const name = income ? '收入' : '支出';
     const rows = card.rows || [];
+    // 后端按未取整的比例给出趋势；差额不足一分时仍显示涨跌，而不是误报持平。
+    const trend = card.trend || (card.delta > 0 ? 'higher' : card.delta < 0 ? 'lower' : 'flat');
     const headline = card.base == null ? '历史记录不足，暂无法比较同期变化'
-      : `较前三个月同期月均${card.delta > 0 ? '增加' : card.delta < 0 ? '减少' : '持平'}`;
+      : trend === 'flat' ? '较前三个月同期月均持平'
+      : `较前三个月同期月均${trend === 'higher' ? '增加' : '减少'}`;
     const basePeriods = (card.basePeriods || []).map((period) => `${period.from} 至 ${period.through}`).join('、');
     const signed = (value) => `${value > 0 ? '+' : ''}${money(value)}`;
-    const tone = card.delta > 0 ? (income ? 'is-good' : 'is-bad')
-      : card.delta < 0 ? (income ? 'is-bad' : 'is-good') : '';
+    const tone = trend === 'higher' ? (income ? 'is-good' : 'is-bad')
+      : trend === 'lower' ? (income ? 'is-bad' : 'is-good') : '';
     const jump = (category, count, amount) => escapeHtml(JSON.stringify({ detail: card.detail, category, count, amount }));
     const label = (category) => categoryLabel(category || '其他', card.direction);
     const peak = Number(rows[0]?.delta) || 1;
@@ -301,8 +304,8 @@ const AssistantScreen = (() => {
     return `<section class="asst-card asst-report" aria-label="本期${name}报告">
       <div class="asst-report-total"><span>本期${name}</span><strong>${money(card.current)}</strong></div>
       <div class="asst-report-meta">${escapeHtml(card.from)} 至 ${escapeHtml(card.through)} · ${Number(card.count)} 笔</div>
-      <div class="asst-report-compare"><span>${headline}</span>${card.base == null || card.delta === 0 ? '' :
-        `<strong class="${tone}">${signed(card.delta)}${card.ratio == null ? '' : `（${(Math.abs(card.ratio) * 100).toFixed(1)}%）`}</strong>`}</div>
+      <div class="asst-report-compare"><span>${headline}</span>${card.base == null || trend === 'flat' ? '' :
+        `<strong class="${tone}">${card.delta === 0 ? '' : signed(card.delta)}${card.ratio == null ? '' : `（${(Math.abs(card.ratio) * 100).toFixed(1)}%）`}</strong>`}</div>
       ${card.base == null ? '' : `<div class="asst-report-meta">同期月均 ${money(card.base)} · 较上月同期 ${signed(card.previousDelta)}</div>`}
       ${basePeriods ? `<div class="asst-report-meta">比较日期：${escapeHtml(basePeriods)}</div>` : ''}
       ${extraFilters.length ? `<div class="asst-report-meta">${escapeHtml(extraFilters.map((item) => `${item.label}：${item.value}`).join(' · '))}</div>` : ''}
@@ -313,7 +316,7 @@ const AssistantScreen = (() => {
           <span class="asst-trend-bar" aria-hidden="true"><i style="width:${Math.round(Number(row.delta) / peak * 100)}%"></i></span>
         </button>`).join('')}
       </div>` : ''}
-      ${!income && card.delta > 0 && rows.length ? `<p class="asst-report-tip">如果想控制本月支出，可以先看看增加最多的${escapeHtml(label(rows[0].name))}账单。</p>` : ''}
+      ${!income && trend === 'higher' && rows.length ? `<p class="asst-report-tip">如果想控制本月支出，可以先看看增加最多的${escapeHtml(label(rows[0].name))}账单。</p>` : ''}
       <button type="button" class="asst-report-open" data-report-records="${jump(null, card.count, card.current)}">查看全部相关账单 <span aria-hidden="true">›</span></button>
     </section>`;
   }

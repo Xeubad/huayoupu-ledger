@@ -169,4 +169,77 @@ class AssistantReportUiTest {
             app.changed()
         }
     }
+
+    /** 差额不足一分时页面必须显示涨跌，不能因为取整为 0 就写「持平」。 */
+    @Test
+    fun subCentDropIsShownAsDecreaseInsteadOfFlat() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val app = instrumentation.targetContext.applicationContext as LedgerApp
+        val assistant = app.assistant
+        val vision = app.visionSettings
+        val priorVision = vision.config()
+        val priorAssistant = assistant.settings.config()
+        val priorTransport = assistant.transport
+        val wroteSyntheticKey = !priorVision.hasApiKey
+        val ids = mutableListOf<Long>()
+        val sessionId = assistant.sessions.create().getString("id")
+        val month = LocalDate.now().withDayOfMonth(1)
+        val tag = "微额验收${System.nanoTime().toString().takeLast(8)}"
+        val toolArgs = JSONObject().put("period", "this_month").put("baseline", "recent_three_months")
+            .put("tags", JSONArray().put(tag)).toString()
+
+        fun seed(date: LocalDate, amount: Long) {
+            val at = date.atTime(1, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            ids += app.store.saveEdited(
+                LedgerRecord(
+                    capture = Capture(Source.MANUAL, "report-ui-test", "", at),
+                    bill = ParsedBill(amount, Direction.EXPENSE, "微额商户", "餐饮", at, null, true, "", true),
+                    state = RecordState.POSTED,
+                    tags = listOf(tag),
+                )
+            ).id
+        }
+
+        try {
+            // 前三个月合计 4 分，本期 1 分：月均 1.33 分，差额取整为 0，但实际下降 25%。
+            for ((offset, amount) in listOf(3L to 1L, 2L to 1L, 1L to 2L)) seed(month.minusMonths(offset).plusDays(1), amount)
+            seed(month, 1)
+            assistant.transport = object : AssistantTransport {
+                override suspend fun complete(url: String, apiKey: String, body: JSONObject): JSONObject {
+                    val message = JSONObject().put("tool_calls", JSONArray().put(
+                        JSONObject().put("id", "sub-cent").put("function", JSONObject()
+                            .put("name", "ledger_compare").put("arguments", toolArgs)),
+                    ))
+                    return JSONObject().put("choices", JSONArray().put(JSONObject().put("message", message)))
+                }
+            }
+            val url = "https://assistant.example.invalid/v1"
+            vision.save(false, false, "custom", url, "vision-test", 0,
+                if (wroteSyntheticKey) "synthetic-test-key" else null)
+            assistant.settings.save(true, true, "assistant-test", url)
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                val web = WebUiProbe(scenario)
+                web.await("window.LedgerUI && document.readyState === 'complete' && document.querySelector('#month h1')", 45_000)
+                web.run("go('assistant')")
+                web.await("!document.getElementById('asst-question').disabled")
+                web.run("document.getElementById('asst-question').value='这个月花多了吗';document.getElementById('asst-send').click()")
+                web.await("document.querySelector('.asst-report') && !document.getElementById('asst-question').disabled", 20_000)
+                val compare = web.text("document.querySelector('.asst-report-compare').textContent")
+                assertTrue(compare, compare.contains("减少"))
+                assertFalse(compare, compare.contains("持平"))
+                assertTrue(compare, compare.contains("25.0%"))
+            }
+        } finally {
+            assistant.cancel()
+            assistant.transport = priorTransport
+            assistant.sessions.delete(sessionId)
+            ids.forEach(app.store::delete)
+            vision.save(priorVision.enabled, priorVision.consent, priorVision.provider, priorVision.baseUrl,
+                priorVision.model, priorVision.retries, null)
+            if (wroteSyntheticKey) vision.clearApiKey()
+            assistant.settings.save(priorAssistant.enabled, priorAssistant.chatConsent, priorAssistant.model,
+                priorAssistant.consentBaseUrl)
+            app.changed()
+        }
+    }
 }

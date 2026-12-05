@@ -129,9 +129,57 @@ class AssistantQueryServiceTest {
         assertEquals("2025-12-31", periods.getJSONObject(2).getString("through"))
     }
 
+    /** 不足一分的真实下降仍要给出趋势，不能因为差额取整为 0 就说持平。 */
     @Test
-    fun monthlyReportKeepsCurrentAmountWhenHistoryIsMissing() = withStore { store ->
-        store.merge(listOf(row("2026-05-02", 1000), row("2026-06-04", 1500)))
+    fun monthlyReportKeepsTrendForSubCentChange() = withStore { store ->
+        store.merge(listOf(
+            row("2025-12-02", 1), row("2026-01-02", 1), row("2026-02-02", 2),
+            row("2026-03-31", 1),
+        ))
+        val service = AssistantQueryService(store, zone) { LocalDate.parse("2026-03-31") }
+        val card = service.execute("ledger_compare", JSONObject().put("baseline", "recent_three_months"))
+            .getJSONObject("card")
+        // 月均 4/3 分，本期 1 分：绝对差额不足一分，但比例确为下降。
+        assertEquals(0L, card.getLong("delta"))
+        assertEquals(-0.25, card.getDouble("ratio"), 0.0001)
+        assertEquals("lower", card.getString("trend"))
+    }
+
+    /** 追问只继承日期、模型未再传 period 时，对比基期仍按自然月同期计算。 */
+    @Test
+    fun followUpComparisonUsesMonthStartWhenPeriodIsOmitted() = withStore { store ->
+        store.merge(listOf(
+            row("2026-11-02", 1000), row("2026-11-05", 1000),
+            // 紧邻本期的等长区间（11 月 26-30 日）放一笔大额，用来区分两种基期算法。
+            row("2026-11-26", 90000),
+            row("2026-12-01", 3000),
+        ))
+        val service = AssistantQueryService(store, zone) { LocalDate.parse("2026-12-05") }
+        val previous = JSONObject().put("from", "2026-12-01").put("through", "2026-12-05")
+            .put("direction", "expense")
+        val card = service.execute("ledger_compare", JSONObject(), previous).getJSONObject("card")
+        assertEquals("2026-11-01", card.getString("baseFrom"))
+        assertEquals("2026-11-05", card.getString("baseThrough"))
+        assertEquals(2000L, card.getLong("base"))
+    }
+
+    /** 金额上下限按分做数值比较，不能因为绑定成字符串而失效。 */
+    @Test
+    fun amountRangeFiltersByCents() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 20000), row("2026-11-03", 5000)))
+        val service = AssistantQueryService(store, zone)
+        fun rows(args: JSONObject) = service.execute("ledger_list", args).getJSONObject("card").getJSONArray("rows")
+        val range = JSONObject().put("from", "2026-11-01").put("through", "2026-11-30")
+        val atLeast = rows(JSONObject(range.toString()).put("amountMin", 10000))
+        assertEquals(1, atLeast.length())
+        assertEquals(20000L, atLeast.getJSONObject(0).getLong("amount"))
+        val atMost = rows(JSONObject(range.toString()).put("amountMax", 10000))
+        assertEquals(1, atMost.length())
+        assertEquals(5000L, atMost.getJSONObject(0).getLong("amount"))
+    }
+
+    @Test
+    fun monthlyReportKeepsCurrentAmountWhenHistoryIsMissing() = withStore { store ->        store.merge(listOf(row("2026-05-02", 1000), row("2026-06-04", 1500)))
         val service = AssistantQueryService(store, zone) { LocalDate.parse("2026-06-08") }
         val card = service.execute("ledger_compare", JSONObject().put("baseline", "recent_three_months"))
             .getJSONObject("card")
