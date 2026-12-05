@@ -61,8 +61,8 @@ android {
         minSdk = 30
         targetSdk = 36
         // Fork 与官方共用同一套版本号格式，只有更新渠道不同。
-        val versionNameValue = if (forkRelease) "0.5.141" else "0.5.114"
-        versionCode = if (forkRelease) 148 else 120
+        val versionNameValue = if (forkRelease) "0.5.142" else "0.5.114"
+        versionCode = if (forkRelease) 149 else 120
         versionName = versionNameValue
         // 更新源随发行渠道固定，避免 fork 包误拉取官方签名的安装包。
         buildConfigField("String", "UPDATE_REPOSITORY", if (forkRelease) "\"zxbdzh/huayoupu-ledger\"" else "\"\"")
@@ -141,6 +141,8 @@ dependencies {
     implementation(project(":paddle-ocr-sdk"))
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    // WebDAV 需要 PROPFIND 等 HttpURLConnection 不支持的请求方法；版本与 ADK 传递依赖保持一致。
+    implementation("com.squareup.okhttp3:okhttp:5.3.2")
     // 评估用：ADK Kotlin Android 核心与 OpenAI 兼容接入，验证依赖树能否在 AGP 9 下解析。
     implementation("com.google.adk:google-adk-kotlin-core-android:1.7.0") {
         // kxml2 与 Android 平台内置的 org.xmlpull.v1 / KXmlParser 重复，R8 会报 library/program class 冲突。

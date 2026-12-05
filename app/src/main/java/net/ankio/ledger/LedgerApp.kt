@@ -77,6 +77,16 @@ class LedgerApp : Application() {
     val visionSettings by lazy { VisionAiSettings(this) }
     val assistant by lazy { net.ankio.ledger.assistant.AssistantController(this) }
     val visionClient by lazy { VisionAiClient() }
+    // 云备份：配置、服务与设置页状态；文件列表和测试结果只保留在内存。
+    val cloudBackupSettings by lazy { net.ankio.ledger.backup.CloudBackupSettings(this) }
+    val cloudBackup by lazy {
+        net.ankio.ledger.backup.CloudBackupService(cloudBackupSettings, store, channels, cacheDir)
+    }
+    @Volatile var cloudBackupBusy = false
+    @Volatile var cloudBackupMessage = ""
+    @Volatile var cloudBackupTesting = false
+    @Volatile var cloudBackupTestResult = ""
+    @Volatile var cloudBackupFiles: List<net.ankio.ledger.backup.CloudFile> = emptyList()
     // 设置页的连通性测试结果；只在内存中保留，重启后清空。
     @Volatile var visionTesting = false
     @Volatile var visionTestResult = ""

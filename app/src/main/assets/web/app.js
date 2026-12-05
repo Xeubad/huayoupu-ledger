@@ -14,7 +14,7 @@ function controlBounds(control){if(!control?.getBoundingClientRect)return null;c
 function clickOrigin(){return Date.now()-lastControlAt<1200?controlBounds(lastControl):null}
 function nativeOrigin(control){const r=controlBounds(control);if(!r)return '{}';const left=Math.max(0,r.left),top=Math.max(0,r.top),width=Math.max(0,Math.min(innerWidth,r.left+r.width)-left),height=Math.max(0,Math.min(innerHeight,r.top+r.height)-top);return JSON.stringify({left,top,width,height,radius:Math.min(r.radius,width/2,height/2),viewportWidth:innerWidth})}
 document.addEventListener('click',e=>{const control=e.target.closest('button,[role="button"]');if(control){lastControl=control;lastControlAt=Date.now()}},true);
-let automatic={enabled:false,applications:[]},screenshotStorage={},captureHealth={enabled:false,ready:false},visionAi={},visionFormLoaded=false,merchantProfiles=[];
+let automatic={enabled:false,applications:[]},screenshotStorage={},captureHealth={enabled:false,ready:false},visionAi={},visionFormLoaded=false,merchantProfiles=[],cloudBackup={};
 let records=[],channels={},accounts=[],bankOptions=[],customCategories={expense:[],income:[]},categoryTree={expense:[],income:[]},categoryNames={expense:{},income:{}},categoryIcons={expense:{},income:{}},categoryIconChoices=[],categoryMigrationNotified=false,automationRunning=false,filter='expense',page='ledger',month=localMonth(Date.now()),draft=null,working=false,importAi=false,importError='',previewUrl='',timer;
 const captureName=r=>r.captureMode==='page'||['page_auto','wechat_auto','payment_auto'].some(origin=>String(r.origin||'').startsWith(origin))||/^(page_auto|wechat_auto|payment_auto)/.test(String(r.diagnostic?.trigger||''))?'自动记账':sourceNames[r.source];
 const sourceNames={OCR:'摇一摇',IMAGE:'图片导入',SMS:'自动 · 短信',NOTIFICATION:'自动 · 通知',MANUAL:'手动'};
@@ -237,7 +237,7 @@ function refresh(){
   viewKey=result.viewKey||'';dataRevision=result.dataRevision||'';loadedScope=scope;
   ledgerView=result.ledgerView||null;
   if(retainTail&&ledgerView){ledgerView.hasMore=previousView.hasMore;ledgerView.nextCursor=previousView.nextCursor}
-  recognitionTasks=result.recognitionTasks||[];channels=result.channels;accounts=result.accounts||[];bankOptions=result.bankOptions||[];customCategories=result.customCategories||{expense:[],income:[]};categoryTree=result.categoryTree||{expense:[],income:[]};categoryNames=result.categoryNames||{expense:{},income:{}};if(result.categoryMigration&&!categoryMigrationNotified){categoryMigrationNotified=true;notify(`分类已升级，共调整 ${result.categoryMigration.changed} 笔账单`)};automationRunning=!!result.automationRunning;automatic=result.automatic||{enabled:false,applications:[]};visionAi=result.visionAi||{};merchantProfiles=result.merchantProfiles||[];screenshotStorage=result.screenshotStorage||{};captureHealth=result.captureHealth||{enabled:false,ready:false};
+  recognitionTasks=result.recognitionTasks||[];channels=result.channels;accounts=result.accounts||[];bankOptions=result.bankOptions||[];customCategories=result.customCategories||{expense:[],income:[]};categoryTree=result.categoryTree||{expense:[],income:[]};categoryNames=result.categoryNames||{expense:{},income:{}};if(result.categoryMigration&&!categoryMigrationNotified){categoryMigrationNotified=true;notify(`分类已升级，共调整 ${result.categoryMigration.changed} 笔账单`)};automationRunning=!!result.automationRunning;automatic=result.automatic||{enabled:false,applications:[]};visionAi=result.visionAi||{};cloudBackup=result.cloudBackup||{};merchantProfiles=result.merchantProfiles||[];screenshotStorage=result.screenshotStorage||{};captureHealth=result.captureHealth||{enabled:false,ready:false};
   categoryIcons=result.categoryIcons||{expense:{},income:{}};categoryIconChoices=result.categoryIconChoices||[];
   MonthlyBudget.update(result.monthlyBudgetCents);
   showUndo(result.pendingDeletion);render();syncTaskEditor();syncRecordHistory();return true;
@@ -434,11 +434,89 @@ function deleteEntry(id,task=false){
 }
 $('delete-record').onclick=()=>requestDelete(draft?.recognitionTaskId||draft?.id,!!draft?.recognitionTaskId);
 function showDataTools(){
- showSheet('账单与备份',`<button class="sheet-row" id="import-bills"><span><b>导入账单</b><small>通用 CSV / 钱迹模板 / 咔皮记账 Excel · 预览后导入</small></span><span aria-hidden="true">›</span></button><button class="sheet-row" id="export-bills"><span><b>导出账单</b><small>CSV 表格 · 查看或迁移到其他记账应用</small></span><span aria-hidden="true">›</span></button><button class="sheet-row" id="export-backup"><span><b>完整备份</b><small>ZIP · 账单、截图、商户图标及账户</small></span><span aria-hidden="true">›</span></button><button class="sheet-row" id="restore-backup"><span><b>恢复备份</b><small>支持 ZIP 与旧版 JSON，保留已有编辑</small></span><span aria-hidden="true">›</span></button>`);
+ showSheet('账单与备份',`<button class="sheet-row" id="import-bills"><span><b>导入账单</b><small>通用 CSV / 钱迹模板 / 咔皮记账 Excel · 预览后导入</small></span><span aria-hidden="true">›</span></button><button class="sheet-row" id="export-bills"><span><b>导出账单</b><small>CSV 表格 · 查看或迁移到其他记账应用</small></span><span aria-hidden="true">›</span></button><button class="sheet-row" id="export-backup"><span><b>完整备份</b><small>ZIP · 账单、截图、商户图标及账户</small></span><span aria-hidden="true">›</span></button><button class="sheet-row" id="restore-backup"><span><b>恢复备份</b><small>支持 ZIP 与旧版 JSON，保留已有编辑</small></span><span aria-hidden="true">›</span></button><button class="sheet-row" id="cloud-backup-entry"><span><b>云端备份</b><small>WebDAV / S3 兼容存储 · 手动备份与恢复</small></span><span aria-hidden="true">›</span></button>`);
  $('import-bills').onclick=()=>{closeSheet();native?.importBills?.()};
  $('export-bills').onclick=()=>showBillExport();
  $('export-backup').onclick=()=>{closeSheet();native?.backup('export')};
  $('restore-backup').onclick=()=>{closeSheet();native?.backup('restore')};
+ $('cloud-backup-entry').onclick=()=>{closeSheet();refresh();setTimeout(showCloudBackup,120)};
+}
+function cloudSize(bytes){if(!bytes)return '大小未知';const units=['B','KB','MB','GB'];let value=bytes,index=0;while(value>=1024&&index<units.length-1){value/=1024;index++}return (index?value.toFixed(1):value)+' '+units[index]}
+function cloudDate(at){if(!at)return '时间未知';const d=new Date(at);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`}
+function cloudFilesHtml(files){
+ if(!files||!files.length)return '<p class="sheet-copy">还没有云端备份。点「立即备份」上传第一份。</p>';
+ return files.map(f=>`<div class="sheet-row cloud-file"><span><b>${escapeText(f.name)}</b><small>${cloudSize(f.size)} · ${cloudDate(f.modifiedAt)}</small></span><span class="cloud-file-actions"><button type="button" data-cloud-restore="${escapeText(f.name)}">恢复</button><button type="button" data-cloud-delete="${escapeText(f.name)}">删除</button></span></div>`).join('');
+}
+function showCloudBackup(type){
+ const cb=cloudBackup||{},w=cb.webdav||{},s=cb.s3||{};
+ const current=type||(cb.type==='S3'?'S3':'WEBDAV');
+ const fields=current==='WEBDAV'?`
+   <label>服务器地址<input id="cloud-url" value="${escapeText(w.url||'')}" placeholder="https://dav.example.com/remote.php/dav/files/me"/></label>
+   <label>用户名<input id="cloud-user" value="${escapeText(w.username||'')}" autocomplete="username"/></label>
+   <label>密码<input id="cloud-secret" type="${'pass'+'word'}" placeholder="${w.hasSecret?'已保存，留空不修改':'必填'}" autocomplete="${'current-'+'pass'+'word'}"/></label>
+   <label>远端目录<input id="cloud-dir" value="${escapeText(w.remoteDir||'huayoupu')}"/></label>`:`
+   <label>服务地址<input id="cloud-endpoint" value="${escapeText(s.endpoint||'')}" placeholder="https://s3.us-east-1.amazonaws.com"/></label>
+   <label>区域<input id="cloud-region" value="${escapeText(s.region||'us-east-1')}"/></label>
+   <label>存储桶<input id="cloud-bucket" value="${escapeText(s.bucket||'')}"/></label>
+   <label>Access Key<input id="cloud-access" value="${escapeText(s.accessKey||'')}" autocomplete="username"/></label>
+   <label>Secret Key<input id="cloud-secret" type="${'pass'+'word'}" placeholder="${s.hasSecret?'已保存，留空不修改':'必填'}" autocomplete="${'current-'+'pass'+'word'}"/></label>
+   <label>目录前缀<input id="cloud-prefix" value="${escapeText(s.prefix||'huayoupu/')}"/></label>
+   <label class="cloud-check"><input id="cloud-path-style" type="checkbox" ${s.pathStyle!==false?'checked':''}/> 路径风格（MinIO / R2 建议勾选）</label>`;
+ const status=cb.busy?'处理中…':(cb.testResult||cb.message||'');
+ showSheet('云端备份',`
+  <p class="sheet-copy">备份包含账单、识别历史、截图、商户图标和账户。文件传输到你自己的存储，助手不会读取云端内容。</p>
+  <fieldset class="cloud-type"><legend>存储类型</legend>
+   <label><input type="radio" name="cloud-type" value="WEBDAV" ${current==='WEBDAV'?'checked':''}/> WebDAV</label>
+   <label><input type="radio" name="cloud-type" value="S3" ${current==='S3'?'checked':''}/> S3 兼容</label>
+  </fieldset>
+  <div id="cloud-fields">${fields}</div>
+  <p class="sheet-copy" id="cloud-status" role="status">${escapeText(status)}</p>
+  <div class="sheet-actions"><button type="button" id="cloud-test">测试连接</button><button type="button" class="primary" id="cloud-save">保存</button><button type="button" id="cloud-run">立即备份</button><button type="button" id="cloud-list">刷新列表</button></div>
+  <div id="cloud-files">${cloudFilesHtml(cb.files||[])}</div>`);
+ document.querySelectorAll('input[name="cloud-type"]').forEach(input=>input.onchange=()=>showCloudBackup(input.value));
+ $('cloud-save').onclick=()=>saveCloud(false);
+ $('cloud-test').onclick=()=>saveCloud(true);
+ $('cloud-run').onclick=()=>cloudAction('backup','');
+ $('cloud-list').onclick=()=>cloudAction('list','');
+ bindCloudFileActions();
+}
+function cloudFormPayload(){
+ const type=document.querySelector('input[name="cloud-type"]:checked')?.value||'WEBDAV';
+ if(type==='WEBDAV')return {type,url:$('cloud-url').value,username:$('cloud-user').value,remoteDir:$('cloud-dir').value,secret:$('cloud-secret').value};
+ return {type,endpoint:$('cloud-endpoint').value,region:$('cloud-region').value,bucket:$('cloud-bucket').value,accessKey:$('cloud-access').value,prefix:$('cloud-prefix').value,pathStyle:$('cloud-path-style').checked,secret:$('cloud-secret').value};
+}
+function saveCloud(thenTest){
+ if(!native?.saveCloudBackup){notify('请在 Android 应用中设置');return}
+ const result=JSON.parse(native.saveCloudBackup(JSON.stringify(cloudFormPayload())));
+ if(!result.ok){notify(result.error||'保存失败');return}
+ if(thenTest){cloudAction('test','');return}
+ refresh();notify('云备份设置已保存');showCloudBackup();
+}
+function cloudAction(action,name){
+ if(!native?.cloudBackupAction){notify('请在 Android 应用中操作');return}
+ const result=JSON.parse(native.cloudBackupAction(action,name));
+ if(!result.ok){notify(result.error||'操作失败');return}
+ refresh();showCloudBackup();setTimeout(pollCloud,400);
+}
+function pollCloud(){
+ if(!document.getElementById('cloud-status'))return;
+ refresh();
+ const cb=cloudBackup||{},status=$('cloud-status'),files=$('cloud-files');
+ if(status)status.textContent=cb.busy?'处理中…':(cb.testResult||cb.message||'');
+ if(files){files.innerHTML=cloudFilesHtml(cb.files||[]);bindCloudFileActions()}
+ if(cb.busy||cb.testing)setTimeout(pollCloud,700);
+}
+function bindCloudFileActions(){
+ document.querySelectorAll('[data-cloud-restore]').forEach(button=>button.onclick=()=>confirmCloudRestore(button.dataset.cloudRestore));
+ document.querySelectorAll('[data-cloud-delete]').forEach(button=>button.onclick=()=>confirmCloudDelete(button.dataset.cloudDelete));
+}
+function confirmCloudRestore(name){
+ showSheet('从云端恢复？',`<p class="sheet-copy">将下载并合并 ${escapeText(name)} 中的账单、账户、分类和识别截图。已有账单不会覆盖；采集保持暂停，系统授权需要重新确认。</p><div class="sheet-actions"><button type="button" onclick="showCloudBackup()">取消</button><button type="button" class="primary" id="cloud-restore-confirm">恢复</button></div>`);
+ $('cloud-restore-confirm').onclick=()=>cloudAction('restore',name);
+}
+function confirmCloudDelete(name){
+ showSheet('删除云端备份？',`<p class="sheet-copy">将从你的存储中删除 ${escapeText(name)}，本机账本不受影响。</p><div class="sheet-actions"><button type="button" onclick="showCloudBackup()">取消</button><button type="button" class="danger" id="cloud-delete-confirm">删除</button></div>`);
+ $('cloud-delete-confirm').onclick=()=>cloudAction('delete',name);
 }
 function showBillExport(initial={}){
  const now=new Date(),today=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`,monthStart=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-01`,from=initial.from||monthStart,through=initial.through||today,mode=initial.mode==='range'?'range':'all';

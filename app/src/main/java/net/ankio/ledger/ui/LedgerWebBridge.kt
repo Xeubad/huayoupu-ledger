@@ -352,6 +352,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
             .put("screenshotStorage",app.screenshots.stats())
             .put("monthlyBudgetCents",app.monthlyBudget.cents())
             .put("visionAi", visionAiSnapshot())
+            .put("cloudBackup", cloudBackupSnapshot())
             .put("merchantProfiles", merchantProfilesSnapshot())
             .put("status", app.channels.lastStatus())
     } catch (_: Exception) {
@@ -870,6 +871,136 @@ class LedgerWebBridge(private val activity: MainActivity) {
         when (action) {
             "export" -> onMain { activity.exportBackup() }
             "restore" -> onMain { activity.restoreBackup() }
+        }
+    }
+
+    // ---- 云端备份 ----
+
+    /** 云备份配置与内存状态；密码只回传“是否已保存”，明文永不进入页面。 */
+    private fun cloudBackupSnapshot(): JSONObject {
+        val config = app.cloudBackupSettings.config()
+        return JSONObject()
+            .put("type", config.type.name)
+            .put("webdav", JSONObject()
+                .put("url", config.webdav.url)
+                .put("username", config.webdav.username)
+                .put("remoteDir", config.webdav.remoteDir)
+                .put("hasSecret", config.webdav.hasSecret)
+                .put("secretBroken", app.cloudBackupSettings.webDavSecretBroken()))
+            .put("s3", JSONObject()
+                .put("endpoint", config.s3.endpoint)
+                .put("region", config.s3.region)
+                .put("bucket", config.s3.bucket)
+                .put("accessKey", config.s3.accessKey)
+                .put("prefix", config.s3.prefix)
+                .put("pathStyle", config.s3.pathStyle)
+                .put("hasSecret", config.s3.hasSecret)
+                .put("secretBroken", app.cloudBackupSettings.s3SecretBroken()))
+            .put("ready", config.ready())
+            .put("lastBackupAt", config.lastBackupAt)
+            .put("lastBackupName", config.lastBackupName)
+            .put("busy", app.cloudBackupBusy)
+            .put("message", app.cloudBackupMessage)
+            .put("testing", app.cloudBackupTesting)
+            .put("testResult", app.cloudBackupTestResult)
+            .put("files", JSONArray().apply {
+                app.cloudBackupFiles.forEach { file ->
+                    put(JSONObject().put("name", file.name).put("size", file.size).put("modifiedAt", file.modifiedAt))
+                }
+            })
+    }
+
+    @JavascriptInterface
+    fun saveCloudBackup(json: String): String = try {
+        checkInput(json.length <= 4096, "配置过大")
+        val input = JSONObject(json)
+        when (input.optString("type")) {
+            "WEBDAV" -> {
+                val url = input.optString("url").trim()
+                checkInput(url.isNotBlank(), "请填写 WebDAV 地址")
+                val parsed = runCatching { java.net.URL(url) }.getOrNull()
+                checkInput(parsed != null && parsed.protocol in setOf("http", "https"), "WebDAV 地址需以 http:// 或 https:// 开头")
+                app.cloudBackupSettings.saveWebDav(url, input.optString("username"), input.optString("remoteDir"), input.optString("secret"))
+            }
+            "S3" -> {
+                val endpoint = input.optString("endpoint").trim()
+                checkInput(endpoint.isNotBlank(), "请填写 S3 服务地址")
+                val parsed = runCatching { java.net.URL(endpoint) }.getOrNull()
+                checkInput(parsed != null && parsed.protocol in setOf("http", "https"), "S3 服务地址需以 http:// 或 https:// 开头")
+                checkInput(input.optString("bucket").isNotBlank(), "请填写存储桶")
+                checkInput(input.optString("accessKey").isNotBlank(), "请填写 Access Key")
+                checkInput(app.cloudBackupSettings.s3Secret() != null || input.optString("secret").isNotBlank(), "请填写 Secret Key")
+                app.cloudBackupSettings.saveS3(endpoint, input.optString("region"), input.optString("bucket"),
+                    input.optString("accessKey"), input.optString("prefix"), input.optBoolean("pathStyle", true), input.optString("secret"))
+            }
+            else -> throw InvalidInput("请选择备份类型")
+        }
+        app.changed()
+        JSONObject().put("ok", true).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "云备份设置保存失败").toString()
+    }
+
+    /** test/list/backup/restore/delete 都在后台执行；进度和结果通过 snapshot 回读。 */
+    @JavascriptInterface
+    fun cloudBackupAction(action: String, name: String): String = try {
+        checkInput(!app.cloudBackupBusy, "正在处理，请稍候")
+        checkInput(app.cloudBackupSettings.config().ready(), "请先填写并保存云备份设置")
+        when (action) {
+            "test" -> {
+                app.cloudBackupTesting = true; app.cloudBackupTestResult = ""; app.changed()
+                app.scope.launch {
+                    app.cloudBackupTestResult = runCatching { app.cloudBackup.check() }
+                        .fold({ "连接成功" }, { it.message ?: "连接失败" })
+                    app.cloudBackupTesting = false; app.changed()
+                }
+            }
+            "list" -> runCloudAction {
+                val files = app.cloudBackup.list()
+                app.cloudBackupFiles = files
+                if (files.isEmpty()) "云端还没有备份" else "找到 ${files.size} 份备份"
+            }
+            "backup" -> runCloudAction {
+                val saved = app.cloudBackup.backup()
+                app.cloudBackupFiles = app.cloudBackup.list()
+                "已备份到云端：$saved"
+            }
+            "restore" -> {
+                checkInput(name.endsWith(".zip"), "备份文件无效")
+                runCloudAction {
+                    val count = app.cloudBackup.restore(name)
+                    // 和本地恢复一致：恢复后不自动开启采集，系统授权也需要重新确认。
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        ChannelSettings.Channel.entries.forEach { app.channels.set(it, false) }
+                        net.ankio.ledger.capture.CaptureRuntime.stopSafely()
+                        app.changed()
+                    }
+                    "已恢复 $count 笔账单，采集保持暂停"
+                }
+            }
+            "delete" -> {
+                checkInput(name.endsWith(".zip"), "备份文件无效")
+                runCloudAction {
+                    app.cloudBackup.delete(name)
+                    app.cloudBackupFiles = app.cloudBackup.list()
+                    "已删除 $name"
+                }
+            }
+            else -> throw InvalidInput("未知操作")
+        }
+        JSONObject().put("ok", true).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "云备份操作失败").toString()
+    }
+
+    /** 统一维护忙碌状态；失败也把原因写回页面，不用让用户猜。 */
+    private fun runCloudAction(block: suspend () -> String) {
+        app.cloudBackupBusy = true; app.cloudBackupMessage = ""; app.changed()
+        app.scope.launch {
+            val message = try { block() } catch (error: Exception) { error.message ?: "操作失败，请重试" }
+            app.cloudBackupBusy = false
+            app.cloudBackupMessage = message
+            app.changed()
         }
     }
 
