@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""生成和应用内更新共用的 update.json。
+
+这份清单放在 release 资源里，路径固定为
+`https://github.com/Xeubad/huayoupu-ledger/releases/latest/download/update.json`，
+应用只做一次 GET，不需要 token，也不消耗 GitHub 的接口配额。
+
+清单里只放判断要不要更新（versionCode）、校验下载完整性（sha256/size）和展示说明
+（notes）需要的东西。真伪不靠清单：Android 安装器会拒绝签名不一致的升级包。
+"""
+
+import argparse
+import datetime
+import hashlib
+import json
+import pathlib
+import re
+import sys
+
+SCHEMA = 'huayoupu.update'
+DEFAULT_REPO = 'Xeubad/huayoupu-ledger'
+SHA256 = re.compile(r'^[0-9a-f]{64}$')
+
+
+def sha256_of(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def parse_notes(text, limit=20, max_chars=200):
+    """把 RELEASE_NOTES.md 压成一条条要点。
+
+    优先取列表项（`- ` / `* `），因为那是发布说明里真正的变更条目；没有列表时
+    退化成正文段落。两边都去掉 markdown 标记，避免在弹窗里出现一堆星号。
+    """
+    bullets = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(('- ', '* ')):
+            bullet = stripped[2:].strip()
+            if bullet:
+                bullets.append(bullet[:max_chars])
+    if not bullets:
+        for line in text.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith('#'):
+                continue
+            bullets.append(stripped[:max_chars])
+    return bullets[:limit]
+
+
+def build_manifest(*, version_name, version_code, tag, apk_name, apk_size, apk_sha256,
+                   notes, repo=DEFAULT_REPO, channel='stable', min_sdk=30,
+                   published_at=None, package='net.ankio.ledger'):
+    version_code = int(version_code)
+    if version_code <= 0:
+        raise ValueError(f'versionCode 必须为正整数：{version_code}')
+    if not SHA256.match(apk_sha256):
+        raise ValueError(f'sha256 不是 64 位小写十六进制：{apk_sha256}')
+    if int(apk_size) <= 0:
+        raise ValueError('安装包大小必须为正数')
+    if not tag.startswith('v'):
+        raise ValueError(f'tag 必须以 v 开头：{tag}')
+    url = f'https://github.com/{repo}/releases/download/{tag}/{apk_name}'
+    return {
+        'schema': SCHEMA,
+        'channel': channel,
+        'package': package,
+        'versionCode': version_code,
+        'versionName': version_name,
+        'tag': tag,
+        'publishedAt': published_at or datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+        'minSdk': int(min_sdk),
+        'apk': {'url': url, 'size': int(apk_size), 'sha256': apk_sha256},
+        'notes': list(notes),
+    }
+
+
+def validate_manifest(document):
+    if document.get('schema') != SCHEMA:
+        raise ValueError(f'schema 必须是 {SCHEMA}')
+    if not isinstance(document.get('versionCode'), int) or document['versionCode'] <= 0:
+        raise ValueError('versionCode 缺失或非法')
+    apk = document.get('apk') or {}
+    if not str(apk.get('url', '')).startswith('https://'):
+        raise ValueError('apk.url 必须是 https 地址')
+    if not str(apk.get('url', '')).endswith('.apk'):
+        raise ValueError('apk.url 必须指向 .apk')
+    if not SHA256.match(str(apk.get('sha256', ''))):
+        raise ValueError('apk.sha256 非法')
+    if not isinstance(apk.get('size'), int) or apk['size'] <= 0:
+        raise ValueError('apk.size 非法')
+    notes = document.get('notes')
+    if not isinstance(notes, list) or any(not isinstance(item, str) for item in notes):
+        raise ValueError('notes 必须是字符串数组')
+    return document
+
+
+def manifest_from_build_info(build_info_path, notes_path, *, repo=DEFAULT_REPO, channel='stable', min_sdk=30):
+    build_info_path = pathlib.Path(build_info_path)
+    info = json.loads(build_info_path.read_text(encoding='utf-8'))
+    apk = build_info_path.parent / info['filename']
+    if not apk.is_file():
+        raise SystemExit(f'找不到 build-info.json 里记录的 APK：{apk}')
+    actual = sha256_of(apk)
+    if actual != info['sha256']:
+        raise SystemExit(f'APK 校验值和 build-info.json 不一致：{actual}')
+    notes = parse_notes(pathlib.Path(notes_path).read_text(encoding='utf-8')) if notes_path else []
+    return validate_manifest(build_manifest(
+        version_name=info['version'],
+        version_code=info['versionCode'],
+        tag=f"v{info['version']}",
+        apk_name=info['filename'],
+        apk_size=apk.stat().st_size,
+        apk_sha256=actual,
+        notes=notes,
+        repo=repo,
+        channel=channel,
+        min_sdk=min_sdk,
+        package=info.get('package', 'net.ankio.ledger'),
+    ))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description='生成或校验花有谱的 update.json')
+    parser.add_argument('--build-info', help='CI 写的 build-info.json；给出后版本号、文件名、sha256 都从它读')
+    parser.add_argument('--apk', help='直接指定 APK（与 --version-name/--version-code 一起用）')
+    parser.add_argument('--version-name')
+    parser.add_argument('--version-code', type=int)
+    parser.add_argument('--tag', help='默认 v{versionName}')
+    parser.add_argument('--notes', help='RELEASE_NOTES.md；取其中的列表项')
+    parser.add_argument('--repo', default=DEFAULT_REPO)
+    parser.add_argument('--channel', default='stable')
+    parser.add_argument('--min-sdk', type=int, default=30)
+    parser.add_argument('--out', help='输出路径；省略则打印到标准输出')
+    parser.add_argument('--check', help='只校验已有的 update.json')
+    args = parser.parse_args(argv)
+
+    if args.check:
+        document = json.loads(pathlib.Path(args.check).read_text(encoding='utf-8'))
+        validate_manifest(document)
+        print(f"OK {args.check}: {document['versionName']} ({document['versionCode']}) {document['apk']['sha256'][:12]}…")
+        return 0
+
+    if args.build_info:
+        document = manifest_from_build_info(args.build_info, args.notes, repo=args.repo,
+                                           channel=args.channel, min_sdk=args.min_sdk)
+    else:
+        if not (args.apk and args.version_name and args.version_code):
+            parser.error('需要 --build-info，或者同时给出 --apk/--version-name/--version-code')
+        apk = pathlib.Path(args.apk)
+        notes = parse_notes(pathlib.Path(args.notes).read_text(encoding='utf-8')) if args.notes else []
+        document = validate_manifest(build_manifest(
+            version_name=args.version_name,
+            version_code=args.version_code,
+            tag=args.tag or f'v{args.version_name}',
+            apk_name=apk.name,
+            apk_size=apk.stat().st_size,
+            apk_sha256=sha256_of(apk),
+            notes=notes,
+            repo=args.repo,
+            channel=args.channel,
+            min_sdk=args.min_sdk,
+        ))
+
+    text = json.dumps(document, ensure_ascii=False, indent=2) + '\n'
+    if args.out:
+        pathlib.Path(args.out).write_text(text, encoding='utf-8')
+        print(f"wrote {args.out}: {document['versionName']} ({document['versionCode']})")
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

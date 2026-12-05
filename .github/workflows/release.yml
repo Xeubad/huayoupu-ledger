@@ -78,6 +78,14 @@ jobs:
           with zipfile.ZipFile(apk) as archive:
               abis = {name.split('/')[1] for name in archive.namelist() if name.startswith('lib/') and name.endswith('.so')}
           assert abis == {'arm64-v8a'}, f'Unexpected native libraries: {abis}'
+          # update.json 必须和这次真的 APK 对上，否则应用会提示一个装不上的更新。
+          manifest = json.loads(pathlib.Path('update.json').read_text())
+          assert manifest['schema'] == 'huayoupu.update', manifest['schema']
+          assert manifest['tag'] == os.environ['RELEASE_TAG'], 'update.json 的 tag 与发布标签不一致'
+          assert manifest['versionCode'] == metadata['versionCode'], 'update.json 的 versionCode 不一致'
+          assert manifest['apk']['sha256'] == metadata['sha256'], 'update.json 的 sha256 不一致'
+          assert manifest['apk']['size'] == apk.stat().st_size, 'update.json 的 size 不一致'
+          assert manifest['apk']['url'].endswith('/' + apk.name), 'update.json 的下载地址指向了别的文件'
           PY
           apk=(./*.apk)
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "${apk[0]}"
@@ -101,7 +109,7 @@ jobs:
           cat .github/RELEASE_NOTES.md >> "$RUNNER_TEMP/release-notes.md"
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "花有谱 ${RELEASE_TAG#v}" --notes-file "$RUNNER_TEMP/release-notes.md"
-            gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber release/*.apk release/*.sha256 release/Huayoupu-Ledger-source.zip release/build-info.json
+            gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber release/*.apk release/*.sha256 release/Huayoupu-Ledger-source.zip release/build-info.json release/update.json
           else
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "花有谱 ${RELEASE_TAG#v}" --notes-file "$RUNNER_TEMP/release-notes.md" release/*.apk release/*.sha256 release/Huayoupu-Ledger-source.zip release/build-info.json
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "花有谱 ${RELEASE_TAG#v}" --notes-file "$RUNNER_TEMP/release-notes.md" release/*.apk release/*.sha256 release/Huayoupu-Ledger-source.zip release/build-info.json release/update.json
           fi

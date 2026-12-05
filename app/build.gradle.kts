@@ -5,9 +5,32 @@ plugins { id("com.android.application"); kotlin("android") }
 
 // 官方版号可以不带后缀；自定义版号必须是 xeu-V数字.数字.数字。
 val officialVersion = "0.5.114"
-val xeuVersion = "xeu-V1.0.0"
+val xeuVersion = "xeu-V1.0.1"
 require(Regex("""xeu-V\d+\.\d+\.\d+""").matches(xeuVersion)) { "自定义版号格式无效：$xeuVersion" }
 val appVersion = "$officialVersion-$xeuVersion"
+
+// versionCode 必须随每次发版单调递增，否则线上永远收不到更新，而且不会有任何报错。
+// 这里从两个版号推导：官方 patch 每 +1 记一万，自定义号占末三位（V1.2.3 → 123），
+// 不用手工改数字，也就不会忘。114 → 1140000，下一个官方补丁 115 → 1150000。
+val versionCodeValue = run {
+    val official = officialVersion.split('.').mapNotNull(String::toIntOrNull)
+    val custom = xeuVersion.removePrefix("xeu-V").split('.').mapNotNull(String::toIntOrNull)
+    require(official.size == 3 && custom.size == 3) { "版号必须是三段数字：$appVersion" }
+    require(official[1] in 0..999 && official[2] in 0..999) { "官方版号超出 versionCode 推导范围：$officialVersion" }
+    require(custom.all { it in 0..9 }) { "自定义版号每段只能是一位数字：$xeuVersion" }
+    official[1] * 1_000_000 + official[2] * 1_000 + custom[0] * 100 + custom[1] * 10 + custom[2]
+}
+
+// 联网检查更新默认关闭：花有谱的定位是"不联网也能记账"，所以默认清单不带 INTERNET。
+// 需要应用内检查更新时用 -PledgerOnlineUpdate=true 构建，会换成带 INTERNET 的清单，
+// 并在 BuildConfig.ONLINE_UPDATE 里打开对应的界面入口。
+val onlineUpdate = providers.gradleProperty("ledgerOnlineUpdate").getOrElse("false").toBoolean()
+val updateFeed = providers.gradleProperty("ledgerUpdateFeed")
+    .getOrElse("https://github.com/Xeubad/huayoupu-ledger/releases/latest/download/update.json")
+require(updateFeed.startsWith("https://")) { "更新地址必须是 https：$updateFeed" }
+// 可选镜像：逗号分隔的完整 URL，主地址失败时按顺序尝试。默认留空，
+// 发布时不带任何第三方地址；需要时用 -PledgerUpdateMirrors=https://…,https://… 传入。
+val updateMirrors = providers.gradleProperty("ledgerUpdateMirrors").getOrElse("")
 
 val ledgerAbi = providers.gradleProperty("ledgerAbi").getOrElse("arm64-v8a")
 require(ledgerAbi in listOf("arm64-v8a", "x86_64")) { "Unsupported ledger ABI" }
@@ -89,10 +112,14 @@ android {
         applicationId = "net.ankio.ledger"
         minSdk = 30
         targetSdk = 36
-        versionCode = 120
+        versionCode = versionCodeValue
         versionName = appVersion
         buildConfigField("String", "LOCAL_OCR_ENGINE", "\"paddle-v6-tiny\"")
         buildConfigField("String", "LOCAL_OCR_LABEL", "\"PaddleOCR V6 Tiny\"")
+        buildConfigField("boolean", "ONLINE_UPDATE", onlineUpdate.toString())
+        buildConfigField("String", "UPDATE_FEED", "\"$updateFeed\"")
+        buildConfigField("String", "UPDATE_MIRRORS", "\"$updateMirrors\"")
+        buildConfigField("String", "UPDATE_PAGE", "\"https://github.com/Xeubad/huayoupu-ledger/releases\"")
         testInstrumentationRunner = providers.gradleProperty("ledgerTestRunner").getOrElse("androidx.test.runner.AndroidJUnitRunner")
         ndk { abiFilters += ledgerAbi }
     }
@@ -104,6 +131,9 @@ android {
     buildFeatures { buildConfig = true }
     // Every variant consumes one generated copy: no duplicate asset overlays and no source rewriting.
     sourceSets.getByName("main").assets.setSrcDirs(emptyList<String>())
+    // 两份清单只差一层权限；默认产物保持"无网络"，联网更新需要显式打开构建开关。
+    sourceSets.getByName("main").manifest.srcFile(
+        if (onlineUpdate) "src/main/AndroidManifest-online.xml" else "src/main/AndroidManifest.xml")
     buildTypes {
         release {
             isDebuggable = false

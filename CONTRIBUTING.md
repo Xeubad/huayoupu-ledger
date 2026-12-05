@@ -36,7 +36,32 @@ PLAYWRIGHT_MODULE="$PWD/tools/ui-checks/node_modules/playwright" node scripts/ch
 PLAYWRIGHT_MODULE="$PWD/tools/ui-checks/node_modules/playwright" node scripts/check-tab-navigation.cjs
 PLAYWRIGHT_MODULE="$PWD/tools/ui-checks/node_modules/playwright" node scripts/check-ledger-optimization.cjs
 PLAYWRIGHT_MODULE="$PWD/tools/ui-checks/node_modules/playwright" node scripts/check-ledger-search.cjs
+PLAYWRIGHT_MODULE="$PWD/tools/ui-checks/node_modules/playwright" node scripts/check-layout.cjs
 ```
+
+只改 WebView 前端时不必装模拟器，用零依赖的本地预览（注入 mock `window.LedgerNative`，改文件后浏览器自动刷新）：
+
+```sh
+npm run dev                                  # 等价于 node scripts/dev-preview.cjs，无需 npm install
+node scripts/dev-preview.cjs                 # http://127.0.0.1:5180/，默认 800 条假账目
+node scripts/dev-preview.cjs --rows 3000 --port 6000
+```
+
+根目录 `package.json` 只放这些开发脚本（`private`、零依赖、不参与 App 构建，也不需要 `npm install`）。
+
+控制台执行 `LedgerNative.__noise()` 可模拟一次与账目无关的原生刷新（验证列表不被重建）。
+
+更新相关的构建与验证（默认产物不含 `INTERNET`，只有显式开关才带）：
+
+```sh
+./gradlew :app:assembleDebug                          # 离线构建：导入更新包 + 校验
+./gradlew :app:assembleDebug -PledgerOnlineUpdate=true # 联网构建：多出"检查更新"与自动检查
+./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=net.ankio.ledger.update.UpdatePackageTest
+python3 -m unittest discover -s scripts/tests          # 含 update.json 生成与 notes 解析
+python3 scripts/release-manifest.py --check ci-artifacts/update.json
+```
+
+发布时 `scripts/release-manifest.py` 会按 APK 现算的 sha256 生成 `update.json`，`release.yml` 再核对 tag、versionCode、sha256、大小与下载地址；机制说明见 `docs/updates.md`。
 
 Windows 使用 `gradlew.bat`，通过 `$env:PLAYWRIGHT_MODULE` 设置模块路径。新依赖须说明用途、许可和包体影响；原生库或模型更新须同步锁文件、通知、复现步骤与回归结果。
 

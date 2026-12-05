@@ -149,7 +149,12 @@ object LedgerBackup {
         val custom = JSONObject()
         Direction.entries.forEach { direction ->
             val names = JSONArray()
-            categories.filter { it.direction == direction }.forEach { it.validate(); names.put(it.name) }
+            // Objects carry the user-picked icon; readers still accept the legacy
+            // array-of-strings form, so older backups keep restoring.
+            categories.filter { it.direction == direction }.forEach {
+                it.validate()
+                names.put(JSONObject().put("name", it.name).put("icon", it.icon))
+            }
             custom.put(if (direction == Direction.EXPENSE) "expense" else "income", names)
         }
         val accountsByUid=accounts.associateBy { it.uid }
@@ -304,8 +309,14 @@ object LedgerBackup {
                 require(names.length() <= 1_000) { "备份分类过多" }
                 val unique = mutableSetOf<String>()
                 (0 until names.length()).map { index ->
-                    val name = names.get(index) as? String ?: error("分类名称格式错误")
-                    CustomCategory(name, direction).also {
+                    val entry = names.get(index)
+                    val name = when (entry) {
+                        is JSONObject -> entry.optString("name")
+                        else -> entry as? String
+                    } ?: error("分类名称格式错误")
+                    val icon = (entry as? JSONObject)?.optString("icon")?.takeIf { it.isNotBlank() }
+                        ?: CustomCategory.TAG_ICON
+                    CustomCategory(name, direction, icon).also {
                         it.validate()
                         require(unique.add(name)) { "分类名称重复" }
                     }

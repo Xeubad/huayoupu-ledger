@@ -9,7 +9,7 @@
 
 原 `Ledger` 工程的需求与已确认口径收在 `docs/ledger-requirements.md`，其中「两套体系彼此独立记账」等与本方案冲突的条目仅作历史记录，一律以本方案为准。
 
-分析基线为 `master` 上的 `ea07c243198887b5c1131d29268c8ed0f7c0c13e`；当前工作分支为 `feat/summary-read`，首批汇总改动在该分支上尚未提交。本仓库采用 GPL-3.0-only，分发衍生版本前按原许可证核查源码提供和许可声明要求。
+分析基线为 `master` 上的 `ea07c243198887b5c1131d29268c8ed0f7c0c13e`；首批汇总与发行链路改动已合并进 master，并以 `v0.5.114-xeu-V1.0.0` 发行。本仓库采用 GPL-3.0-only，分发衍生版本前按原许可证核查源码提供和许可声明要求。
 
 **明确不做**
 
@@ -17,6 +17,7 @@
 - 不重新定义收入、退款、报销、转账的统计口径
 - 不在本阶段迁移真实历史数据
 - 不为“以后可能的分析”预留字段或抽象层
+- 不接入外部数据库，也不为云同步预留抽象层。当前是无账号、无 INTERNET 权限的单机应用；只有出现多设备同步、自动备份上云或家庭共享之一，才另立议题评估。旧 `Ledger` 的 Supabase 两阶段方案属归档口径，不继承。
 
 ## 现状：已经具备的汇总能力
 
@@ -98,6 +99,20 @@ bash ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug
 - 新增、编辑、退款、报销、转账的既有口径不变
 - Android 测试与 debug 构建通过
 
+## 待办
+
+### 设置项进备份
+
+完整 ZIP 备份已包含账单、账户、转账、分类、报销、渠道配置和图片，但 SharedPreferences 里的设置不在其中，重装后会回到默认值。先区分两类：**业务设置**需要进备份，**设备授权状态**不应跨设备恢复。
+
+- [ ] 盘点设置项：业务设置（`monthly_budget`、`screenshots_policy`）与设备状态（`background_setup`、`permission_setup`、`notification_feedback`、`capture_health`、`shake_runtime`）分开列出
+- [ ] 业务设置写入 `LedgerArchive` 的 manifest，保持现有 `format` / `version` 兼容
+- [ ] 恢复时校验字段并回填；旧备份缺字段时用默认值兜底，不报错
+- [ ] 设备授权状态不进备份，恢复后引导用户重新授权
+- [ ] 用合成数据验证：备份 → 卸载重装 → 恢复，预算金额与截图保留策略一致
+
+验收：新备份恢复后设置项与备份前一致；旧版备份仍可读。
+
 ## 待确认
 
 1. 三餐标签的粒度：统一用`三餐`，还是拆成`早餐` / `午餐` / `晚餐`
@@ -105,3 +120,15 @@ bash ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug
 3. 快捷录入页是否值得做，用了两周再定
 
 原 `Ledger` 工程连同真实账本、旧数据库、Excel 和含真实数据的报告暂留本地，核对完再决定删除范围；开发、测试和迁移演练一律使用合成数据。
+
+## 我的页（设置）的状态刷新
+
+设置页原先和账单页共用一条刷新链：每次 `app.changed()` 都让 `snapshotFirst` 重读 60 条账单、全部账户与分类，只为取 `channels` / `automatic` / `captureHealth` 三个字段；点一个开关还会有两次快照（原生 push 一次、`setTimeout(refresh,100)` 兜底再一次）。
+
+现在分三层：
+
+- `LedgerWebBridge.settingsSnapshot()`：只回 `channels`、`automatic`、`captureHealth`、`automationRunning`、`status`、`version`，读状态不再拖账本。`channelsJson()` / `automaticJson()` 与原全量快照共用，避免两份定义漂移。
+- `app.js` 的 `syncState()`：停在设置页走轻量快照，其它页仍走完整 `refresh()`；离开设置页时补一次完整刷新，账单不会停在旧数据。
+- 开关的中间态：`setChannel(true)` 实际是 `permissionSetup.start()`，关闭支付应用会弹 `MintDialog` 确认，都不是本地布尔翻面。所以点下去只 `markPending()` 把该行标成 `aria-busy` 并显示「正在打开系统设置…」，下一次快照回来再由真实状态收尾；12 秒兜底清标记，避免用户中途放弃时一直转圈。通道文案由 `channelCopy(key,state)` 统一产出，开关、状态胶囊和 `aria-label` 共用一份。
+
+验收：停在我的页连点两个开关，全量快照计数不增加；返回首页时账单刷新一次；拒绝授权或取消确认后开关回到真实状态。

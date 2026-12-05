@@ -43,7 +43,7 @@ jobs:
         run: |
           npm ci --prefix tools/ui-checks --ignore-scripts --no-audit --no-fund
           tools/ui-checks/node_modules/.bin/playwright install --with-deps chromium
-      - name: Check detail motion, navigation, ledger design and optimization
+      - name: Check detail motion, navigation, ledger design, optimization and layout
         env:
           PLAYWRIGHT_MODULE: ${{ github.workspace }}/tools/ui-checks/node_modules/playwright
         run: |
@@ -51,6 +51,7 @@ jobs:
           node scripts/check-tab-navigation.cjs
           node scripts/check-ledger-optimization.cjs
           node scripts/check-ledger-search.cjs
+          node scripts/check-layout.cjs
 
   verify:
     runs-on: ubuntu-24.04
@@ -88,6 +89,17 @@ jobs:
           mkdir -p ci-artifacts
           cp app/build/outputs/apk/debug/*.apk ci-artifacts/Huayoupu-Ledger-debug-x86_64.apk
           cp app/build/outputs/apk/androidTest/debug/*.apk ci-artifacts/Huayoupu-Ledger-test-x86_64.apk
+      - name: Check both manifest variants
+        run: |
+          # 发布产物必须是 -PledgerOnlineUpdate=true 那一份；离线包反过来不能带 INTERNET。
+          # 这里对两份产物各断言一次，避免清单切换失效而没人发现。
+          AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          bash ./gradlew -PledgerAbi=x86_64 -PledgerOnlineUpdate=true :app:assembleDebug --stacktrace
+          ONLINE="$(ls -t app/build/outputs/apk/debug/*.apk | head -1)"
+          OFFLINE="ci-artifacts/Huayoupu-Ledger-debug-x86_64.apk"
+          test "$("$AAPT2" dump badging "$ONLINE" | grep -c "uses-permission: name='android.permission.INTERNET'")" -eq 1
+          test "$("$AAPT2" dump badging "$OFFLINE" | grep -c "uses-permission: name='android.permission.INTERNET'")" -eq 0
+          test "$("$AAPT2" dump badging "$ONLINE" | grep -c "uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'")" -eq 1
       - name: Enable emulator acceleration
         run: sudo chmod 666 /dev/kvm
       - name: Android storage, queue and inference regressions
@@ -98,7 +110,7 @@ jobs:
           arch: x86_64
           profile: pixel_3a
           disable-animations: true
-          script: bash ./gradlew -PledgerAbi=x86_64 '-Pandroid.testInstrumentationRunnerArguments.class=net.ankio.ledger.LicenseDisclosureTest,net.ankio.ledger.ExecutionLogTest,net.ankio.ledger.ocr.LocalModeSettingsTest,net.ankio.ledger.data.LedgerCursorOptimizationTest,net.ankio.ledger.data.LedgerCandidateOptimizationTest,net.ankio.ledger.data.RecognitionRecoveryOptimizationTest,net.ankio.ledger.data.LedgerQuery056Test,net.ankio.ledger.data.AutomaticSupplementTest,net.ankio.ledger.data.RefundPersistenceTest,net.ankio.ledger.data.LedgerIdentity056Test,net.ankio.ledger.data.MerchantEnrichmentTest,net.ankio.ledger.data.LedgerUndo056Test,net.ankio.ledger.data.CaptureSupplementTest,net.ankio.ledger.PaymentRecognitionQueueTest,net.ankio.ledger.PaymentVisitsTest,net.ankio.ledger.BackgroundSettingsSyncTest,net.ankio.ledger.PermissionTrimTest,net.ankio.ledger.CaptureReadinessTest,net.ankio.ledger.CaptureRestoreTest,net.ankio.ledger.RecognitionBannerFallbackTest,net.ankio.ledger.SetupStepsTest,net.ankio.ledger.ocr.IconGeneralityTest,net.ankio.ledger.ocr.LocalHeaderIconTest,net.ankio.ledger.IconLocationRegressionTest,net.ankio.ledger.MerchantIconTest,net.ankio.ledger.ocr.LocalRecognitionClientTest,net.ankio.ledger.data.AccountPostingTest,net.ankio.ledger.data.ChannelDefaultAccountTest,net.ankio.ledger.data.MonthlyBudgetTest,net.ankio.ledger.data.ReimbursementTest,net.ankio.ledger.data.BillReportTest,net.ankio.ledger.data.ReportEvidenceTest,net.ankio.ledger.data.AccountNameTest,net.ankio.ledger.data.RefundBackupTest,net.ankio.ledger.AccountIdentityCurrencyUiTest,net.ankio.ledger.BillReportUiTest' :app:connectedDebugAndroidTest --stacktrace
+          script: bash ./gradlew -PledgerAbi=x86_64 '-Pandroid.testInstrumentationRunnerArguments.class=net.ankio.ledger.LicenseDisclosureTest,net.ankio.ledger.ExecutionLogTest,net.ankio.ledger.ocr.LocalModeSettingsTest,net.ankio.ledger.data.LedgerCursorOptimizationTest,net.ankio.ledger.data.LedgerCandidateOptimizationTest,net.ankio.ledger.data.RecognitionRecoveryOptimizationTest,net.ankio.ledger.data.LedgerQuery056Test,net.ankio.ledger.data.AutomaticSupplementTest,net.ankio.ledger.data.RefundPersistenceTest,net.ankio.ledger.data.LedgerIdentity056Test,net.ankio.ledger.data.MerchantEnrichmentTest,net.ankio.ledger.data.LedgerUndo056Test,net.ankio.ledger.data.CaptureSupplementTest,net.ankio.ledger.PaymentRecognitionQueueTest,net.ankio.ledger.PaymentVisitsTest,net.ankio.ledger.BackgroundSettingsSyncTest,net.ankio.ledger.PermissionTrimTest,net.ankio.ledger.CaptureReadinessTest,net.ankio.ledger.CaptureRestoreTest,net.ankio.ledger.RecognitionBannerFallbackTest,net.ankio.ledger.SetupStepsTest,net.ankio.ledger.ocr.IconGeneralityTest,net.ankio.ledger.ocr.LocalHeaderIconTest,net.ankio.ledger.IconLocationRegressionTest,net.ankio.ledger.MerchantIconTest,net.ankio.ledger.ocr.LocalRecognitionClientTest,net.ankio.ledger.data.AccountPostingTest,net.ankio.ledger.data.ChannelDefaultAccountTest,net.ankio.ledger.data.MonthlyBudgetTest,net.ankio.ledger.data.ReimbursementTest,net.ankio.ledger.data.BillReportTest,net.ankio.ledger.data.ReportEvidenceTest,net.ankio.ledger.data.AccountNameTest,net.ankio.ledger.data.RefundBackupTest,net.ankio.ledger.AccountIdentityCurrencyUiTest,net.ankio.ledger.BillReportUiTest,net.ankio.ledger.update.UpdatePackageTest' :app:connectedDebugAndroidTest --stacktrace
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -139,7 +151,9 @@ jobs:
         run: |
           python scripts/prepare-ledger-build.py
           sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
-          bash ./gradlew -PledgerAbi=arm64-v8a :app:assembleRelease --stacktrace
+          # 发布产物必须带应用内检查更新：-PledgerOnlineUpdate=true 会换成带 INTERNET 的清单，
+          # 而网络只用于用户点「检查更新」时取一次 update.json。
+          bash ./gradlew -PledgerAbi=arm64-v8a -PledgerOnlineUpdate=true :app:assembleRelease --stacktrace
           python - <<'PY'
           import json, pathlib, shutil
           root = pathlib.Path('app/build/outputs/apk/release')
@@ -185,6 +199,13 @@ jobs:
                           sha256=digest, signed=not apk.name.endswith('-unsigned.apk'))
           (output / 'build-info.json').write_text(json.dumps(metadata, indent=2) + '\n')
           PY
+      - name: Generate the update manifest
+        run: |
+          python3 scripts/release-manifest.py \
+            --build-info ci-artifacts/build-info.json \
+            --notes .github/RELEASE_NOTES.md \
+            --out ci-artifacts/update.json
+          python3 scripts/release-manifest.py --check ci-artifacts/update.json
       - uses: actions/upload-artifact@v4
         with:
           name: android-arm64

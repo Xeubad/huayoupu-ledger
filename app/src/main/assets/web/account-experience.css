@@ -105,3 +105,128 @@
 .no-flex-gap .reference-primary>*+*{margin-left:7px}
 .no-flex-gap #assets .header-actions>*+*{margin-left:7px}
 .preference-controls button,.account-detail-toolbar>button,.account-detail-toolbar [data-account-filter]{min-height:48px}
+
+/* 记账面板铺满整屏：分类平铺占满中间区，键盘贴底——对齐小青账记账页的形态。
+   之前"贴内容"的写法在折叠态下会把面板吊成一条，用户要的是满屏 + 分类直接平铺。 */
+#manual-panel{height:min(100dvh,var(--vvh,100dvh))}
+#manual-panel .manual-panel-content{display:flex;flex-direction:column;height:100%}
+#manual-panel #manual{flex:1 1 auto;min-height:0;height:100%}
+/* 键盘已移出表单，永远固定在面板底部：矮屏（系统键盘弹出）时只有上方内容滚动，
+   「保存入账」不会再被挤出屏幕。 */
+#manual-panel .manual-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+#manual-panel .entry-keyboard{flex:0 0 auto}
+
+/* 分类平铺：flex-grow 让它吃掉剩余高度（行高按 1fr 均分），内容超出时不收缩，
+   由表单滚动带走，所以矮屏也不会把分类挤成一条缝。 */
+#manual .category-grid{grid-auto-rows:minmax(68px,1fr);align-content:stretch;flex:1 0 auto}
+/* chips/字段不允许被宫格挤扁：24 个分类时容器会溢出，一旦让它们参与收缩，
+   「备注/截图」就被压成一条看不见的缝。 */
+#manual .manual-tools{flex:0 0 auto}
+
+/* 账户与日期两个字段做成同一规格：等高 48px、等宽数字、按下有反馈，
+   标签与值分色，值超长省略而不是把胶囊撑变形。 */
+#manual .manual-account-time{gap:10px;margin:14px 0 12px}
+#manual-account,#manual .manual-date{min-width:0;min-height:48px;padding:0 14px;border-radius:16px;font-size:13px;line-height:1.2;transition:background .15s ease,transform .12s ease}
+#manual-account:active,#manual .manual-date:active{background:#f1f6f5;transform:scale(.985)}
+#manual-account>.account-app-symbol{width:22px;height:22px;flex-basis:22px}
+#manual-account .manual-account-label{flex:0 0 auto;color:#7b8794;font-size:12px}
+#manual-account .manual-account-value{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-variant-numeric:tabular-nums}
+#manual-account>i:last-child,#manual .manual-date>i:last-of-type{flex:0 0 auto;color:#9aa6b2;font-size:10px}
+#manual .manual-date{flex:0 0 auto;white-space:nowrap;font-variant-numeric:tabular-nums}
+#manual .manual-date #manual-date-label{font-weight:600;color:var(--ink)}
+
+/* 矮屏（系统键盘弹出，约 380px 高）紧凑套：以前这里按钮 min-height 47px 而键盘行高
+   只有 min(7.4vh,58px) → 380px 时行高 28px，键位互相压住。两边统一成 minmax(34px,1fr)。 */
+@media (max-height:560px){
+  /* 矮屏放不下整套控件时改为整块滚动，宫格不再内部滚动（否则只剩一条缝） */
+  #manual-panel .manual-body{overflow-y:auto}
+  #manual{padding:10px 12px 8px}
+  #manual .entry-top{height:40px;margin:0 4px 8px}
+  #manual .entry-tabs button{min-height:32px;font-size:14px;padding:6px}
+  #manual .manual-amount{padding:8px 16px 4px}
+  #manual .manual-amount .entry-number,#manual .manual-amount .entry-number input,#manual .manual-amount .entry-number>span{font-size:38px}
+  #manual .manual-account-time{margin:8px 0;gap:8px}
+  #manual-account,#manual .manual-date{min-height:42px;border-radius:14px;padding:0 11px;font-size:12px}
+  #manual .manual-tools{padding-bottom:6px}
+  #manual .manual-tools>button{min-height:32px;padding:0 11px;font-size:12px}
+  #manual .category-grid{grid-auto-rows:minmax(58px,1fr);gap:6px 8px}
+  #manual .category-grid .category-choice{padding:4px 2px;font-size:11px}
+  #manual .category-grid .category-choice span{height:36px;width:36px;font-size:16px}
+  #manual .entry-keyboard{grid-auto-rows:minmax(34px,1fr);gap:4px;margin-top:4px}
+  #manual .entry-keyboard>button{min-height:0;font-size:20px;border-radius:11px}
+  #manual .entry-keyboard .entry-save{font-size:14px;border-radius:14px;padding:4px}
+}
+
+/* 圆角统一成三档：卡片 20 / 内容块 16 / 数字键 14，chip 用整圆。
+   之前金额区 23、chip 19、分类块 17、字段 16、键 14、保存 20 混着来，看着像随手拼的。 */
+#manual .entry-amount{border-radius:20px}
+#manual .manual-tools>button{border-radius:999px}
+#manual .category-choice{border-radius:16px;font-size:12px}
+#manual .entry-keyboard{gap:8px}
+#manual .entry-keyboard .entry-save{border-radius:16px}
+
+/* 展开后的备注做成和账户/日期同规格的输入块：原来只剩一条 border-top，输入框裸奔在
+   分类宫格上方，看着像没做完。 */
+#manual .manual-note{margin:0 2px 10px;min-height:44px;padding:0 14px;border:0;border-radius:16px;background:#f2f6f5;align-items:center}
+#manual .manual-note input{font-size:14px;min-height:0}
+#manual .manual-note input:focus-visible{outline:2px solid #28a98b;outline-offset:2px;border-radius:10px}
+
+/* 自定义分类的图标选择器 */
+#custom-category-list .custom-category-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#custom-category-list .custom-category-name{display:flex;align-items:center;gap:10px;min-width:0}
+#custom-category-list .custom-category-name i{width:20px;text-align:center;color:#0f3d33}
+#custom-category-list .custom-category-actions{display:flex;gap:6px;flex:0 0 auto}
+#custom-category-list .custom-category-actions button{min-height:32px;padding:0 12px;border:0;border-radius:999px;background:#eef3f1;color:#0f3d33;font-size:12px}
+.icon-picker{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;padding:4px 0 8px}
+.icon-choice{height:46px;border:0;border-radius:14px;background:#f2f6f5;color:#0f3d33;font-size:17px;display:grid;place-items:center}
+.icon-choice.active{background:#d8f0e7;color:#0b6b52;box-shadow:inset 0 0 0 2px #28a98b}
+.icon-choice:active{background:#e3ece9}
+
+/* 两步式记账（第二版）：分类页平铺在上，选完分类只弹一张"纯记账"卡片浮在它上面，
+   分类页留在背景里，随时能直接点另一个分类换掉。
+   卡片的顶栏删掉分类带，只保留当前分类名和关闭按钮，键盘跟着卡片走。 */
+#manual .manual-stage{position:relative;flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+#manual .manual-stage-hint{margin:0 2px 10px;font-size:12px;color:#8a9a95}
+/* 分类格子按宽度定比例（1 : 1.18），行高不再由「本页有几个分类」决定。
+   支出 24 项和收入 12 项的格子因此完全同尺寸；列表超出时宫格自己滚动。 */
+#manual .entry-categories{flex:1 1 auto;align-content:start;grid-auto-rows:auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+#manual .entry-categories .category-choice{aspect-ratio:1/1.18;min-height:72px}
+#manual.stage-category{padding-bottom:18px}
+#manual.stage-category .category-choice>span{width:56px;height:56px;font-size:23px}
+#manual.stage-category .category-choice{font-size:13px}
+#manual.stage-amount{padding-bottom:0}
+#manual.stage-amount .manual-stage{margin:0 -14px}
+#manual.stage-amount .manual-stage-hint{display:none}
+#manual.stage-amount .entry-categories{padding:2px 14px 18px;filter:saturate(.88) brightness(.99)}
+
+#manual-amount-sheet{position:absolute;left:0;right:0;bottom:0;z-index:2;display:none;flex-direction:column;max-height:min(84%,var(--vvh,100dvh));padding:8px 16px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(180deg,#fbfdfd,#f5faf8);border-radius:26px 26px 0 0;box-shadow:0 -20px 44px rgba(15,45,38,.20);animation:amount-sheet-in .26s cubic-bezier(.22,.8,.28,1)}
+#manual.stage-amount #manual-amount-sheet{display:flex}
+@keyframes amount-sheet-in{from{transform:translateY(30px);opacity:.5}to{transform:none;opacity:1}}
+@media(prefers-reduced-motion:reduce){#manual-amount-sheet{animation:none}}
+#manual .manual-amount-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 2px 6px;flex:0 0 auto}
+#manual #manual-sheet-category{font-size:15px;font-weight:700;color:#2b3a36;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#manual #manual-sheet-close{flex:0 0 auto;width:32px;height:32px;border:0;border-radius:50%;background:#f1f5f4;color:#5c6b66;font-size:13px;display:grid;place-items:center}
+#manual #manual-sheet-close:active{background:#e5ece9}
+#manual-amount-sheet .manual-body{flex:0 0 auto;overflow:visible;min-height:0;height:auto}
+#manual-amount-sheet .entry-amount{padding:6px 6px 8px;margin:0}
+#manual-amount-sheet .entry-number input{min-height:62px}
+#manual-amount-sheet .entry-keyboard{flex:0 0 auto}
+
+/* 日期选择：主题化的月历，替掉系统蓝灰 datetime-local 弹窗。 */
+.date-picker{display:flex;flex-direction:column;gap:10px}
+.date-picker-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.date-picker-head b{font-size:15px;font-weight:700;color:#2b3a36;font-variant-numeric:tabular-nums}
+.date-picker-head button{width:34px;height:34px;border:0;border-radius:12px;background:#f1f5f4;color:#4f635d;font-size:13px}
+.date-picker-head button:active{background:#e5ece9}
+.date-week,.date-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.date-week span{text-align:center;font-size:11px;color:#93a19c;padding:2px 0}
+.date-cell{height:38px;border:0;border-radius:12px;background:transparent;color:#2b3a36;font-size:13.5px;font-variant-numeric:tabular-nums}
+.date-cell.other{color:#c2ccc8}
+.date-cell.today{box-shadow:inset 0 0 0 1.5px #a9dccd;color:#1f8f74;font-weight:600}
+.date-cell.picked{background:linear-gradient(135deg,#80d4bd,#4fbb9c);color:#fff;font-weight:700;box-shadow:0 6px 14px rgba(63,168,140,.32)}
+.date-cell:active{background:#eef4f2}
+.date-quick{display:flex;gap:8px}
+.date-quick button{flex:1 1 0;min-height:38px;border:0;border-radius:12px;background:#f2f6f5;color:#3c5a52;font-size:12.5px}
+.date-quick button:active{background:#e5ece9}
+
+#sheet .sheet-actions>button{flex:1 1 0}

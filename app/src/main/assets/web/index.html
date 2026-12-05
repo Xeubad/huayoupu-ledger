@@ -41,11 +41,12 @@
      <form class="search-box" id="ledger-search-form" role="search" hidden>
       <div class="search-field">
        <i aria-hidden="true" class="fa-solid fa-magnifying-glass"></i>
-       <input aria-label="搜索账单" id="ledger-search" placeholder="搜索商户、分类或备注" type="search" maxlength="200" enterkeyhint="search" autocomplete="off"/>
+       <input aria-label="搜索账单" id="ledger-search" placeholder="搜索商户、分类、备注或金额" type="search" maxlength="200" enterkeyhint="search" autocomplete="off"/>
        <button id="search-clear" aria-label="清空搜索" type="button" hidden><i aria-hidden="true" class="fa-solid fa-xmark"></i></button>
       </div>
       <button id="search-cancel" type="button">取消</button>
      </form>
+
     </header>
     <div class="home-month">
      <button aria-label="选择账本月份" class="month" id="month">
@@ -335,6 +336,7 @@
     <section class="card account-preferences" aria-label="账户与偏好">
      <button id="bill-report-entry" type="button" onclick="BillReportUI.open()"><i aria-hidden="true" class="fa-solid fa-receipt"></i><b>账单汇总</b><span class="chevron">›</span></button>
      <button id="backup"><i aria-hidden="true" class="fa-solid fa-folder-open"></i><b>账单与备份</b><span class="chevron">›</span></button>
+     <button id="update-entry" type="button"><i aria-hidden="true" class="fa-solid fa-arrows-rotate"></i><span class="setting-copy"><b>版本与更新</b><small id="update-entry-version"></small></span><span class="chevron">›</span></button>
      <button class="privacy-banner" onclick="privacy()"><i aria-hidden="true" class="fa-solid fa-shield-halved"></i><b>数据与隐私</b><span class="chevron">›</span></button>
     </section>
     <button class="about-app" onclick="about()">关于花有谱</button>
@@ -394,7 +396,25 @@
       </i>
      </button>
     </div>
-    <form class="manual-body" id="manual-form">
+        <div class="manual-stage">
+<p class="manual-stage-hint" id="manual-stage-hint">
+     选择分类后输入金额
+    </p>
+    <div class="entry-categories category-grid" id="category-grid">
+    </div>
+   
+     <div aria-label="记账" class="manual-amount-sheet" id="manual-amount-sheet" role="dialog">
+      <div class="manual-amount-head">
+       <span id="manual-sheet-category">
+        餐饮
+       </span>
+       <button aria-label="返回分类" id="manual-sheet-close" type="button">
+        <i aria-hidden="true" class="fa-solid fa-xmark">
+        </i>
+       </button>
+      </div>
+      <form class="manual-body" id="manual-form">
+
      <section class="entry-amount manual-amount">
       <div class="entry-number">
        <span>
@@ -405,14 +425,8 @@
         ×
        </button>
       </div>
-      <label class="entry-note manual-note">
-       <input aria-label="备注" id="manual-note" maxlength="500" placeholder="添加备注（可选）"/>
-       <span id="manual-note-count">
-        0/500
-       </span>
-      </label>
      </section>
-     <section class="entry-import">
+     <section class="entry-import" hidden>
       <button aria-label="导入支付截图" onclick="newDraft();go('import');pickImage()" type="button">
        <i aria-hidden="true" class="fa-solid fa-image">
        </i>
@@ -429,55 +443,73 @@
        ›
       </span>
      </section>
-     <div class="entry-categories category-grid" id="category-grid">
-     </div>
-     <div aria-label="金额数字键盘" class="entry-keyboard">
-      <button aria-label="1" class="" onclick="manualKey('1')" type="button">
-       1
+     <div aria-label="记账辅助" class="manual-tools" role="group">
+      <button aria-expanded="false" id="manual-note-toggle" type="button">
+       备注
       </button>
-      <button aria-label="2" class="" onclick="manualKey('2')" type="button">
-       2
-      </button>
-      <button aria-label="3" class="" onclick="manualKey('3')" type="button">
-       3
-      </button>
-      <button aria-label="删除一位" class="" onclick="manualKey('backspace')" type="button">
-       <i aria-hidden="true" class="fa-solid fa-delete-left">
+      <button id="manual-import-chip" type="button">
+       <i aria-hidden="true" class="fa-regular fa-image">
        </i>
-      </button>
-      <button aria-label="4" class="" onclick="manualKey('4')" type="button">
-       4
-      </button>
-      <button aria-label="5" class="" onclick="manualKey('5')" type="button">
-       5
-      </button>
-      <button aria-label="6" class="" onclick="manualKey('6')" type="button">
-       6
-      </button>
-      <button aria-label="." class="" onclick="manualKey('.')" type="button">
-       .
-      </button>
-      <button aria-label="7" class="" onclick="manualKey('7')" type="button">
-       7
-      </button>
-      <button aria-label="8" class="" onclick="manualKey('8')" type="button">
-       8
-      </button>
-      <button aria-label="9" class="" onclick="manualKey('9')" type="button">
-       9
-      </button>
-      <button aria-label="保存" class="entry-save save-button" type="submit">
-       保存
-      </button>
-      <button aria-label="0" class="entry-zero" onclick="manualKey('0')" type="button">
-       0
-      </button>
-      <button aria-label="00" class="entry-zero" onclick="manualKey('00')" type="button">
-       00
+       截图
       </button>
      </div>
-    </form>
-   </section>
+      <label class="entry-note manual-note" hidden id="manual-note-row">
+       <input aria-label="备注" id="manual-note" maxlength="500" placeholder="添加备注（可选）"/>
+       <span id="manual-note-count">
+        0/500
+       </span>
+      </label>
+     
+      </form>
+   <div aria-label="金额数字键盘" class="entry-keyboard">
+    <button aria-label="1" class="" onclick="manualKey('1')" type="button">
+     1
+    </button>
+    <button aria-label="2" class="" onclick="manualKey('2')" type="button">
+     2
+    </button>
+    <button aria-label="3" class="" onclick="manualKey('3')" type="button">
+     3
+    </button>
+    <button aria-label="删除一位" class="" onclick="manualKey('backspace')" type="button">
+     <i aria-hidden="true" class="fa-solid fa-delete-left">
+     </i>
+    </button>
+    <button aria-label="4" class="" onclick="manualKey('4')" type="button">
+     4
+    </button>
+    <button aria-label="5" class="" onclick="manualKey('5')" type="button">
+     5
+    </button>
+    <button aria-label="6" class="" onclick="manualKey('6')" type="button">
+     6
+    </button>
+    <button aria-label="." class="" onclick="manualKey('.')" type="button">
+     .
+    </button>
+    <button aria-label="7" class="" onclick="manualKey('7')" type="button">
+     7
+    </button>
+    <button aria-label="8" class="" onclick="manualKey('8')" type="button">
+     8
+    </button>
+    <button aria-label="9" class="" onclick="manualKey('9')" type="button">
+     9
+    </button>
+    <button aria-label="保存" class="entry-save save-button" type="submit" form="manual-form">
+     保存
+    </button>
+    <button aria-label="0" class="entry-zero" onclick="manualKey('0')" type="button">
+     0
+    </button>
+    <button aria-label="00" class="entry-zero" onclick="manualKey('00')" type="button">
+     00
+    </button>
+   </div>
+     </div>
+    </div>
+   
+</section>
    <section aria-label="统计" class="screen app screen-stats" id="stats">
     <header class="v21-header">
      <div>
@@ -704,7 +736,8 @@
    <script src="ui-scroll.js"></script>
    <script src="account-experience.js"></script>
    <script src="record-experience.js"></script>
-   <script src="app.js">
+   <script src="viewport-fit.js"></script>
+  <script src="app.js">
   </script>
   <script src="permission.js"></script>
  </body>

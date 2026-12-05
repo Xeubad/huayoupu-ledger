@@ -1,7 +1,10 @@
 package net.ankio.ledger.ui
 
 import android.app.Activity
+import android.app.DownloadManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.content.Intent
 import android.graphics.Color
@@ -16,6 +19,7 @@ import android.webkit.*
 import android.widget.FrameLayout
 import android.widget.Toast
 import android.window.OnBackInvokedDispatcher
+import androidx.core.content.ContextCompat
 import androidx.core.text.htmlEncode
 import kotlinx.coroutines.*
 import net.ankio.ledger.ocr.MerchantIconEncoding
@@ -28,6 +32,10 @@ import net.ankio.ledger.capture.ScreenCaptureService
 import net.ankio.ledger.core.RecordState
 import net.ankio.ledger.data.*
 import net.ankio.ledger.ledger
+import net.ankio.ledger.update.UpdateChecker
+import net.ankio.ledger.update.UpdateInstaller
+import net.ankio.ledger.update.UpdateManifest
+import net.ankio.ledger.update.UpdatePackage
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.util.Locale
@@ -47,6 +55,13 @@ class MainActivity : Activity() {
     private var pendingChannel: ChannelSettings.Channel? = null
     internal val permissionSetup by lazy { PermissionSetupController(this) }
     internal val billReports by lazy { BillReportController(this) }
+    private val updates by lazy { UpdatePackage(this) }
+    private val updateChecker by lazy { UpdateChecker(this) }
+    private val updateInstaller by lazy { UpdateInstaller(this) }
+    private var pendingUpdateDownload = 0L
+    private var pendingUpdateManifest: UpdateManifest? = null
+    private var updateReceiver: BroadcastReceiver? = null
+    // 联网构建里每次进程只自动查一次：启动十秒后、隔一天才查，用户点过"跳过"就不再打扰。
     @Volatile private var savedPageState: String? = null
     @Volatile private var previewBytes: ByteArray? = null
     private val localOrigin = "https://appassets.androidplatform.net"
@@ -261,6 +276,8 @@ class MainActivity : Activity() {
         }
     }
     override fun onResume() {
+        // 只有用户点「检查更新」时才发请求：进程启动与回前台都不联网，隐私说明才站得住。
+        if (BuildConfig.ONLINE_UPDATE) registerUpdateReceiver()
         super.onResume()
         // Restore a previously enabled listener after an update/process stop. No new consent.
         captureRestoreResumed=true;restoreEnabledCapture(++captureRestoreEpoch)
@@ -406,6 +423,7 @@ class MainActivity : Activity() {
                 dispatch("navigate", JSONObject.quote("import"))
                 ledger.importer.start(uri)
             }
+            UPDATE_REQUEST -> inspectUpdate(uri)
             EXPORT_REQUEST,CSV_GENERAL_REQUEST,CSV_QIANJI_REQUEST -> uiScope.launch {
                 dispatch("fileOperation",JSONObject.quote(if(requestCode==EXPORT_REQUEST)"正在生成完整备份" else "正在导出全部账单"))
                 try {
@@ -545,7 +563,7 @@ class MainActivity : Activity() {
         if(modelPage?.isClosing==true)modelPage?.dismiss(false)
         if(modelPage!=null)return
         val sheet=MintDialog(this,"数据与隐私","截图与账本保存在本机")
-        sheet.content.addView(sheet.text("识别在本机完成，截图不上传。\n\n只检查已授权的交易页面，不读取短信或其他应用通知，不代你操作付款。\n\n自动识别与摇一摇可分别暂停。\n\n卸载或清除数据会删除账本，请先导出备份。",14,MintDialog.INK).apply { setPadding(0,0,0,sheet.dp(14)) })
+        sheet.content.addView(sheet.text("识别在本机完成，截图不上传。\n\n只在点「检查更新」时访问项目发布页读取版本号与更新说明，不上传账单内容，平时不联网。\n\n只检查已授权的交易页面，不读取短信或其他应用通知，不代你操作付款。\n\n自动识别与摇一摇可分别暂停。\n\n卸载或清除数据会删除账本，请先导出备份。",14,MintDialog.INK).apply { setPadding(0,0,0,sheet.dp(14)) })
         val privacyDetails=sheet.text("账单、账户、分类、备注及新增、修改、删除操作均在本机完成和保存。应用不自动同步完整账本。卸载或清除应用数据会删除本机账本，请主动导出备份。\n\n自动记账、摇一摇和截图导入均在本机识别，无需配置，截图不上传。主动摇动手机或选择图片时取图识别；另外同意并开启支付自动识别后，只会检查你主动选择的应用中的前台付款成功页，先从可读取的节点确认付款成功和单笔金额，再核对当前页面后截图识别。出现输入框、密码或验证提示，或无法确认页面时直接跳过，不用截图来猜测是否成功。摇一摇也不能绕过这层检查。仅自动记录支出，不等待对方确认收款；收入请手动记账、导入截图或主动摇一摇记录。识别成功后直接记账，可在详情中编辑或删除。不会代你点击、收款或支付。识别开始即保存本地任务；识别中、成功、失败均可查看。识别截图会压缩后保存在应用私有目录，用于详情核对。账单与任务共享同一张图片。已关联账单的付款及退款截图随识别历史保留，按第 1 次、第 2 次顺序核对。未关联的成功任务截图默认保留30天，失败截图7天，并按${ScreenshotStore.MAX_BYTES / (1024 * 1024)}MiB容量预算清理；仍被账单历史或待识别任务引用的图片继续保留。清理截图不删除账单、识别历史和商户图标，缺失图片会明确提示。删除最后一个引用后释放图片。完整 ZIP 备份包含账单、识别历史、截图、商户图标、账户及分类，相同图片只保存一次；支持恢复旧版 JSON。账单 CSV 可导出全部月份的已入账收支，通用格式保留商户与订单号，也提供钱迹官方模板格式。失败识别任务不作为账单导出，也不进入完整备份。\n\n此版本不再读取短信和其他应用通知。没有显示前台结果页的后台代扣可能漏记，可打开交易详情后摇一摇补录。暂停自动识别与关闭摇一摇分别生效；撤销无障碍授权会同时停止两种截图功能。",14,MintDialog.MUTED).apply { visibility=View.GONE }
         sheet.content.addView(sheet.button("查看完整说明").apply {
             setOnClickListener {
@@ -581,14 +599,40 @@ class MainActivity : Activity() {
         sheet.action("清空调试日志") { ledger.executionLog.clear();sheet.dismiss();message("调试已停止，日志已清空") }
         sheet.action("关闭") { sheet.dismiss() };sheet.show()
     }
+    /** 「版本与更新」独立成页:先讲清楚怎么更新,再给动作,避免点一下就直接跳去文件选择器。 */
+    fun showUpdates(origin:android.graphics.RectF?=null,originRadius:Float?=null) {
+        if(modelPage?.isClosing==true)modelPage?.dismiss(false)
+        if(modelPage!=null)return
+        val sheet=MintDialog(this,"版本与更新","当前版本 ${BuildConfig.VERSION_NAME}（构建 ${BuildConfig.VERSION_CODE}）")
+        sheet.content.addView(sheet.text(if(BuildConfig.ONLINE_UPDATE)
+            "应用会向项目发布页查询最新版本,只读取版本号与更新说明,不上传任何账单内容。发现新版本后由你确认才开始下载,下载完成后会再核对一次 SHA-256 再交给系统安装。"
+        else
+            "这个构建不联网:更新包要你自己下载,再从这里导入。应用会核对包名、签名和版本号,确认是官方构建且比当前版本新,才交给系统安装,全程不上传任何内容。",14,MintDialog.INK))
+        if(BuildConfig.ONLINE_UPDATE) {
+            val last=updateChecker.lastCheckLabel()
+            sheet.content.addView(sheet.text(if(last.isNotBlank())"上次检查 · $last（只在你点检查时联网）" else "还没检查过。点检查更新时才会访问项目发布页,平时不联网。",12,MintDialog.MUTED).apply { setPadding(0,sheet.dp(10),0,sheet.dp(12)) })
+        } else {
+            sheet.content.addView(sheet.text("发布页可以在浏览器里打开,下载到的 APK 放回手机后再导入。",12,MintDialog.MUTED).apply { setPadding(0,sheet.dp(10),0,sheet.dp(12)) })
+        }
+        var afterDismiss:(()->Unit)?=null
+        if(BuildConfig.ONLINE_UPDATE) sheet.action("检查更新",true) { afterDismiss={ checkForUpdates() };sheet.dismiss() }
+        sheet.action(if(BuildConfig.ONLINE_UPDATE)"导入下载好的安装包…" else "导入更新包…",!BuildConfig.ONLINE_UPDATE) { afterDismiss={ importUpdatePackage() };sheet.dismiss() }
+        sheet.action("在浏览器打开发布页") { afterDismiss={ openReleasePage() };sheet.dismiss() }
+        sheet.action("关闭") { sheet.dismiss() }
+        sheet.onPageDismiss { if(!isFinishing&&!isDestroyed)afterDismiss?.invoke() }
+        sheet.showEmbedded(this,origin,originRadius,"updates-page")
+    }
+
     fun showAbout(origin:android.graphics.RectF?=null,originRadius:Float?=null) {
         if(modelPage?.isClosing==true)modelPage?.dismiss(false)
         if(modelPage!=null)return
         val sheet=MintDialog(this,"花有谱","少点手动，收支有谱 · ${BuildConfig.VERSION_NAME}")
         sheet.label("为什么做这个 App")
-        sheet.content.addView(sheet.text("平时想把账记清楚，却总会遇到这些小麻烦：付款时忘了记，月底想补又记不清；账单散在不同应用里，手动一笔笔填也很费时间。\n\n所以做了花有谱，希望把日常记账变得简单一点。能识别的收支少填几步，需要补充的账单随时记录，让每个月的钱花在哪里更清楚。\n\n无需配置，识别在本机完成，截图和账本保存在本机。",15,MintDialog.INK))
+        sheet.content.addView(sheet.text("平时想把账记清楚，却总会遇到这些小麻烦：付款时忘了记，月底想补又记不清；账单散在不同应用里，手动一笔笔填也很费时间。\n\n所以做了花有谱，希望把日常记账变得简单一点。能识别的收支少填几步，需要补充的账单随时记录，让每个月的钱花在哪里更清楚。\n\n无需配置，识别在本机完成，截图和账本保存在本机。只有你点「检查更新」时才会访问项目发布页，平时不联网。",15,MintDialog.INK))
         var afterDismiss:(()->Unit)?=null
         sheet.action("本次更新说明") { afterDismiss={ showReleaseNotes() };sheet.dismiss() }
+        sheet.action("导入更新包…") { afterDismiss={ importUpdatePackage() };sheet.dismiss() }
+        if(BuildConfig.ONLINE_UPDATE)sheet.action(if(updateChecker.lastCheckAt>0)"检查更新 · 上次 ${updateChecker.lastCheckLabel()}"else"检查更新") { afterDismiss={ checkForUpdates() };sheet.dismiss() }
         sheet.action("许可与第三方声明") { afterDismiss={ showLicenses() };sheet.dismiss() }
         sheet.onPageDismiss { if(!isFinishing&&!isDestroyed)afterDismiss?.invoke() }
         sheet.showEmbedded(this,origin,originRadius,"about-page")
@@ -637,9 +681,151 @@ class MainActivity : Activity() {
         sheet.onPageDismiss { viewer.destroy();if(returning&&!isFinishing&&!isDestroyed)showLicenses() }
         sheet.showEmbedded(this,null,pageTag="third-party-notices-page")
     }
+    /**
+     * 离线更新：用户自己拿到的 APK，在本地过四道检查再交给系统安装器。
+     * 之所以不静默安装，是因为系统安装器是唯一有权限替换本应用的程序。
+     */
+    /** 「版本与更新」的入口：联网构建去查更新，离线构建直接开始导入。 */
+    fun openUpdateEntry(origin:android.graphics.RectF?=null,originRadius:Float?=null) {
+        showUpdates(origin,originRadius)
+    }
+
+    fun updateLastCheckLabel(): String = if (updateChecker.lastCheckAt > 0) updateChecker.lastCheckLabel() else ""
+
+    private fun importUpdatePackage() {
+        startActivityForResult(
+            Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                type = "*/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/vnd.android.package-archive", "application/octet-stream"))
+            },
+            UPDATE_REQUEST,
+        )
+    }
+
+    private fun inspectUpdate(uri: android.net.Uri) = uiScope.launch {
+        message("正在校验安装包")
+        val verdict = withContext(Dispatchers.IO) { updates.importFrom(uri) }
+        when (verdict) {
+            is UpdatePackage.Verdict.Ready -> showUpdateOffer(verdict.candidate)
+            is UpdatePackage.Verdict.Rejected -> {
+                val sheet = MintDialog(this@MainActivity, "无法使用这个安装包", "当前版本 ${updates.currentVersionName}")
+                sheet.content.addView(sheet.text(verdict.reason, 15, MintDialog.INK))
+                sheet.action("知道了", true) { sheet.dismiss() }
+                sheet.show()
+            }
+        }
+    }
+
+    private fun showUpdateOffer(candidate: UpdatePackage.Candidate) {
+        val sheet = MintDialog(this, "发现新版本 ${candidate.versionName}", "当前 ${updates.currentVersionName} · 更新包 ${formatSize(candidate.size)}")
+        sheet.content.addView(sheet.text(
+            "签名与当前版本一致，可以覆盖安装，账本、设置和截图都会保留。\n\n安装由系统完成，花有谱只负责把校验过的文件递过去。",
+            15, MintDialog.INK,
+        ))
+        sheet.action("安装更新", true) {
+            sheet.dismiss()
+            if (!updates.install(candidate.file)) message("系统安装器没有启动，请直接在文件管理器里打开这个安装包")
+        }
+        sheet.action("稍后") { sheet.dismiss() }
+        sheet.show()
+    }
+
+    /** 联网检查：只在 ONLINE_UPDATE 构建里存在入口，失败也要说清楚是哪一步不成立。 */
+    private fun checkForUpdates() = uiScope.launch {
+        message("正在检查更新")
+        val result = withContext(Dispatchers.IO) { runCatching { updateChecker.check() } }
+        result.onSuccess { manifest ->
+            when {
+                manifest == null -> message("已是最新版本 ${BuildConfig.VERSION_NAME}")
+                manifest.minSdk > Build.VERSION.SDK_INT -> message("新版本需要 Android ${manifest.minSdk} 以上")
+                else -> showRemoteUpdate(manifest)
+            }
+        }.onFailure { error ->
+            val detail=error.message ?: "网络不可用"
+            val sheet = MintDialog(this@MainActivity, "检查更新失败", "当前版本 ${BuildConfig.VERSION_NAME}")
+            sheet.content.addView(sheet.text(if(detail.contains("404"))
+                "发布页上还没有 update.json（${detail}）。这个文件在打 tag 发布时自动生成，等下一次正式发布后就能查到版本。"
+            else detail, 15, MintDialog.INK))
+            sheet.action("打开发布页") { sheet.dismiss(); openReleasePage() }
+            sheet.action("知道了") { sheet.dismiss() }
+            sheet.show()
+        }
+    }
+
+    /** 自动检查：不弹"正在检查"，失败也保持安静——没人愿意为一次后台检查看到报错。 */
+
+    private fun showRemoteUpdate(manifest: UpdateManifest) {
+        val sheet = MintDialog(this, "发现新版本 ${manifest.versionName}", "当前 ${BuildConfig.VERSION_NAME} · ${formatSize(manifest.apkSize)}")
+        if (manifest.notes.isNotEmpty()) {
+            sheet.label("本次更新")
+            sheet.content.addView(sheet.text(manifest.notes.joinToString("\n") { "· $it" }, 14, MintDialog.INK))
+        }
+        // 下载完才轮到系统安装器，这一步的系统询问和「未知来源」设置提前说清楚，免得用户以为卡住。
+        sheet.content.addView(sheet.text(
+            "下载后会先校验签名和版本号，再交给系统安装。若系统询问是否允许安装未知应用，选择允许即可。",
+            13, MintDialog.MUTED
+        ))
+        sheet.action("下载并安装", true) { sheet.dismiss(); startUpdateDownload(manifest) }
+        sheet.action("跳过这个版本") { sheet.dismiss(); updateChecker.skip(manifest.versionCode); message("已跳过 ${manifest.versionName}") }
+        sheet.action("稍后") { sheet.dismiss() }
+        sheet.show()
+    }
+
+    private fun startUpdateDownload(manifest: UpdateManifest) {
+        pendingUpdateManifest = manifest
+        pendingUpdateDownload = try {
+            updateInstaller.request(manifest)
+        } catch (error: Exception) {
+            message("无法开始下载：${error.message ?: "未知错误"}")
+            return
+        }
+        message("正在下载 ${manifest.versionName}，完成后会提示安装")
+    }
+
+    private fun openReleasePage() = runCatching {
+        startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(BuildConfig.UPDATE_PAGE)))
+    }
+
+    private fun formatSize(bytes: Long): String = when {
+        bytes <= 0L -> "大小未知"
+        bytes < 1024 * 1024 -> "${bytes / 1024} KB"
+        else -> String.format(java.util.Locale.SIMPLIFIED_CHINESE, "%.1f MB", bytes / 1024.0 / 1024.0)
+    }
+
+    private fun registerUpdateReceiver() {
+        if (updateReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
+                val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
+                val manifest = pendingUpdateManifest ?: return
+                if (id != pendingUpdateDownload) return
+                pendingUpdateDownload = 0L
+                pendingUpdateManifest = null
+                val finished = updateInstaller.finish(id, manifest)
+                finished.onSuccess { file ->
+                    // 下载路径也要走和导入完全一样的三道门（包名、签名、versionCode）：
+                    // 只对 sha256 说明字节没坏，说明不了这个 APK 是谁签的。
+                    when (val verdict = runCatching { updates.inspect(file) }.getOrNull()) {
+                        is UpdatePackage.Verdict.Ready ->
+                            if (!updates.install(verdict.candidate.file)) message("系统安装器没有启动，请稍后重试")
+                        is UpdatePackage.Verdict.Rejected -> {
+                            file.delete()
+                            message("更新包未通过校验：${verdict.reason}")
+                        }
+                        null -> message("更新包无法读取，请稍后重试")
+                    }
+                }.onFailure { error -> message(error.message ?: "下载失败") }
+            }
+        }
+        updateReceiver = receiver
+        ContextCompat.registerReceiver(this, receiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), ContextCompat.RECEIVER_EXPORTED)
+    }
+
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray) {
         super.onRequestPermissionsResult(requestCode,permissions,grantResults); refresh()
         if(permissionSetup.active)permissionSetup.resume()
     }
-    companion object { const val OPEN_RECORD="net.ankio.ledger.OPEN_RECORD";const val IMAGE_REQUEST=10; const val EXPORT_REQUEST=11; const val RESTORE_REQUEST=12; const val DIAGNOSTICS_REQUEST=13;const val CSV_GENERAL_REQUEST=14;const val CSV_QIANJI_REQUEST=15;const val CSV_IMPORT_REQUEST=16 }
+    companion object { const val OPEN_RECORD="net.ankio.ledger.OPEN_RECORD";const val IMAGE_REQUEST=10; const val EXPORT_REQUEST=11; const val RESTORE_REQUEST=12; const val DIAGNOSTICS_REQUEST=13;const val CSV_GENERAL_REQUEST=14;const val CSV_QIANJI_REQUEST=15;const val CSV_IMPORT_REQUEST=16; const val UPDATE_REQUEST=17 }
 }

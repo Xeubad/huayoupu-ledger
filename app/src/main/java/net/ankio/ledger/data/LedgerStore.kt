@@ -39,7 +39,7 @@ sealed class IngestResult {
 
 data class DeletedRecord(val id:Long,val expiresAt:Long)
 
-class LedgerStore(context: Context, private val name: String = "ledger.db", private val screenshots: ScreenshotStore = ScreenshotStore.get(context)) : SQLiteOpenHelper(context, name, null, 14) {
+class LedgerStore(context: Context, private val name: String = "ledger.db", private val screenshots: ScreenshotStore = ScreenshotStore.get(context)) : SQLiteOpenHelper(context, name, null, 15) {
     internal val reimbursementContext: Context = context.applicationContext
     internal val reimbursementDirectory = java.io.File(context.filesDir, "reimbursement-originals/" + UUID.nameUUIDFromBytes(name.toByteArray()).toString())
     private fun imageOwner(id: Long) = "ledger:$name:$id"
@@ -83,13 +83,21 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         ReimbursementStore.createSchema(db)
         AccountPostings.create(db)
         AccountTransfers.createSchema(db)
+        addCategoryIconColumn(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if(oldVersion<13)upgradeLegacy(db,oldVersion,13)
-        check(oldVersion in 1..13 && newVersion==14) { "Unsupported database migration $oldVersion → $newVersion" }
+        check(oldVersion in 1..14 && newVersion==15) { "Unsupported database migration $oldVersion → $newVersion" }
         AccountPostings.create(db)
         AccountTransfers.createSchema(db)
+        // v15: custom categories remember the icon the user picked. Existing rows fall
+        // back to the generic tag glyph, so the picker keeps rendering after upgrade.
+        if(oldVersion<15)addCategoryIconColumn(db)
+    }
+
+    private fun addCategoryIconColumn(db:SQLiteDatabase) {
+        db.execSQL("ALTER TABLE custom_categories ADD COLUMN icon TEXT NOT NULL DEFAULT '${CustomCategory.TAG_ICON}'")
     }
 
     private fun upgradeLegacy(db:SQLiteDatabase,oldVersion:Int,newVersion:Int) {
@@ -1220,8 +1228,17 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     fun customCategories(): List<CustomCategory> = readableDatabase.query("custom_categories", null,
         null, null, null, null, "direction ASC, rowid ASC").use { cursor -> buildList {
         while (cursor.moveToNext()) add(CustomCategory(cursor.getString(cursor.getColumnIndexOrThrow("name")),
-            Direction.valueOf(cursor.getString(cursor.getColumnIndexOrThrow("direction")))))
+            Direction.valueOf(cursor.getString(cursor.getColumnIndexOrThrow("direction"))),
+            cursor.getString(cursor.getColumnIndexOrThrow("icon"))))
     } }
+
+    /** Only the icon changes here: the name is the identity that past bills point at. */
+    @Synchronized
+    fun setCategoryIcon(category: CustomCategory) {
+        category.validate()
+        writableDatabase.update("custom_categories", ContentValues().apply { put("icon", category.icon) },
+            "direction = ? AND name = ?", arrayOf(category.direction.name, category.name))
+    }
 
     @Synchronized
     fun addCategory(category: CustomCategory): Boolean {
@@ -1301,7 +1318,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     }
 
     private fun categoryValues(category: CustomCategory) = ContentValues().apply {
-        put("name", category.name); put("direction", category.direction.name)
+        put("name", category.name); put("direction", category.direction.name); put("icon", category.icon)
     }
 
     private fun readAccount(cursor: Cursor) = LedgerAccount(

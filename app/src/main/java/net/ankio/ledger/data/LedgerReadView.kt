@@ -18,6 +18,26 @@ class LedgerReadView(private val store:LedgerStore) {
         ""->"";"required"->" AND r.requires_reimbursement=1";"notRequired"->" AND r.requires_reimbursement=0"
         else->throw IllegalArgumentException("报销条件无效")
     }
+    /**
+     * Typing a number searches amounts as well as text, the way people actually look for a
+     * payment: "12" finds every 12.xx payment, "12.5" finds exactly 12.50. Amounts are stored in
+     * cents, so an integer becomes a [cents, cents+100) window and a decimal an exact match.
+     */
+    private fun amountClause(value:String):Pair<String,List<String>>? {
+        val text=value.trim().removePrefix("¥").removePrefix("￥").replace(",","")
+        val match=Regex("([0-9]{1,7})(?:\\.([0-9]{1,2}))?").matchEntire(text) ?: return null
+        val cents=match.groupValues[1].toLong()*100+(match.groupValues[2].ifEmpty { "0" }.padEnd(2,'0')).toLong()
+        return if(match.groupValues[2].isEmpty()) "r.amount>=? AND r.amount<?" to listOf(cents.toString(),(cents+100).toString())
+        else "r.amount=?" to listOf(cents.toString())
+    }
+    /** One definition of "matches the search box", shared by the list and by its totals. */
+    private fun searchWhere(value:String):Pair<String,List<String>> {
+        val term="%"+value.replace("\\","\\\\").replace("%","\\%").replace("_","\\_")+"%"
+        val text="r.merchant LIKE ? ESCAPE '\\' OR r.category LIKE ? ESCAPE '\\' OR r.note LIKE ? ESCAPE '\\' OR r.transaction_id LIKE ? ESCAPE '\\' OR CASE r.source WHEN 'OCR' THEN '摇一摇' WHEN 'IMAGE' THEN '图片导入' WHEN 'MANUAL' THEN '手动' WHEN 'SMS' THEN '自动 · 短信' WHEN 'NOTIFICATION' THEN '自动 · 通知' END LIKE ? ESCAPE '\\'"
+        val textArgs=List(5){term}
+        val amount=amountClause(value) ?: return " AND ($text)" to textArgs
+        return " AND ((${amount.first}) OR ($text))" to amount.second+textArgs
+    }
     fun records(month:String,search:String="",offset:Int=0,limit:Int=200,direction:String="",category:String="",beforeAt:Long?=null,beforeId:Long?=null,tag:String="",reimbursement:String="",statistical:Boolean=false):JSONObject {
         val w=window(month);require(search.length<=200 && offset in 0..1_000_000 && limit in 1..200)
         require((beforeAt==null)==(beforeId==null))
@@ -29,8 +49,7 @@ class LedgerReadView(private val store:LedgerStore) {
         if(statistical)where.append(" AND (r.direction<>'INCOME' OR ${ReimbursementStore.statisticalAmountSql()}>0)")
         where.append(reimbursementWhere(reimbursement))
         if(search.isBlank()) { where.append(" AND r.occurred_at>=? AND r.occurred_at<?");args+=w.start.toString();args+=w.end.toString() }
-        else { where.append(" AND (r.merchant LIKE ? ESCAPE '\\' OR r.category LIKE ? ESCAPE '\\' OR r.note LIKE ? ESCAPE '\\' OR r.transaction_id LIKE ? ESCAPE '\\' OR CASE r.source WHEN 'OCR' THEN '摇一摇' WHEN 'IMAGE' THEN '图片导入' WHEN 'MANUAL' THEN '手动' WHEN 'SMS' THEN '自动 · 短信' WHEN 'NOTIFICATION' THEN '自动 · 通知' END LIKE ? ESCAPE '\\')")
-            val term="%"+search.replace("\\","\\\\").replace("%","\\%").replace("_","\\_")+"%";repeat(5){args+=term} }
+        else { val (clause,terms)=searchWhere(search);where.append(clause);args+=terms }
         if(direction.isNotBlank()) { where.append(if(direction=="EXPENSE")" AND (r.direction=? OR r.direction IS NULL)" else " AND r.direction=?");args+=direction }
         if(tag.isNotEmpty()) { where.append(" AND r.state='POSTED' AND instr(r.tags,?)>0");args+=BillTags.toStorage(listOf(tag)) }
         if(category.isNotBlank()) { where.append(" AND r.category=?");args+=category }
@@ -70,18 +89,27 @@ class LedgerReadView(private val store:LedgerStore) {
         return JSONObject().put("records",rows).put("hasMore",more).put("offset",offset).put("limit",limit)
             .put("nextCursor",if(more && last!=null)JSONObject().put("occurredAt",last.getLong("occurredAt")).put("id",last.getLong("id")) else JSONObject.NULL)
     }
-    fun summary(month:String,reimbursement:String=""):JSONObject {
-        val w=window(month);val result=JSONObject().put("month",month)
+    fun summary(month:String,reimbursement:String="",search:String=""):JSONObject {
+        val w=window(month);require(search.length<=200);val result=JSONObject().put("month",month)
         val scope=reimbursementWhere(reimbursement)
         val amount=ReimbursementStore.statisticalAmountSql()
         val statisticalScope=" AND (r.direction!='INCOME' OR $amount>0)"
-        fun totals(start:Long,end:Long):JSONObject {
+        fun totals(range:String,args:Array<String>):JSONObject {
             val total=JSONObject().put("expense",0).put("income",0).put("expenseCount",0).put("incomeCount",0)
-            store.readableDatabase.rawQuery("SELECT direction,COALESCE(SUM($amount),0),COUNT(*) FROM records r WHERE state='POSTED' AND occurred_at>=? AND occurred_at<? AND NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=r.id)$scope$statisticalScope GROUP BY direction",arrayOf(start.toString(),end.toString())).use { c ->
+            store.readableDatabase.rawQuery("SELECT direction,COALESCE(SUM($amount),0),COUNT(*) FROM records r WHERE state='POSTED'$range AND NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=r.id)$scope$statisticalScope GROUP BY direction",args).use { c ->
                 while(c.moveToNext()){val key=if(c.getString(0)=="INCOME")"income" else "expense";total.put(key,c.getLong(1));total.put(key+"Count",c.getInt(2))}
             };return total
         }
-        result.put("totals",totals(w.start,w.end));result.put("previous",totals(w.previous,w.start))
+        val monthRange=" AND occurred_at>=? AND occurred_at<?"
+        result.put("totals",totals(monthRange,arrayOf(w.start.toString(),w.end.toString())))
+        result.put("previous",totals(monthRange,arrayOf(w.previous.toString(),w.start.toString())))
+        // A search spans every month, so the month-scoped header numbers above stop
+        // describing the list. Publish the matching totals instead of letting the
+        // page show a month total next to rows from other months.
+        if(search.isNotBlank()) {
+            val (clause,terms)=searchWhere(search)
+            result.put("search",true).put("searchTotals",totals(clause,terms.toTypedArray()))
+        }
         val categories=JSONArray();store.readableDatabase.rawQuery("SELECT direction,category,SUM($amount),COUNT(*) FROM records r WHERE state='POSTED' AND occurred_at>=? AND occurred_at<? AND NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=r.id)$scope$statisticalScope GROUP BY direction,category ORDER BY SUM($amount) DESC",arrayOf(w.start.toString(),w.end.toString())).use { c ->
             while(c.moveToNext())categories.put(JSONObject().put("direction",c.getString(0)).put("name",c.getString(1)).put("amount",c.getLong(2)).put("count",c.getInt(3)))
         };result.put("categories",categories)

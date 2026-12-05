@@ -1,0 +1,17 @@
+{
+  "name": "huayoupu-ledger-dev",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Local development helpers for the Huayoupu Android ledger. Not published and not part of the app build.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "node scripts/dev-preview.cjs",
+    "start": "node scripts/dev-preview.cjs",
+    "preview:small": "node scripts/dev-preview.cjs --rows 60",
+    "preview:large": "node scripts/dev-preview.cjs --rows 2000",
+    "checks": "python3 -m unittest discover -s scripts/tests",
+    "checks:ui": "node scripts/check-layout.cjs"
+  }
+}

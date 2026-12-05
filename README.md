@@ -124,3 +124,11 @@ V6 Tiny 的检测与识别权重合计约 **5.95 MiB**，V5 mobile 约 **20.37 M
 ## 社区交流
 
 [LINUX DO](https://linux.do/) · 真诚、友善、团结、专业。欢迎佬友交流使用体验、反馈问题，一起改进花有谱。
+
+## 更新
+
+应用内判断更新的逻辑在 `docs/updates.md`。入口是 `我的 → 版本与更新`，页内两条路：`导入更新包…`（离线，四道校验后交给系统安装器）与 `检查更新`（向项目发布页取一次 `update.json`，只读取版本号与更新说明）。
+
+网络只在两种构建之间切换：本机默认 `./gradlew :app:assembleDebug` 产出**不含 `INTERNET`** 的离线包；`-PledgerOnlineUpdate=true` 会换成带 `INTERNET` 的清单，**CI 发布产物用的是这一种**，这样用户才能在自己的手机上检查更新。无论哪种构建，除用户点「检查更新」外都不发请求，进程启动和回前台都不联网。
+
+`versionCode` 由 `officialVersion` / `xeuVersion` 推导，发版时不再手改数字。
