@@ -994,6 +994,16 @@ class LedgerWebBridge(private val activity: MainActivity) {
     }
 
     @JavascriptInterface
+    fun assistantChoose(sessionId: String, field: String, value: String): String = try {
+        checkInput(value.length <= 100, "选择内容过长")
+        val error = app.assistant.choose(sessionId, field, value)
+        if (error == null) JSONObject().put("ok", true).toString()
+        else failure(error).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "选择失败").toString()
+    }
+
+    @JavascriptInterface
     fun assistantCancel(): String = try {
         app.assistant.runningSession?.let(app.assistant::interrupt)
         app.assistant.cancel()

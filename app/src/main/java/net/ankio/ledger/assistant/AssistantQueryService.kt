@@ -66,6 +66,12 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
             // 写入类或未知工具一律拒绝，账本保持只读。
             else -> status("unsupported").put("message", "只能查询账单，不能修改账本")
         }
+    } catch (choice: AssistantChoiceException) {
+        // 商户/账户有多个匹配：把候选交给页面做澄清卡，不猜一个继续查。
+        status("needs_clarification")
+            .put("message", choice.message ?: "有多个匹配，请选择")
+            .put("field", choice.field).put("term", choice.term)
+            .put("candidates", JSONArray(choice.candidates))
     } catch (error: IllegalArgumentException) {
         status("invalid_filter").put("message", error.message ?: "查询条件无效")
     } catch (error: Exception) {
@@ -173,10 +179,11 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
         if (args.has("from") || args.has("through") || args.has("period")) {
             merged.remove("from"); merged.remove("through"); merged.remove("period")
         }
-        selection?.optJSONObject("filters")?.let { picked -> pickInto(merged, picked) }
+        // 本轮显式参数先落，再由澄清选择覆盖，保证用户点选的候选优先于模型的模糊词。
         for (key in args.keys()) {
             if (key in ARG_KEYS) merged.put(key, args.get(key))
         }
+        selection?.optJSONObject("filters")?.let { picked -> pickInto(merged, picked) }
         val range = resolvePeriod(merged)
         val direction = when (merged.optString("direction").lowercase()) {
             "", "both" -> ""
@@ -291,7 +298,7 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
         return when (hits.size) {
             1 -> hits.first()
             0 -> throw IllegalArgumentException("没有找到商户「$term」")
-            else -> throw IllegalArgumentException("商户「$term」有多个匹配，请选择后继续")
+            else -> throw AssistantChoiceException("merchant", term, hits.take(8))
         }
     }
 
@@ -303,7 +310,7 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
         return when (hits.size) {
             1 -> hits.first().uid to hits.first().name
             0 -> throw IllegalArgumentException("没有找到账户「$term」")
-            else -> throw IllegalArgumentException("账户「$term」有多个匹配，请选择后继续")
+            else -> throw AssistantChoiceException("account", term, hits.map { it.name }.take(8))
         }
     }
 
@@ -467,3 +474,10 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
 
 /** 分转元，仅用于卡片条件回显。 */
 private fun centsText(cents: Long): String = "%d.%02d".format(cents / 100, cents % 100)
+
+/** 条件有多个匹配时抛出；[field] 是澄清字段，[candidates] 是用户可点的候选。 */
+class AssistantChoiceException(
+    val field: String,
+    val term: String,
+    val candidates: List<String>,
+) : Exception("「$term」有多个匹配，请选择")

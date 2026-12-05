@@ -37,18 +37,28 @@ class AssistantRuntime(
         question: String,
         history: List<Pair<String, String>> = emptyList(),
         previous: JSONObject? = null,
+        /** 用户在澄清卡上点选的候选条件。 */
+        selection: JSONObject? = null,
         onCard: (JSONObject) -> Unit,
         /** 解释文本的增量回调，用于页面边生成边显示。 */
         onText: (String) -> Unit = {},
         /** 本轮最后一次查询的继承条件，由调用方随轮次保存。 */
         onCarry: (JSONObject) -> Unit = {},
+        /** 条件有多个匹配时回传候选。 */
+        onChoice: (JSONObject) -> Unit = {},
     ): AssistantResult {
         val toolsUsed = AtomicInteger(0)
         val lastStatus = arrayOf("ok")
         // 内容类问题（吃了什么、买了什么）只用文字回答；即使模型为了归纳去调统计工具，
         // 也不把卡片交给页面。条件仍在本地合并，因此追问继承不受影响。
         val suppressCards = isContentQuestion(question)
-        val tools = AssistantTools.all(queryService, previous, { card -> if (!suppressCards) onCard(card) }, onCarry).map { tool ->
+        val tools = AssistantTools.all(
+            queryService, previous,
+            onCard = { card -> if (!suppressCards) onCard(card) },
+            onCarry = onCarry,
+            selection = selection,
+            onChoice = onChoice,
+        ).map { tool ->
             object : com.google.adk.kt.tools.FunctionTool(tool.name, tool.description) {
                 override fun declaration() = tool.declaration()
                 override suspend fun execute(ctx: com.google.adk.kt.tools.ToolContext, args: Map<String, Any?>): Any {

@@ -31,8 +31,8 @@ class AssistantController(private val app: LedgerApp) {
         app.changed()
     }
 
-    /** 启动一轮；返回错误文案表示未能开始。 */
-    @Synchronized fun ask(sessionId: String, question: String): String? {
+    /** 启动一轮；返回错误文案表示未能开始。[selection] 用于澄清后继续原查询。 */
+    @Synchronized fun ask(sessionId: String, question: String, selection: JSONObject? = null): String? {
         val text = question.trim()
         if (text.isEmpty()) return "请输入问题"
         if (text.length > MAX_QUESTION) return "问题过长"
@@ -53,6 +53,8 @@ class AssistantController(private val app: LedgerApp) {
         val collected = mutableListOf<JSONObject>()
         // 本轮用于作答的查询条件，独立于卡片保存：明细不出卡时追问仍能继承。
         var carry: JSONObject? = null
+        // 条件有多个匹配时记下候选，页面据此渲染澄清卡。
+        var choice: JSONObject? = null
         // 增量文本累积在内存里，按固定间隔落盘，避免每个字都重写整份会话。
         val streamed = StringBuilder()
         var lastWrite = 0L
@@ -66,6 +68,7 @@ class AssistantController(private val app: LedgerApp) {
                     question = text,
                     history = history,
                     previous = previous,
+                    selection = selection,
                     onCard = { card ->
                         val key = card.optString("kind") + ":" + card.optString("groupBy", "")
                         collected.removeAll { it.optString("kind") + ":" + it.optString("groupBy", "") == key }
@@ -85,6 +88,7 @@ class AssistantController(private val app: LedgerApp) {
                         }
                     },
                     onCarry = { latest -> carry = latest },
+                    onChoice = { latest -> choice = latest },
                 )
             } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
                 // 总预算超时也走失败态，否则轮次会一直停在运行中。
@@ -107,6 +111,8 @@ class AssistantController(private val app: LedgerApp) {
                 .put("cards", JSONArray(collected.toList()))
                 // 追问条件跟着轮次保存，明细不出卡时也能继承。
                 .put("carry", carry ?: JSONObject.NULL)
+                // 澄清候选跟着轮次保存，页面刷新后仍能点选。
+                .put("choice", choice ?: JSONObject.NULL)
                 .put("explanation", result.explanation)
                 .put("error", result.error)
                 .put("errorDetail", result.detail)
@@ -117,6 +123,19 @@ class AssistantController(private val app: LedgerApp) {
         }
         app.changed()
         return null
+    }
+
+    /** 用户在澄清卡上点了候选：用原问句加选定条件重跑一轮。 */
+    fun choose(sessionId: String, field: String, value: String): String? {
+        if (field !in setOf("merchant", "account")) return "不支持的澄清字段"
+        val session = sessions.load(sessionId) ?: return "会话不存在"
+        val turns = session.optJSONArray("turns") ?: return "没有可澄清的问题"
+        val question = (turns.length() - 1 downTo 0).asSequence()
+            .mapNotNull { turns.optJSONObject(it) }
+            .firstOrNull { it.optJSONObject("choice") != null }
+            ?.optString("question")?.takeIf { it.isNotBlank() }
+            ?: return "没有可澄清的问题"
+        return ask(sessionId, question, JSONObject().put("filters", JSONObject().put(field, value)))
     }
 
     /** 取消后本轮标记为已中断，晚到结果不会写回。 */

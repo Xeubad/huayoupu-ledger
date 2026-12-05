@@ -172,6 +172,26 @@ class AssistantRuntimeTest {
         assertEquals(1, cards.size)
     }
 
+    /** 商户有多个匹配时，运行层把候选交给页面，不自己挑一个。 */
+    @Test
+    fun ambiguousMerchantSurfacesChoice() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 1000, "美团外卖"), row("2026-11-03", 2000, "美团酒店")))
+        val transport = FakeTransport(listOf(
+            FakeTransport.toolCall("ledger_summary", """{"from":"2026-11-01","through":"2026-11-30","merchant":"美团"}"""),
+            FakeTransport.text("你要查美团外卖还是美团酒店？"),
+        ))
+        val choices = mutableListOf<JSONObject>()
+        runBlocking {
+            AssistantRuntime(AssistantQueryService(store, zone), transport).run(
+                baseUrl = "https://example.test/v1", apiKey = "k", model = "m",
+                question = "美团花了多少", onCard = {}, onChoice = { choices += it },
+            )
+        }
+        assertEquals(1, choices.size)
+        assertEquals("merchant", choices[0].getString("field"))
+        assertEquals(2, choices[0].getJSONArray("candidates").length())
+    }
+
     /** 历史回放只带问句与状态，不带上一轮的卡片数字。 */
     @Test
     fun replayHistoryExcludesLedgerNumbers() = withStore { store ->

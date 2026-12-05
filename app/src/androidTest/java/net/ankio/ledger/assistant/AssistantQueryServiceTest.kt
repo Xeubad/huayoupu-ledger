@@ -205,15 +205,33 @@ class AssistantQueryServiceTest {
         assertEquals(before, count(store))
     }
 
-    /** 商户有多个匹配时给出候选，不静默选一个。 */
+    /** 商户有多个匹配时返回候选，不静默选一个。 */
     @Test
-    fun ambiguousMerchantIsRejectedLocally() = withStore { store ->
+    fun ambiguousMerchantReturnsCandidates() = withStore { store ->
         store.merge(listOf(row("2026-11-02", 1000, merchant = "美团外卖"), row("2026-11-03", 2000, merchant = "美团酒店")))
         val result = AssistantQueryService(store, zone).execute(
             "ledger_summary",
             JSONObject().put("from", "2026-11-01").put("through", "2026-11-30").put("merchant", "美团"),
         )
-        assertEquals("invalid_filter", result.getString("status"))
+        assertEquals("needs_clarification", result.getString("status"))
+        assertEquals("merchant", result.getString("field"))
+        val candidates = result.getJSONArray("candidates")
+        assertEquals(2, candidates.length())
+        assertTrue((0 until candidates.length()).map { candidates.getString(it) }.containsAll(listOf("美团外卖", "美团酒店")))
+    }
+
+    /** 用户点选候选后，选择优先于模型给的模糊词。 */
+    @Test
+    fun selectionOverridesAmbiguousTerm() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 1000, merchant = "美团外卖"), row("2026-11-03", 2000, merchant = "美团酒店")))
+        val result = AssistantQueryService(store, zone).execute(
+            "ledger_summary",
+            JSONObject().put("from", "2026-11-01").put("through", "2026-11-30").put("merchant", "美团"),
+            previous = null,
+            selection = JSONObject().put("filters", JSONObject().put("merchant", "美团外卖")),
+        )
+        assertEquals("ok", result.getString("status"))
+        assertEquals(1000L, result.getJSONObject("card").getJSONObject("totals").getLong("expense"))
     }
 
     /** 消歧后带 selection 继续原查询。 */
