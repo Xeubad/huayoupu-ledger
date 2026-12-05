@@ -147,6 +147,28 @@ class AssistantRuntimeTest {
         assertTrue("cards=$cards", cards.isEmpty())
     }
 
+    /** 花费比较问句包含内容动词时仍展示报告；纯内容问法仍收起卡片。 */
+    @Test
+    fun spendingComparisonWithContentVerbStillEmitsReport() = withStore { store ->
+        store.merge(listOf(
+            row("2026-08-02", 1000, "小馆"), row("2026-09-02", 1000, "小馆"),
+            row("2026-10-02", 1000, "小馆"), row("2026-11-02", 1500, "小馆"),
+        ))
+        val transport = FakeTransport(listOf(
+            FakeTransport.toolCall("ledger_compare", """{"period":"this_month","baseline":"recent_three_months"}"""),
+            FakeTransport.text("这个月吃饭比以前多"),
+        ))
+        val cards = mutableListOf<JSONObject>()
+        runBlocking {
+            AssistantRuntime(AssistantQueryService(store, zone) { LocalDate.parse("2026-11-30") }, transport).run(
+                baseUrl = "https://example.test/v1", apiKey = "k", model = "m",
+                question = "这个月吃饭花多了吗", onCard = { cards += it },
+            )
+        }
+        assertEquals(1, cards.size)
+        assertEquals("report", cards.single().getString("kind"))
+    }
+
     /** 金额类问题仍要出卡，内容词判断不能误伤「餐饮花了多少」。 */
     @Test
     fun amountQuestionStillEmitsCard() = withStore { store ->

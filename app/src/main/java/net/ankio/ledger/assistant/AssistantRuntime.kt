@@ -135,7 +135,7 @@ class AssistantRuntime(
      */
     private fun isContentQuestion(question: String): Boolean {
         val contentVerb = listOf("吃", "买", "喝", "逛", "玩").any { question.contains(it) }
-        val asksAmount = listOf("多少", "几笔", "几项", "几次", "排行", "最多", "占比", "对比", "比上", "合计", "总额")
+        val asksAmount = listOf("多少", "几笔", "几项", "几次", "排行", "最多", "占比", "对比", "比上", "合计", "总额", "花多", "花了", "支出", "开销", "贵了")
             .any { question.contains(it) }
         return contentVerb && !asksAmount
     }
