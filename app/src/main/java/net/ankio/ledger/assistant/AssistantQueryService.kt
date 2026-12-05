@@ -190,13 +190,18 @@ class AssistantQueryService(
             .put("from", f.from.toString()).put("through", f.through.toString())
             .put("current", value).put("count", count).put("filters", f.labels())
             .put("detail", detailArgs(f)).put("calculatedAt", System.currentTimeMillis())
+        card.put("basePeriods", JSONArray().apply {
+            months.forEach { put(JSONObject().put("from", it.from.toString()).put("through", it.through.toString())) }
+        })
         val rows = JSONArray()
         if (hasHistory) {
             val previous = months.map { amount(totals(it)) }
-            val base = previous.average().roundToLong()
-            val delta = value - base
+            val baseTotal = previous.sum()
+            val base = (baseTotal / 3.0).roundToLong()
+            val delta = (value - baseTotal / 3.0).roundToLong()
             card.put("base", base).put("delta", delta).put("previousDelta", value - previous.first())
-            card.put("ratio", if (base > 0) delta.toDouble() / base else JSONObject.NULL)
+            // 比例基于未取整的月均；不足一分的真实差值也不应被显示成持平。
+            card.put("ratio", if (baseTotal > 0) (value - baseTotal / 3.0) / (baseTotal / 3.0) else JSONObject.NULL)
             // 每期取完整分类，再按变化量截取前三；按各期金额提前截断会漏掉新增长项。
             val historical = mutableMapOf<String, Long>()
             for (range in months) {
@@ -210,7 +215,7 @@ class AssistantQueryService(
             val groups = group(f, "category")
             (0 until groups.length()).map { groups.getJSONObject(it) }.mapNotNull { item ->
                 val name = item.getString("name")
-                val change = item.getLong("amount") - (historical.getOrDefault(name, 0L) / 3.0).roundToLong()
+                val change = (item.getLong("amount") - historical.getOrDefault(name, 0L) / 3.0).roundToLong()
                 item.put("delta", change).takeIf { change > 0 }
             }.sortedWith(compareByDescending<JSONObject> { it.getLong("delta") }.thenBy { it.getString("name") })
                 .take(3).forEach { rows.put(it) }
@@ -597,6 +602,23 @@ class AssistantQueryService(
             amountMax = text("amountMax")?.let(::money), tags = words("tags"),
             reimbursement = detail.getString("reimbursement"), exclude = words("exclude"))
         val limit = 50
+        val (condition, filterArgs) = where(f)
+        val groupCondition = if (category == null) "" else " AND $CATEGORY_GROUP=?"
+        val totalArgs = filterArgs.toMutableList().apply { if (category != null) add(category) }
+        var income = 0L; var expense = 0L; var incomeCount = 0; var expenseCount = 0
+        val statisticalAmount = ReimbursementStore.statisticalAmountSql()
+        store.readableDatabase.rawQuery(
+            "SELECT r.direction,COALESCE(SUM($statisticalAmount),0),COUNT(*) FROM records r " +
+                "WHERE $condition$groupCondition GROUP BY r.direction", totalArgs.toTypedArray(),
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                if (cursor.getString(0) == "INCOME") {
+                    income = cursor.getLong(1); incomeCount = cursor.getInt(2)
+                } else {
+                    expense = cursor.getLong(1); expenseCount = cursor.getInt(2)
+                }
+            }
+        }
         val rows = records(f, "latest", limit + 1, category, beforeAt, beforeId)
         val more = rows.length() > limit
         if (more) rows.remove(limit)
@@ -607,7 +629,9 @@ class AssistantQueryService(
             row.remove("note")
         }
         val last = rows.optJSONObject(rows.length() - 1)
+        val total = if (direction == "INCOME") income to incomeCount else expense to expenseCount
         return JSONObject().put("ok", true).put("records", rows).put("hasMore", more)
+            .put("amount", total.first).put("count", total.second)
             .put("nextCursor", if (more && last != null) JSONObject()
                 .put("occurredAt", last.getLong("occurredAt")).put("id", last.getLong("id")) else JSONObject.NULL)
     }

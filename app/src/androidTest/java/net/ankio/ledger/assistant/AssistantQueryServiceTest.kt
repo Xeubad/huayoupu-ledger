@@ -91,11 +91,42 @@ class AssistantQueryServiceTest {
         assertEquals(900L, rows.getJSONObject(1).getLong("delta"))
         assertEquals(2, rows.length())
         val detail = card.getJSONObject("detail")
-        val all = service.reportRecords(detail, null, 0, 0).getJSONArray("records")
-        assertEquals(3, all.length())
-        val category = service.reportRecords(detail, "餐饮", 0, 0).getJSONArray("records")
-        assertEquals(2, category.length())
-        assertEquals(1400L, category.getJSONObject(1).getLong("statisticalAmountCents"))
+        val all = service.reportRecords(detail, null, 0, 0)
+        assertEquals(3, all.getInt("count"))
+        assertEquals(5900L, all.getLong("amount"))
+        assertEquals(3, all.getJSONArray("records").length())
+        store.merge(listOf(row("2026-06-07", 2000, category = "餐饮/外卖")))
+        val refreshed = service.reportRecords(detail, null, 0, 0)
+        assertEquals(4, refreshed.getInt("count"))
+        assertEquals(7900L, refreshed.getLong("amount"))
+        val category = service.reportRecords(detail, "餐饮", 0, 0)
+        assertEquals(3, category.getInt("count"))
+        assertEquals(4900L, category.getLong("amount"))
+        assertEquals(3, category.getJSONArray("records").length())
+        assertTrue(category.getJSONArray("records").let { rows ->
+            (0 until rows.length()).any { rows.getJSONObject(it).getLong("statisticalAmountCents") == 1400L }
+        })
+    }
+
+    @Test
+    fun monthlyReportKeepsFractionalAverageForRatioAndShowsActualBasePeriods() = withStore { store ->
+        store.merge(listOf(
+            row("2025-12-02", 2), row("2026-01-02", 1), row("2026-02-02", 1),
+            row("2026-03-31", 2),
+        ))
+        val service = AssistantQueryService(store, zone) { LocalDate.parse("2026-03-31") }
+        val card = service.execute("ledger_compare", JSONObject().put("baseline", "recent_three_months"))
+            .getJSONObject("card")
+        assertEquals(1L, card.getLong("base"))
+        assertEquals(0.5, card.getDouble("ratio"), 0.0001)
+        val periods = card.getJSONArray("basePeriods")
+        assertEquals(3, periods.length())
+        assertEquals("2026-02-01", periods.getJSONObject(0).getString("from"))
+        assertEquals("2026-02-28", periods.getJSONObject(0).getString("through"))
+        assertEquals("2026-01-01", periods.getJSONObject(1).getString("from"))
+        assertEquals("2026-01-31", periods.getJSONObject(1).getString("through"))
+        assertEquals("2025-12-01", periods.getJSONObject(2).getString("from"))
+        assertEquals("2025-12-31", periods.getJSONObject(2).getString("through"))
     }
 
     @Test
