@@ -199,6 +199,10 @@ const AssistantScreen = (() => {
         direction: node.dataset.jumpDirection || '',
       });
     });
+    // 建议追问：直接在当前会话里继续问，和空态推荐问句共用 data-q。
+    box.querySelectorAll('[data-q]').forEach((button) => {
+      button.onclick = () => send(button.dataset.q);
+    });
   }
 
   /** 聊天布局下滚动容器是日志区，进入时定位到最新一轮。 */
@@ -226,6 +230,7 @@ const AssistantScreen = (() => {
       ? `<div class="asst-choices">${choice.candidates.map((candidate) =>
           `<button type="button" class="asst-choice" data-choice-field="${escapeHtml(choice.field)}" data-choice-value="${escapeHtml(candidate)}">${escapeHtml(candidate)}</button>`).join('')}</div>`
       : '';
+    const followUps = followUpsFor(turn);
     return `<div class="asst-turn${isNew ? ' is-new' : ''}">
       <div class="asst-question">${escapeHtml(turn.question || '')}</div>
       <div class="asst-answer">
@@ -237,8 +242,33 @@ const AssistantScreen = (() => {
           <button type="button" class="asst-stats-toggle" data-stats="${escapeHtml(key)}" aria-expanded="false">查看统计 (${cards.length})</button>
           <div class="asst-stats-body" hidden>${cards.map(renderCard).join('')}</div>
         </div>` : ''}
+        ${followUps.length ? `<div class="asst-follow">${followUps.map((q) =>
+          `<button type="button" data-q="${escapeHtml(q)}">${escapeHtml(q)}</button>`).join('')}</div>` : ''}
       </div>
     </div>`;
+  }
+
+  /** 两个可点的追问，只用已查到的分类/商户，不额外请模型生成。 */
+  function followUpsFor(turn) {
+    if (turn.state !== 'completed' || (turn.status && turn.status !== 'ok')) return [];
+    const card = (turn.cards || [])[0];
+    if (!card) return [];
+    const word = /收入/.test(turn.question || '') ? '收入' : '支出';
+    const top = (card.rows || [])[0]?.name || '';
+    let list;
+    if (card.kind === 'breakdown' && top) {
+      const amountAsk = word === '收入' ? `${top}这个月收入多少` : `${top}这个月花了多少`;
+      list = [`${top}最近半年走势`, amountAsk];
+    } else if (card.kind === 'summary') {
+      list = [`这个月${word}按分类排行`, `最近半年${word}走势`];
+    } else if (card.kind === 'trend') {
+      list = ['和上个月比', `这个月${word}按分类排行`];
+    } else if (card.kind === 'compare') {
+      list = [`这个月${word}按分类排行`, `最近半年${word}走势`];
+    } else {
+      list = [`这个月${word}按分类排行`, '和上个月比'];
+    }
+    return [...new Set(list)].filter((q) => q !== turn.question).slice(0, 2);
   }
 
   function renderCard(card) {
@@ -285,6 +315,21 @@ const AssistantScreen = (() => {
           <strong><i class="fa-solid ${arrow}" aria-hidden="true"></i>${money(Math.abs(delta))}</strong>
           <small>${ratio}</small></div>
       </div>`;
+    } else if (card.kind === 'trend') {
+      // 不引图表库：用按最大值归一化的浅条表达走势，空桶也保留一行，看出断档。
+      const income = card.direction === 'INCOME';
+      const series = card.series || [];
+      const peak = Math.max(1, ...series.map((row) => Number(income ? row.income : row.expense) || 0));
+      body = series.map((row) => {
+        const amount = Number(income ? row.income : row.expense) || 0;
+        const count = Number(income ? row.incomeCount : row.expenseCount) || 0;
+        return `<div class="asst-row asst-trend">
+          <span class="asst-name">${escapeHtml(row.label)}</span>
+          <span class="asst-trend-bar" aria-hidden="true"><i style="width:${Math.round(amount / peak * 100)}%"></i></span>
+          <span class="asst-amount">${money(amount)}</span>
+          <span class="asst-count">${count} 笔</span>
+        </div>`;
+      }).join('');
     } else if (card.kind === 'list') {
       body = (card.rows || []).map((row) => `<div class="asst-row is-list">
         ${categoryBadge(row.category || row.merchant || '其他', row.direction)}

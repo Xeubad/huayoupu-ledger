@@ -10,6 +10,7 @@ import net.ankio.ledger.core.Source
 import net.ankio.ledger.data.LedgerReadView
 import net.ankio.ledger.data.LedgerRecord
 import net.ankio.ledger.data.LedgerStore
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -403,6 +404,110 @@ class AssistantQueryServiceTest {
         val totals = dirty.getJSONObject("card").getJSONObject("totals")
         assertEquals(1000L, totals.getLong("expense"))
         assertEquals(1, totals.getInt("expenseCount"))
+    }
+
+    /** 月度趋势补齐空月份，走势才连续。 */
+    @Test
+    fun trendFillsEmptyMonths() = withStore { store ->
+        store.merge(listOf(row("2026-09-10", 1000), row("2026-11-05", 2000)))
+        val result = AssistantQueryService(store, zone).execute(
+            "ledger_trend",
+            JSONObject().put("from", "2026-09-01").put("through", "2026-11-30").put("groupBy", "month"),
+        )
+        assertEquals("ok", result.getString("status"))
+        val series = result.getJSONObject("card").getJSONArray("series")
+        assertEquals(3, series.length())
+        assertEquals("2026年9月", series.getJSONObject(0).getString("label"))
+        assertEquals(1000L, series.getJSONObject(0).getLong("expense"))
+        assertEquals(0L, series.getJSONObject(1).getLong("expense"))
+        assertEquals(2000L, series.getJSONObject(2).getLong("expense"))
+    }
+
+    /** 按周分组以周一为边界，首尾不完整的周也各占一个桶。 */
+    @Test
+    fun trendGroupsByWeek() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 1000), row("2026-11-10", 2000)))
+        val result = AssistantQueryService(store, zone).execute(
+            "ledger_trend",
+            JSONObject().put("from", "2026-11-01").put("through", "2026-11-15").put("groupBy", "week"),
+        )
+        val series = result.getJSONObject("card").getJSONArray("series")
+        assertEquals(3, series.length())
+        assertEquals("2026-10-26", series.getJSONObject(0).getString("from"))
+        assertEquals(1000L, series.getJSONObject(1).getLong("expense"))
+        assertEquals(2000L, series.getJSONObject(2).getLong("expense"))
+    }
+
+    /** 「最近 7 天」按含今天往前数，不落到更早的账单。 */
+    @Test
+    fun recentDaysIncludesTodayOnly() = withStore { store ->
+        val today = LocalDate.now(zone)
+        store.merge(listOf(row(today.toString(), 1000), row(today.minusDays(10).toString(), 2000)))
+        val result = AssistantQueryService(store, zone).execute(
+            "ledger_summary",
+            JSONObject().put("days", 7),
+        )
+        assertEquals(1000L, result.getJSONObject("card").getJSONObject("totals").getLong("expense"))
+    }
+
+    /** 「上季度」按自然季度取上一整季。 */
+    @Test
+    fun lastQuarterResolvesToPreviousQuarter() = withStore { store ->
+        val today = LocalDate.now(zone)
+        val quarterStart = LocalDate.of(today.year, ((today.monthValue - 1) / 3) * 3 + 1, 1)
+        val lastStart = quarterStart.minusMonths(3)
+        store.merge(listOf(row(lastStart.plusDays(10).toString(), 5000), row(quarterStart.toString(), 1000)))
+        val result = AssistantQueryService(store, zone).execute(
+            "ledger_summary",
+            JSONObject().put("period", "last_quarter"),
+        )
+        assertEquals(5000L, result.getJSONObject("card").getJSONObject("totals").getLong("expense"))
+    }
+
+    /** 「5月1日到5日」省略年份时，落到最近一次发生的年份。 */
+    @Test
+    fun monthDayRangeInfersYear() = withStore { store ->
+        val today = LocalDate.now(zone)
+        val year = if (LocalDate.of(today.year, 5, 1).isAfter(today)) today.year - 1 else today.year
+        store.merge(listOf(row("$year-05-03", 1000), row("${year - 1}-05-03", 2000)))
+        val result = AssistantQueryService(store, zone).execute(
+            "ledger_summary",
+            JSONObject().put("from", "05-01").put("through", "05-05"),
+        )
+        assertEquals(1000L, result.getJSONObject("card").getJSONObject("totals").getLong("expense"))
+    }
+
+    /** 排除词在商户、分类和备注中生效，一级分类能连带排除子类。 */
+    @Test
+    fun excludeTermsRemoveMatchingRecords() = withStore { store ->
+        store.merge(listOf(
+            row("2026-11-02", 1000, merchant = "海底捞", category = "餐饮"),
+            row("2026-11-03", 2000, merchant = "退款", category = "餐饮"),
+            row("2026-11-04", 3000, category = "交通/地铁"),
+        ))
+        val result = AssistantQueryService(store, zone).execute(
+            "ledger_summary",
+            JSONObject().put("from", "2026-11-01").put("through", "2026-11-30")
+                .put("exclude", JSONArray().put("退款").put("交通")),
+        )
+        val totals = result.getJSONObject("card").getJSONObject("totals")
+        assertEquals(1000L, totals.getLong("expense"))
+        assertEquals(1, totals.getInt("expenseCount"))
+    }
+
+    /** 排除条件随 carry 进入下一轮追问。 */
+    @Test
+    fun excludeCarriesIntoFollowUp() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 1000, merchant = "海底捞"), row("2026-11-03", 2000, merchant = "退款")))
+        val service = AssistantQueryService(store, zone)
+        val first = service.execute(
+            "ledger_summary",
+            JSONObject().put("from", "2026-11-01").put("through", "2026-11-30")
+                .put("exclude", JSONArray().put("退款")),
+        )
+        val carry = first.getJSONObject("card").getJSONObject("detail").getJSONObject("carry")
+        val second = service.execute("ledger_summary", JSONObject(), previous = carry)
+        assertEquals(1000L, second.getJSONObject("card").getJSONObject("totals").getLong("expense"))
     }
 
     private fun count(store: LedgerStore): Int =

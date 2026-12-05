@@ -13,7 +13,7 @@ import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 
 /**
- * 助手专用的只读查账服务：四个工具共用一套统计口径，精确数字只落在 [JSONObject] 卡片里，
+ * 助手专用的只读查账服务：五个工具共用一套统计口径，精确数字只落在 [JSONObject] 卡片里，
  * 交给模型的只有 [status]。所有参数都先校验再拼进参数化 SQL，不接受任意表达式。
  */
 class AssistantQueryService(private val store: LedgerStore, private val zone: ZoneId = ZoneId.systemDefault()) {
@@ -34,6 +34,8 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
         val tags: List<String> = emptyList(),
         val reimbursement: String = "",
         val reviewOnly: Boolean = false,
+        /** 排除词：在商户、分类或备注中出现即排除。 */
+        val exclude: List<String> = emptyList(),
     ) {
         fun labels(): JSONArray = JSONArray().apply {
             put(JSONObject().put("label", "日期").put("value", "$from 至 $through"))
@@ -52,6 +54,7 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
             }
             if (tags.isNotEmpty()) put(JSONObject().put("label", "标签").put("value", tags.joinToString("、")))
             if (reimbursement.isNotEmpty()) put(JSONObject().put("label", "报销").put("value", if (reimbursement == "required") "需要报销" else "不需要报销"))
+            if (exclude.isNotEmpty()) put(JSONObject().put("label", "排除").put("value", exclude.joinToString("、")))
             if (reviewOnly) put(JSONObject().put("label", "范围").put("value", "待确认账单"))
         }
     }
@@ -62,6 +65,7 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
             "ledger_summary" -> summary(arguments, previous, selection)
             "ledger_breakdown" -> breakdown(arguments, previous, selection)
             "ledger_compare" -> compare(arguments, previous, selection)
+            "ledger_trend" -> trend(arguments, previous, selection)
             "ledger_list" -> list(arguments, previous, selection)
             // 写入类或未知工具一律拒绝，账本保持只读。
             else -> status("unsupported").put("message", "只能查询账单，不能修改账本")
@@ -152,6 +156,81 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
         }
     }
 
+    /** 按周或按月输出时间序列；缺数据的桶补 0，走势才连续。 */
+    private fun trend(args: JSONObject, previous: JSONObject?, selection: JSONObject?): JSONObject {
+        val f = filters(args, previous, selection)
+        val groupBy = args.optString("groupBy", "month")
+        if (groupBy !in setOf("week", "month")) throw IllegalArgumentException("趋势只能按周或按月分组")
+        val byBucket = bucketTotals(f, groupBy)
+        if (byBucket.isEmpty()) return noMatch(f)
+        val series = JSONArray()
+        for ((start, end) in buckets(f.from, f.through, groupBy)) {
+            val totals = byBucket[bucketKey(start, groupBy)]
+            series.put(JSONObject()
+                .put("label", bucketLabel(start, end, groupBy))
+                .put("from", start.toString()).put("through", end.toString())
+                .put("income", totals?.income ?: 0L).put("expense", totals?.expense ?: 0L)
+                .put("incomeCount", totals?.incomeCount ?: 0).put("expenseCount", totals?.expenseCount ?: 0))
+        }
+        val card = JSONObject().put("kind", "trend").put("groupBy", groupBy)
+            .put("direction", f.direction)
+            .put("from", f.from.toString()).put("through", f.through.toString())
+            .put("filters", f.labels()).put("calculatedAt", System.currentTimeMillis())
+            .put("series", series).put("detail", detailArgs(f))
+        return ok(f, card)
+    }
+
+    private data class BucketTotals(
+        var income: Long = 0L,
+        var expense: Long = 0L,
+        var incomeCount: Int = 0,
+        var expenseCount: Int = 0,
+    )
+
+    /** 先按账单发生时间取数，再按本地时区归入周/月桶，避免 SQL 时区差异。 */
+    private fun bucketTotals(f: Filters, by: String): Map<String, BucketTotals> {
+        val amount = ReimbursementStore.statisticalAmountSql()
+        val (condition, args) = where(f)
+        val result = mutableMapOf<String, BucketTotals>()
+        store.readableDatabase.rawQuery(
+            "SELECT r.occurred_at,r.direction,COALESCE(SUM($amount),0),COUNT(*) FROM records r " +
+                "WHERE $condition GROUP BY r.occurred_at,r.direction",
+            args.toTypedArray(),
+        ).use { c ->
+            while (c.moveToNext()) {
+                val date = java.time.Instant.ofEpochMilli(c.getLong(0)).atZone(zone).toLocalDate()
+                val totals = result.getOrPut(bucketKey(date, by)) { BucketTotals() }
+                if (c.getString(1) == "INCOME") {
+                    totals.income += c.getLong(2); totals.incomeCount += c.getInt(3)
+                } else {
+                    totals.expense += c.getLong(2); totals.expenseCount += c.getInt(3)
+                }
+            }
+        }
+        return result
+    }
+
+    private fun buckets(from: LocalDate, through: LocalDate, by: String): List<Pair<LocalDate, LocalDate>> {
+        val out = mutableListOf<Pair<LocalDate, LocalDate>>()
+        var start = if (by == "month") from.withDayOfMonth(1)
+        else from.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        while (!start.isAfter(through)) {
+            val end = if (by == "month") start.with(TemporalAdjusters.lastDayOfMonth()) else start.plusDays(6)
+            out += start to end
+            if (out.size > MAX_TREND_BUCKETS) throw IllegalArgumentException("区间太长，请缩短范围或改用按月分组")
+            start = if (by == "month") start.plusMonths(1) else start.plusWeeks(1)
+        }
+        return out
+    }
+
+    private fun bucketKey(date: LocalDate, by: String): String =
+        if (by == "month") "%04d-%02d".format(date.year, date.monthValue)
+        else date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).toString()
+
+    private fun bucketLabel(start: LocalDate, end: LocalDate, by: String): String =
+        if (by == "month") "${start.year}年${start.monthValue}月"
+        else "${start.monthValue}/${start.dayOfMonth}-${end.monthValue}/${end.dayOfMonth}"
+
     private fun list(args: JSONObject, previous: JSONObject?, selection: JSONObject?): JSONObject {
         val f = filters(args, previous, selection)
         val sort = args.optString("sort", "latest")
@@ -176,8 +255,10 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
         val reset = args.optBoolean("reset", false)
         val merged = if (previous != null && !reset) JSONObject(previous.toString()) else JSONObject()
         // 本轮显式给了周期就以本轮为准，否则上一轮的日期区间会把新周期盖掉。
-        if (args.has("from") || args.has("through") || args.has("period")) {
+        // days/months 也算显式周期，换说法时必须一起清掉，否则旧区间优先级更高。
+        if (args.has("from") || args.has("through") || args.has("period") || args.has("days") || args.has("months")) {
             merged.remove("from"); merged.remove("through"); merged.remove("period")
+            merged.remove("days"); merged.remove("months")
         }
         // 本轮显式参数先落，再由澄清选择覆盖，保证用户点选的候选优先于模型的模糊词。
         for (key in args.keys()) {
@@ -205,12 +286,24 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
         }.orEmpty()
         val reimbursement = merged.optString("reimbursement").takeIf { it in setOf("required", "notRequired") } ?: ""
         val reviewOnly = merged.optString("state") == "review"
+        // 模型偶尔把单元素数组写成字符串，这里两种形态都接受。
+        val exclude = run {
+            val raw = merged.opt("exclude")
+            val list = when (raw) {
+                is JSONArray -> (0 until raw.length()).map { raw.optString(it).trim() }
+                is String -> listOf(raw.trim())
+                else -> emptyList()
+            }.filter { it.isNotEmpty() }
+            if (list.size > 5) throw IllegalArgumentException("最多排除 5 个词")
+            list.firstOrNull { it.length > 20 }?.let { throw IllegalArgumentException("排除词过长") }
+            list
+        }
         return Filters(
             from = range.first, through = range.second, direction = direction,
             category = category, merchant = merchant, keyword = keyword,
             accountUid = account?.first, accountName = account?.second,
             amountMin = min, amountMax = max, tags = tags,
-            reimbursement = reimbursement, reviewOnly = reviewOnly,
+            reimbursement = reimbursement, reviewOnly = reviewOnly, exclude = exclude,
         )
     }
 
@@ -224,12 +317,25 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
         val through = args.optString("through").trim()
         if (from.isNotEmpty() || through.isNotEmpty()) {
             val start = parseDate(from)
-            val end = parseDate(through)
-            if (start == null || end == null) throw IllegalArgumentException("日期格式需为 yyyy-MM-dd")
+            var end = parseDate(through)
+            if (start == null || end == null) throw IllegalArgumentException("日期格式需为 yyyy-MM-dd（也可省略年份为 MM-dd）")
+            // 「12月20日到1月5日」这类跨年区间，结束日补一年。
+            if (start > end && MONTH_DAY.matches(through)) end = end.plusYears(1)
             if (start > end) throw IllegalArgumentException("开始日期不能晚于结束日期")
             return start to end
         }
         val today = LocalDate.now(zone)
+        // 模型不知道今天是几号，「最近 7 天」「近半年」用数字表达，晚上再落到具体日期。
+        val days = args.optInt("days", 0)
+        if (days != 0) {
+            if (days !in 1..366) throw IllegalArgumentException("最近天数需在 1 到 366 之间")
+            return today.minusDays(days - 1L) to today
+        }
+        val months = args.optInt("months", 0)
+        if (months != 0) {
+            if (months !in 1..36) throw IllegalArgumentException("最近月数需在 1 到 36 之间")
+            return today.minusMonths(months - 1L).withDayOfMonth(1) to today
+        }
         return when (args.optString("period", "this_month")) {
             "today" -> today to today
             "yesterday" -> today.minusDays(1) to today.minusDays(1)
@@ -237,11 +343,16 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
             "last_week" -> today.minusWeeks(1).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).let { it to it.plusDays(6) }
             "this_month" -> today.withDayOfMonth(1) to today
             "last_month" -> today.minusMonths(1).withDayOfMonth(1).let { it to it.with(TemporalAdjusters.lastDayOfMonth()) }
+            "this_quarter" -> quarterStart(today) to today
+            "last_quarter" -> quarterStart(today).minusMonths(3) to quarterStart(today).minusDays(1)
             "this_year" -> today.withDayOfYear(1) to today
             "last_year" -> today.minusYears(1).withDayOfYear(1).let { it to it.with(TemporalAdjusters.lastDayOfYear()) }
             else -> throw IllegalArgumentException("不支持的统计周期")
         }
     }
+
+    private fun quarterStart(date: LocalDate): LocalDate =
+        LocalDate.of(date.year, ((date.monthValue - 1) / 3) * 3 + 1, 1)
 
     /** 对比基期：进行中的周期取等长前段，已结束的自然周期取完整上一周期。 */
     private fun basePeriod(args: JSONObject, f: Filters): Pair<LocalDate, LocalDate> {
@@ -260,6 +371,9 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
             natural == "last_month" -> f.from.minusMonths(1).let { it to it.with(TemporalAdjusters.lastDayOfMonth()) }
             natural == "this_week" -> f.from.minusWeeks(1).let { it to it.plusDays(ChronoUnit.DAYS.between(f.from, f.through)) }
             natural == "last_week" -> f.from.minusWeeks(1).let { it to it.plusDays(6) }
+            // 季度按整段平移：本季取上季等长前段，上季取完整上季。
+            natural == "this_quarter" || natural == "last_quarter" ->
+                f.from.minusMonths(3).let { it to it.plusDays(ChronoUnit.DAYS.between(f.from, f.through)) }
             natural == "this_year" -> f.from.minusYears(1).let { it to it.plusDays(minOf(it.lengthOfYear().toLong(), ChronoUnit.DAYS.between(f.from, f.through)).toLong()) }
             natural == "last_year" -> f.from.minusYears(1).let { it to it.with(TemporalAdjusters.lastDayOfYear()) }
             // 自定义周期默认对比紧邻的前一段等长区间。
@@ -359,6 +473,12 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
         if (f.tags.isNotEmpty()) {
             for (tag in f.tags) { clauses += "instr(r.tags,?)>0"; args += BillTags.toStorage(listOf(tag)) }
         }
+        // 排除词同时匹配商户、分类和备注；分类用包含匹配，一级分类能连带排除子类。
+        for (term in f.exclude) {
+            clauses += "(COALESCE(r.merchant,'') NOT LIKE ? ESCAPE '\\' AND COALESCE(r.category,'') NOT LIKE ? ESCAPE '\\' AND COALESCE(r.note,'') NOT LIKE ? ESCAPE '\\')"
+            val like = "%${likeEscape(term)}%"
+            args += like; args += like; args += like
+        }
         return clauses.joinToString(" AND ") to args
     }
 
@@ -418,6 +538,7 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
         .put("accountUid", f.accountUid ?: JSONObject.NULL)
         .put("amountMin", f.amountMin ?: JSONObject.NULL).put("amountMax", f.amountMax ?: JSONObject.NULL)
         .put("tags", JSONArray(f.tags)).put("reimbursement", f.reimbursement)
+        .put("exclude", JSONArray(f.exclude))
         .put("state", if (f.reviewOnly) "review" else "posted")
         // 下一轮追问的继承源：只含用户可见条件，不含内部标识。
         .put("carry", JSONObject()
@@ -428,6 +549,7 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
             .put("amountMin", f.amountMin ?: JSONObject.NULL)
             .put("amountMax", f.amountMax ?: JSONObject.NULL)
             .put("tags", JSONArray(f.tags)).put("reimbursement", f.reimbursement)
+            .put("exclude", JSONArray(f.exclude))
             .put("state", if (f.reviewOnly) "review" else ""))
 
     private fun queryJson(f: Filters) = JSONObject().put("from", f.from.toString()).put("through", f.through.toString())
@@ -444,9 +566,21 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
 
     // ---- 小工具 ----
 
-    private fun parseDate(text: String): LocalDate? =
-        text.takeIf { DATE.matches(it) }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-            ?.takeIf { !it.isBefore(LocalDate.of(1800, 1, 1)) && !it.isAfter(LocalDate.of(2100, 12, 31)) }
+    private fun parseDate(text: String): LocalDate? {
+        if (DATE.matches(text)) {
+            return runCatching { LocalDate.parse(text) }.getOrNull()
+                ?.takeIf { !it.isBefore(LocalDate.of(1800, 1, 1)) && !it.isAfter(LocalDate.of(2100, 12, 31)) }
+        }
+        // 用户常说「5月1日」而不带年份：按最近一次发生推断，晚于今天的算去年。
+        if (MONTH_DAY.matches(text)) {
+            val today = LocalDate.now(zone)
+            val date = runCatching {
+                LocalDate.of(today.year, text.substring(0, 2).toInt(), text.substring(3, 5).toInt())
+            }.getOrNull() ?: return null
+            return if (date.isAfter(today)) date.minusYears(1) else date
+        }
+        return null
+    }
 
     private fun startMillis(date: LocalDate): Long = date.atStartOfDay(zone).toInstant().toEpochMilli()
 
@@ -464,10 +598,13 @@ class AssistantQueryService(private val store: LedgerStore, private val zone: Zo
 
     private companion object {
         val DATE = Regex("\\d{4}-\\d{2}-\\d{2}")
+        val MONTH_DAY = Regex("\\d{2}-\\d{2}")
+        // 趋势图最多 60 个桶（约 5 年按月或 14 个月按周），再长就不适合在一屏里看。
+        const val MAX_TREND_BUCKETS = 60
         // 白名单键：未知参数一律丢弃，防止模型塞入任意筛选表达式。
         val ARG_KEYS = setOf(
             "period", "from", "through", "direction", "category", "merchant", "keyword", "account",
-            "amountMin", "amountMax", "tags", "reimbursement", "state",
+            "amountMin", "amountMax", "tags", "reimbursement", "state", "days", "months", "exclude",
         )
     }
 }

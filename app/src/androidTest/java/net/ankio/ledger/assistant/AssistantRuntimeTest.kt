@@ -253,7 +253,7 @@ class AssistantRuntimeTest {
         // 第一次请求里只有四个只读工具，没有写入工具。
         val tools = transport.requests[0].getJSONArray("tools")
         val names = (0 until tools.length()).map { tools.getJSONObject(it).getJSONObject("function").getString("name") }
-        assertEquals(setOf("ledger_summary", "ledger_breakdown", "ledger_compare", "ledger_list"), names.toSet())
+        assertEquals(setOf("ledger_summary", "ledger_breakdown", "ledger_compare", "ledger_trend", "ledger_list"), names.toSet())
     }
 
     /** 并行工具调用必须逐个回 tool 消息，缺一条真实模型会认为没查到而反复重试。 */

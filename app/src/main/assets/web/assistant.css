@@ -164,6 +164,17 @@
   font-size:13px;font-weight:500}
 .asst-detail:active{background:#f2f4f6}
 
+/* 建议追问：比澄清候选更弱，不抢正文；点一下就在当前会话里继续问。 */
+.asst-follow{display:flex;flex-wrap:wrap;gap:8px;margin-top:2px}
+.asst-follow button{padding:6px 12px;border:0;border-radius:14px;background:#f2f4f6;
+  color:#3f4650;font-size:12.5px;font-weight:500}
+.asst-follow button:active{background:#e6e9ec}
+
+/* 趋势行：标签 + 归一化横条 + 金额 + 笔数。 */
+.asst-row.asst-trend{grid-template-columns:minmax(56px,auto) 1fr auto auto}
+.asst-trend-bar{height:6px;border-radius:3px;background:#e9ecef;overflow:hidden}
+.asst-trend-bar i{display:block;height:100%;border-radius:3px;background:#16866c}
+
 /* 输入区：单行输入 + 实心按钮，和入口按钮同一语言。 */
 /* 固定在 flex 列尾部，不再靠 sticky 悬空。 */
 .asst-composer{flex:0 0 auto;display:flex;gap:8px;align-items:flex-end;padding:8px 0 0}
