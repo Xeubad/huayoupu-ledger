@@ -114,6 +114,12 @@
 .asst-stats-body{display:flex;flex-direction:column;gap:9px}
 .asst-stats-body[hidden]{display:none}
 
+/* 澄清候选：横排可点，点一下就把选择带回原问句。 */
+.asst-choices{display:flex;flex-wrap:wrap;gap:8px}
+.asst-choice{padding:6px 12px;border:0;border-radius:14px;
+  background:#eef7f4;color:#16866c;font-size:12.5px;font-weight:500}
+.asst-choice:active{background:#dceee8}
+
 /* 结果卡：浅灰底、无描边，和白页面拉开一层，不做色块仪表盘。 */
 .asst-card{display:flex;flex-direction:column;gap:12px;padding:14px 16px;border:0;
   border-radius:14px;background:#f6f7f9}

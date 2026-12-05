@@ -187,6 +187,10 @@ const AssistantScreen = (() => {
         apply(next);
       };
     });
+    // 澄清候选：点选后按原问句重跑，候选由本地提交，模型不参与选择。
+    box.querySelectorAll('[data-choice-value]').forEach((button) => {
+      button.onclick = () => choose(button.dataset.choiceField, button.dataset.choiceValue);
+    });
   }
 
   /** 聊天布局下滚动容器是日志区，进入时定位到最新一轮。 */
@@ -208,12 +212,19 @@ const AssistantScreen = (() => {
     else if (state === 'interrupted') notes.push({ text: '本轮已停止' });
     else if (state === 'failed') notes.push({ text: turn.error || '查询失败，可重试', error: true });
     else if (status && status !== 'ok') notes.push({ text: statusText(status) });
+    // 澄清卡：候选来自本地查询，用户点一下就把选择带回原问句。
+    const choice = turn.choice;
+    const choices = choice && Array.isArray(choice.candidates) && choice.candidates.length
+      ? `<div class="asst-choices">${choice.candidates.map((candidate) =>
+          `<button type="button" class="asst-choice" data-choice-field="${escapeHtml(choice.field)}" data-choice-value="${escapeHtml(candidate)}">${escapeHtml(candidate)}</button>`).join('')}</div>`
+      : '';
     return `<div class="asst-turn${isNew ? ' is-new' : ''}">
       <div class="asst-question">${escapeHtml(turn.question || '')}</div>
       <div class="asst-answer">
         ${notes.map((note) => `<p class="asst-note${note.error ? ' is-error' : ''}">${escapeHtml(note.text)}</p>`).join('')}
         ${turn.explanation ? `<div class="asst-note asst-md${state === 'running' ? ' is-streaming' : ''}">${renderMarkdown(turn.explanation)}</div>` : ''}
         ${state === 'failed' && turn.errorDetail ? `<p class="asst-diag">诊断码：${escapeHtml(turn.errorDetail)}</p>` : ''}
+        ${choices}
         ${cards.length ? `<div class="asst-stats">
           <button type="button" class="asst-stats-toggle" data-stats="${escapeHtml(key)}" aria-expanded="false">查看统计 (${cards.length})</button>
           <div class="asst-stats-body" hidden>${cards.map(renderCard).join('')}</div>
@@ -399,6 +410,23 @@ const AssistantScreen = (() => {
     drawComposer();
     scrollBottom();
     // 轮询最多持续 90 秒（超过助手的 60 秒总预算），避免长回答还没写完就停止刷新。
+    pollDeadline = Date.now() + 90_000;
+    startPolling();
+  }
+
+  /** 澄清选择：原问句加选定条件重跑，页面按普通一轮继续轮询。 */
+  function choose(field, value) {
+    if (busy || !currentId) return;
+    const result = JSON.parse(bridge.assistantChoose(currentId, field, value));
+    if (result.ok === false) {
+      notify(result.error || '选择失败');
+      return;
+    }
+    busy = true;
+    session = readSession(currentId);
+    drawLog();
+    drawComposer();
+    scrollBottom();
     pollDeadline = Date.now() + 90_000;
     startPolling();
   }
