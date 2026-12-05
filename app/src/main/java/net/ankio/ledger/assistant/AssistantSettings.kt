@@ -3,48 +3,58 @@ package net.ankio.ledger.assistant
 import android.content.Context
 import net.ankio.ledger.ocr.VisionAiSettings
 
-/** 助手本地配置；服务凭据复用视觉 AI 的加密 Key，对话授权单独保存。 */
+/** 助手本地配置；服务凭据复用视觉 AI 的加密 Key，对话和统计摘要分别授权。 */
 data class AssistantConfig(
     val enabled: Boolean = false,
     val chatConsent: Boolean = false,
     val model: String = "",
     /** 授权时记录的服务地址；地址变更后需重新授权。 */
     val consentBaseUrl: String = "",
+    /** 旧版只授权对话，缺少统计摘要授权时仍需单独确认。 */
+    val summaryConsent: Boolean = false,
 )
 
-/**
- * 助手设置默认全部关闭。视觉 AI 的截图授权与助手的对话授权互相独立：
- * 只开助手不会让视觉请求发出，反之亦然。
- */
+/** 助手的授权独立于视觉 AI 的截图授权。 */
 class AssistantSettings(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences("assistant", Context.MODE_PRIVATE)
 
-    fun config(): AssistantConfig = AssistantConfig(
-        enabled = preferences.getBoolean("enabled", false),
-        chatConsent = preferences.getBoolean("chatConsent", false),
-        model = preferences.getString("model", "") ?: "",
-        consentBaseUrl = preferences.getString("consentBaseUrl", "") ?: "",
-    )
-
-    /**
-     * 是否可以发送对话。凭据、地址和模型都来自视觉设置（同一服务），
-     * 但必须满足助手自己的开关与授权，且授权地址与当前地址一致。
-     */
-    fun allows(shared: VisionAiSettings): Boolean {
-        val current = config()
-        val service = shared.config()
-        return current.enabled && current.chatConsent && current.model.isNotBlank() &&
-            service.baseUrl.isNotBlank() && current.consentBaseUrl == service.baseUrl &&
-            shared.apiKey() != null
+    fun config(): AssistantConfig {
+        // 一次读取所有字段，避免保存期间把新授权与旧地址拼成同一份快照。
+        val saved = preferences.all
+        return AssistantConfig(
+            enabled = saved["enabled"] == true,
+            chatConsent = saved["chatConsent"] == true,
+            model = saved["model"] as? String ?: "",
+            consentBaseUrl = saved["consentBaseUrl"] as? String ?: "",
+            summaryConsent = saved["summaryConsent"] == true,
+        )
     }
 
-    @Synchronized fun save(enabled: Boolean, chatConsent: Boolean, model: String, baseUrl: String) {
+    fun allows(shared: VisionAiSettings): Boolean = synchronized(shared) {
+        allows(config(), shared.config().baseUrl, shared.apiKey())
+    }
+
+    /** 用实际要发送的配置快照验权，检查后不要重读目标地址或授权。 */
+    fun allows(config: AssistantConfig, baseUrl: String, apiKey: String?): Boolean =
+        config.enabled && config.chatConsent && config.summaryConsent && config.model.isNotBlank() &&
+            baseUrl.isNotBlank() && config.consentBaseUrl == baseUrl && !apiKey.isNullOrBlank()
+
+    @JvmOverloads
+    @Synchronized
+    fun save(enabled: Boolean, chatConsent: Boolean, model: String, baseUrl: String, summaryConsent: Boolean = false) {
+        val address = baseUrl.trim()
+        val hasChatConsent = chatConsent && address.isNotEmpty()
         preferences.edit()
             .putBoolean("enabled", enabled)
-            .putBoolean("chatConsent", chatConsent)
+            .putBoolean("chatConsent", hasChatConsent)
+            .putBoolean("summaryConsent", hasChatConsent && summaryConsent)
             .putString("model", model.trim())
-            // 未授权时清空地址快照，避免换地址后仍沿用旧授权。
-            .putString("consentBaseUrl", if (chatConsent) baseUrl.trim() else "")
+            .putString("consentBaseUrl", if (hasChatConsent) address else "")
             .commit()
+    }
+
+    /** 换地址时撤销两项授权，即使之后换回原地址也要重新同意。 */
+    @Synchronized fun clearConsent() {
+        preferences.edit().remove("chatConsent").remove("summaryConsent").remove("consentBaseUrl").commit()
     }
 }

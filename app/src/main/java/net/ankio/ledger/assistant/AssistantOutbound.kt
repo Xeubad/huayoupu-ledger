@@ -82,13 +82,94 @@ object AssistantOutbound {
         }
     }
 
-    /** 每个工具调用单独回一条 tool 消息，保证与 assistant 里的 tool_calls 一一对应。 */
-    private fun toolMessage(result: com.google.adk.kt.types.FunctionResponse): JSONObject =
-        JSONObject()
-            .put("role", "tool")
-            .put("tool_call_id", result.id ?: result.name)
-            // 固定状态白名单兜底，避免后来增加的工具字段混入请求。
-            .put("content", JSONObject().put("status", result.response["status"]?.takeIf { it in toolStatuses } ?: "unavailable").toString())
+    /** 每个工具调用单独回一条 tool 消息；出站前重建载荷，不直接序列化 ADK 的响应。 */
+    private fun toolMessage(result: com.google.adk.kt.types.FunctionResponse): JSONObject {
+        val card = (result.response["summary"] as? Map<*, *>)?.let { JSONObject(it) }
+        val payload = toolPayload(result.name, result.response["status"] as? String, card)
+        return JSONObject().put("role", "tool").put("tool_call_id", result.id ?: result.name)
+            .put("content", JSONObject(payload).toString())
+    }
+
+    /** 仅允许各工具对应的统计字段。分组按原顺序匿名发送，名称及筛选条件留在手机。 */
+    internal fun toolPayload(tool: String, status: String?, card: JSONObject?): Map<String, Any> {
+        val safeStatus = status?.takeIf { it in toolStatuses } ?: "unavailable"
+        val payload = mutableMapOf<String, Any>("status" to safeStatus)
+        if (safeStatus != "ok" || card == null) return payload
+        val kind = card.opt("kind") as? String ?: return payload
+        val expected = when (tool) {
+            "ledger_summary" -> setOf("summary")
+            "ledger_breakdown" -> setOf("breakdown")
+            "ledger_compare" -> setOf("compare", "report")
+            "ledger_trend" -> setOf("trend")
+            else -> return payload
+        }
+        if (kind !in expected) return payload
+        val summary = buildMap<String, Any> {
+            put("kind", kind)
+            putAll(dates(card, "from", "through"))
+            putEnum(card, "direction", "INCOME", "EXPENSE")
+            when (kind) {
+                "summary" -> {
+                    putEnum(card, "metric", "amount", "count", "both")
+                    card.optJSONObject("totals")?.let {
+                        put("totals", numbers(it, "income", "expense", "balance", "incomeCount", "expenseCount"))
+                    }
+                }
+                "breakdown" -> {
+                    putEnum(card, "groupBy", "merchant", "category")
+                    put("rows", items(card, "rows", 10) { numbers(it, "amount", "count") })
+                }
+                "compare", "report" -> {
+                    putAll(numbers(card, "current", "base", "delta", "ratio"))
+                    putEnum(card, "trend", "higher", "lower", "flat")
+                    if (kind == "compare") {
+                        putEnum(card, "metric", "amount", "count")
+                        putAll(dates(card, "baseFrom", "baseThrough"))
+                    } else {
+                        putAll(numbers(card, "count", "previousDelta"))
+                        put("basePeriods", items(card, "basePeriods", 3) { dates(it, "from", "through") })
+                        put("rows", items(card, "rows", 3) { numbers(it, "amount", "count", "delta") })
+                    }
+                }
+                "trend" -> {
+                    putEnum(card, "groupBy", "week", "month")
+                    put("series", items(card, "series", 200) {
+                        dates(it, "from", "through") + numbers(it, "income", "expense", "incomeCount", "expenseCount")
+                    })
+                }
+            }
+        }
+        payload["summary"] = summary
+        return payload
+    }
+
+    private fun MutableMap<String, Any>.putEnum(source: JSONObject, key: String, vararg allowed: String) {
+        val value = source.opt(key)
+        if (value is String && value in allowed) put(key, value)
+    }
+
+    private fun numbers(source: JSONObject, vararg keys: String): Map<String, Number> = buildMap {
+        for (key in keys) {
+            when (val value = source.opt(key)) {
+                is Int, is Long -> put(key, value as Number)
+                is Double -> if (value.isFinite()) put(key, value)
+            }
+        }
+    }
+
+    private fun dates(source: JSONObject, vararg keys: String): Map<String, String> = buildMap {
+        for (key in keys) {
+            val value = source.opt(key) as? String ?: continue
+            if (value.length == 10 && runCatching { java.time.LocalDate.parse(value) }.isSuccess) put(key, value)
+        }
+    }
+
+    private fun items(source: JSONObject, key: String, limit: Int, project: (JSONObject) -> Map<String, Any>): List<Map<String, Any>> {
+        val rows = source.optJSONArray(key) ?: return emptyList()
+        return (0 until minOf(rows.length(), limit)).mapNotNull { index ->
+            rows.optJSONObject(index)?.let(project)?.takeIf { it.isNotEmpty() }
+        }
+    }
 
     fun function(declaration: com.google.adk.kt.types.FunctionDeclaration): JSONObject =
         JSONObject()

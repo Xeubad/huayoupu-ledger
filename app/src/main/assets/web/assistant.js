@@ -513,61 +513,93 @@ const AssistantScreen = (() => {
     }[status] || '';
   }
 
+  let setupRequested = false;
+
   function drawComposer() {
     const allowed = !!snapshot?.allowed;
+    const setupOpen = !allowed || setupRequested;
     const input = el('asst-question');
     const sendButton = el('asst-send');
     const stopButton = el('asst-stop');
     if (!input) return;
-    input.disabled = !allowed || busy;
+    input.disabled = setupOpen || busy;
     sendButton.hidden = busy;
     stopButton.hidden = !busy;
-    sendButton.disabled = !allowed || busy;
-    input.placeholder = allowed ? '问一句…' : '先在下方开启并同意发送';
-    // 设置面板展开时允许整页滚动；授权后才切到「日志滚动 + 底部输入栏」。
-    el('assistant').classList.toggle('setup-open', !allowed);
+    sendButton.disabled = setupOpen || busy;
+    input.placeholder = allowed ? '问一句…' : '请先在助手设置中确认发送范围';
+    // 展开设置时整页可滚动，避免长地址或说明被裁掉。
+    el('assistant').classList.toggle('setup-open', setupOpen);
   }
 
-  function drawSetup() {
+  function drawSetup(addressChanged = false) {
     const box = el('asst-setup');
     if (!box) return;
-    if (snapshot?.allowed) {
-      box.hidden = true;
-      return;
-    }
-    box.hidden = false;
     const config = snapshot || {};
+    let toggle = el('asst-settings');
+    if (!toggle) {
+      toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.id = 'asst-settings';
+      toggle.textContent = '设置';
+      toggle.setAttribute('aria-controls', 'asst-setup');
+      el('asst-history-open').before(toggle);
+      toggle.onclick = () => {
+        readSnapshot();
+        setupRequested = !setupRequested;
+        drawComposer();
+        drawSetup();
+      };
+    }
+    toggle.hidden = !config.allowed;
+    box.hidden = !!config.allowed && !setupRequested;
+    toggle.setAttribute('aria-expanded', String(!box.hidden));
+    if (box.hidden) return;
+
+    const baseUrl = config.baseUrl || '';
     box.innerHTML = `
-      <p class="asst-warn">助手默认关闭。开启后，你主动发送的问题、近期问句和查询状态会发送到你在 AI 设置中填写的服务地址。查到的金额、笔数、商户、分类、备注和截图只留在手机。</p>
       <label class="asst-field"><input type="checkbox" id="asst-enabled" ${config.enabled ? 'checked' : ''}> 开启账本助手</label>
-      <label class="asst-field"><input type="checkbox" id="asst-consent" ${config.chatConsent ? 'checked' : ''}> 我同意把对话发送到该服务地址</label>
+      <p class="muted small asst-address" id="asst-service-address">服务地址：${escapeHtml(baseUrl || '未配置，请先在 AI 设置中填写')}</p>
+      <p class="asst-warn" id="asst-disclosure"><strong>会发送</strong>：你主动发送的问题、近期问句、查询状态，以及账单统计数字（如金额、笔数）、统计日期、收支方向和匿名分组。<br><strong>账本中不会发送</strong>：商户、分类名、备注、账户、标签、截图和逐笔记录。</p>
+      <label class="asst-field"><input type="checkbox" id="asst-consent" ${!addressChanged && config.chatConsent ? 'checked' : ''}> 我同意向此地址发送对话</label>
+      <label class="asst-field"><input type="checkbox" id="asst-summary-consent" ${!addressChanged && config.summaryConsent ? 'checked' : ''}> 我同意向此地址发送账单统计摘要</label>
       <label class="asst-field">助手文本模型<input id="asst-model" value="${escapeHtml(config.model || '')}" placeholder="例如 gpt-4o-mini"></label>
-      <p class="muted small">服务地址：${escapeHtml(config.baseUrl || '未配置，请先在 AI 设置中填写')}</p>
       <div class="asst-actions">
         <button type="button" id="asst-save">保存</button>
         <button type="button" id="asst-test">测试连接</button>
         <button type="button" id="asst-probe">测试工具能力</button>
-        <button type="button" id="asst-open-ai">打开发送设置</button>
+        <button type="button" id="asst-open-ai">打开 AI 设置</button>
       </div>
-      <p class="muted small" id="asst-test-result">${escapeHtml(config.testResult || '')}</p>`;
-    el('asst-save').onclick = saveSetup;
+      <p class="muted small" id="asst-test-result" role="status">${escapeHtml(config.testResult || '')}</p>`;
+    // 轮询可能更新 snapshot，授权提交仍须使用眼前这份表单显示的地址。
+    el('asst-save').onclick = () => saveSetup(baseUrl);
     el('asst-test').onclick = () => test(false);
     el('asst-probe').onclick = () => test(true);
-    el('asst-open-ai').onclick = () => go('vision-ai');
+    el('asst-open-ai').onclick = () => { setupRequested = false; go('vision-ai'); };
   }
 
   /* ---------- 交互 ---------- */
 
-  function saveSetup() {
+  function saveSetup(baseUrl) {
+    const model = el('asst-model').value.trim();
     const result = JSON.parse(bridge.saveAssistant(JSON.stringify({
       enabled: el('asst-enabled').checked,
       chatConsent: el('asst-consent').checked,
-      model: el('asst-model').value.trim(),
+      summaryConsent: el('asst-summary-consent').checked,
+      model,
+      baseUrl,
     })));
     if (result.ok === false) {
+      if (result.addressChanged) {
+        readSnapshot();
+        setupRequested = true;
+        drawComposer();
+        drawSetup(true);
+        el('asst-model').value = model;
+      }
       el('asst-test-result').textContent = result.error || '保存失败';
       return;
     }
+    setupRequested = false;
     readSnapshot();
     draw();
   }

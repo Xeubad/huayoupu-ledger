@@ -20,8 +20,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 /**
- * 出站隔离的验收测试：用真实测试账本和可控假传输，
- * 检查模型实际收到的每一次请求都不含金额、商户、备注或卡片字段。
+ * 用合成账本与假传输核对出站字段、文字答案和本地选卡。
  */
 @RunWith(AndroidJUnit4::class)
 class AssistantRuntimeTest {
@@ -29,9 +28,9 @@ class AssistantRuntimeTest {
     private val zone = ZoneId.systemDefault()
     private fun at(day: String) = LocalDate.parse(day).atStartOfDay(zone).toInstant().toEpochMilli()
 
-    private fun row(day: String, amount: Long, merchant: String, note: String = "") = LedgerRecord(
+    private fun row(day: String, amount: Long, merchant: String, note: String = "", category: String = "餐饮") = LedgerRecord(
         capture = Capture(Source.MANUAL, "runtime-test", "", at(day)),
-        bill = ParsedBill(amount, Direction.EXPENSE, merchant, "餐饮", at(day), null, true, "", true),
+        bill = ParsedBill(amount, Direction.EXPENSE, merchant, category, at(day), null, true, "", true),
         state = RecordState.POSTED,
         note = note,
     )
@@ -156,7 +155,7 @@ class AssistantRuntimeTest {
         ))
         val transport = FakeTransport(listOf(
             FakeTransport.toolCall("ledger_compare", """{"period":"this_month","baseline":"recent_three_months"}"""),
-            FakeTransport.text("这个月吃饭比以前多"),
+            FakeTransport.text("这个月吃饭比以前多\n[[cards:report]]"),
         ))
         val cards = mutableListOf<JSONObject>()
         runBlocking {
@@ -169,22 +168,34 @@ class AssistantRuntimeTest {
         assertEquals("report", cards.single().getString("kind"))
     }
 
-    /** 金额类问题仍要出卡，内容词判断不能误伤「餐饮花了多少」。 */
+    /** 简单金额可只给最终文字，过程文案和不存在的卡片都不能进入用户界面。 */
     @Test
-    fun amountQuestionStillEmitsCard() = withStore { store ->
-        store.merge(listOf(row("2026-11-02", 1000, "小馆")))
-        val transport = FakeTransport(listOf(
-            FakeTransport.toolCall("ledger_summary", """{"from":"2026-11-01","through":"2026-11-30"}"""),
-            FakeTransport.text("这个月餐饮花了 10.00 元"),
-        ))
+    fun amountQuestionUsesFinalAnswerAndKeepsCarryWithoutCard() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 1000, "合成外卖", category = "餐饮/外卖"),
+            row("2026-11-02", 2000, "合成咖啡", category = "餐饮/咖啡")))
+        assertTrue(store.addCategory(net.ankio.ledger.data.CustomCategory("外卖", Direction.EXPENSE, "餐饮")))
+        val args = """{"from":"2026-11-01","through":"2026-11-30","category":"外卖"}"""
+        val action = FakeTransport.toolCall("ledger_summary", args).apply {
+            getJSONArray("choices").getJSONObject(0).getJSONObject("message").put("content", "马上查查")
+        }
+        val transport = FakeTransport(listOf(action, FakeTransport.text("这个月外卖花了 10.00 元\n[[cards:trend]]")))
         val cards = mutableListOf<JSONObject>()
-        runBlocking {
-            AssistantRuntime(AssistantQueryService(store, zone), transport).run(
+        var carry: JSONObject? = null
+        val query = AssistantQueryService(store, zone)
+        val result = runBlocking {
+            AssistantRuntime(query, transport).run(
                 baseUrl = "https://example.test/v1", apiKey = "k", model = "m",
-                question = "这个月餐饮花了多少", onCard = { cards += it },
+                question = "这个月外卖花了多少", onCard = { cards += it }, onCarry = { carry = it },
             )
         }
-        assertEquals(1, cards.size)
+        assertEquals("这个月外卖花了 10.00 元", result.explanation)
+        assertTrue(cards.isEmpty())
+        assertEquals("餐饮/外卖", carry?.getString("category"))
+        val messages = transport.requests.last().getJSONArray("messages")
+        val sent = JSONObject(messages.getJSONObject(messages.length() - 1).getString("content"))
+        assertEquals(1000L, sent.getJSONObject("summary").getJSONObject("totals").getLong("expense"))
+        val parent = query.execute("ledger_summary", JSONObject(args).put("category", "餐饮"), null)
+        assertEquals(3000L, parent.getJSONObject("card").getJSONObject("totals").getLong("expense"))
     }
 
     /** 商户有多个匹配时，运行层把候选交给页面，不自己挑一个。 */
@@ -297,8 +308,15 @@ class AssistantRuntimeTest {
             .filter { it.optString("role") == "tool" }
         assertEquals(2, toolMessages.size)
         assertEquals(setOf("call_0", "call_1"), toolMessages.map { it.getString("tool_call_id") }.toSet())
-        assertTrue(toolMessages.all { it.getString("content") == "{\"status\":\"ok\"}" })
-        assertFalse(second.toString().contains("6600"))
-        assertFalse(second.toString().contains("秘密商户"))
+        val results = toolMessages.associate { it.getString("tool_call_id") to JSONObject(it.getString("content")) }
+        assertTrue(results.values.all { it.getString("status") == "ok" })
+        val summary = results.getValue("call_0").getJSONObject("summary")
+        assertEquals(6600L, summary.getJSONObject("totals").getLong("expense"))
+        val breakdown = results.getValue("call_1").getJSONObject("summary")
+        assertEquals("category", breakdown.getString("groupBy"))
+        assertEquals(setOf("amount", "count"), breakdown.getJSONArray("rows").getJSONObject(0).keys().asSequence().toSet())
+        assertFalse(results.toString().contains("秘密商户"))
+        assertFalse(results.toString().contains("餐饮"))
+        assertFalse(results.toString().contains("detail"))
     }
 }

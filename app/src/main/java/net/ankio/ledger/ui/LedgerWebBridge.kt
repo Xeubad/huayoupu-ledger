@@ -110,7 +110,13 @@ class LedgerWebBridge(private val activity: MainActivity) {
             checkInput(model.isNotBlank(), "请填写模型名")
             checkInput(app.visionSettings.apiKey() != null || input.optString("apiKey").isNotBlank(), "请填写 API Key")
         }
-        app.visionSettings.save(enabled, consent, provider, baseUrl, model, retries, input.optString("apiKey"))
+        val settings = app.visionSettings
+        synchronized(settings) {
+            val previousBaseUrl = settings.config().baseUrl
+            settings.save(enabled, consent, provider, baseUrl, model, retries, input.optString("apiKey"))
+            // 和助手设置保存共用同一把锁，避免换地址与授权提交交错。
+            if (previousBaseUrl != baseUrl) app.assistant.settings.clearConsent()
+        }
         // 能力开关单独保存，旧版本页面不带该字段时保持原值。
         if (input.has("visionEnabled")) {
             app.visionSettings.setVisionCapabilityEnabled(input.optBoolean("visionEnabled", true))
@@ -951,17 +957,21 @@ class LedgerWebBridge(private val activity: MainActivity) {
     /** 助手配置、会话列表与运行状态；服务凭据只给掩码状态。 */
     @JavascriptInterface
     fun assistantSnapshot(): String = JSONObject().apply {
-        val config = app.assistant.settings.config()
-        val service = app.visionSettings.config()
+        val shared = app.visionSettings
+        val (config, service, apiKey) = synchronized(shared) {
+            Triple(app.assistant.settings.config(), shared.config(), shared.apiKey())
+        }
+        val sameAddress = service.baseUrl.isNotBlank() && config.consentBaseUrl == service.baseUrl
         put("enabled", config.enabled)
-        put("chatConsent", config.chatConsent)
+        put("chatConsent", sameAddress && config.chatConsent)
+        put("summaryConsent", sameAddress && config.summaryConsent)
         put("model", config.model)
         put("consentBaseUrl", config.consentBaseUrl)
         put("baseUrl", service.baseUrl)
         put("provider", service.provider)
         put("hasApiKey", service.hasApiKey)
-        put("apiKeyBroken", app.visionSettings.apiKeyBroken())
-        put("allowed", app.assistant.settings.allows(app.visionSettings))
+        put("apiKeyBroken", service.hasApiKey && apiKey == null)
+        put("allowed", app.assistant.settings.allows(config, service.baseUrl, apiKey))
         put("runningSession", app.assistant.runningSession ?: JSONObject.NULL)
         put("testing", app.assistantTesting)
         put("testResult", app.assistantTestResult)
@@ -1057,18 +1067,30 @@ class LedgerWebBridge(private val activity: MainActivity) {
         checkInput(json.length <= 4096, "配置过大")
         val input = JSONObject(json)
         val enabled = input.optBoolean("enabled", false)
-        val consent = input.optBoolean("chatConsent", false)
-        checkInput(!enabled || consent, "请先同意对话发送说明")
+        val consent = input.opt("chatConsent") == true
+        val summaryConsent = input.opt("summaryConsent") == true
         val model = input.optString("model", "").trim()
-        val service = app.visionSettings.config()
-        if (enabled) {
-            checkInput(service.baseUrl.isNotBlank(), "请先在 AI 设置中填写服务地址")
-            checkInput(app.visionSettings.apiKey() != null, "请先在 AI 设置中填写 API Key")
-            checkInput(model.isNotBlank(), "请填写助手使用的文本模型")
+        val shared = app.visionSettings
+        val saved = synchronized(shared) {
+            val baseUrl = shared.config().baseUrl
+            // 页面只提交渲染时看到的地址；服务变动后不能把旧勾选写到新地址。
+            if (input.opt("baseUrl") != baseUrl) return@synchronized false
+            if (enabled) {
+                checkInput(baseUrl.isNotBlank(), "请先在 AI 设置中填写服务地址")
+                checkInput(consent, "请先同意发送对话")
+                checkInput(summaryConsent, "请先同意发送账单统计摘要")
+                checkInput(shared.apiKey() != null, "请先在 AI 设置中填写 API Key")
+                checkInput(model.isNotBlank(), "请填写助手使用的文本模型")
+            }
+            app.assistant.settings.save(enabled, consent, model, baseUrl, summaryConsent = summaryConsent)
+            true
         }
-        app.assistant.settings.save(enabled, consent, model, service.baseUrl)
-        app.changed()
-        JSONObject().put("ok", true).toString()
+        if (saved) {
+            app.changed()
+            JSONObject().put("ok", true).toString()
+        } else {
+            failure("服务地址已变更，请核对新地址后重新同意").put("addressChanged", true).toString()
+        }
     } catch (error: Exception) {
         failure(error.message ?: "助手设置保存失败").toString()
     }

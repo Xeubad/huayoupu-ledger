@@ -1,8 +1,11 @@
 package net.ankio.ledger.assistant
 
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import net.ankio.ledger.LedgerApp
+import net.ankio.ledger.WebUiProbe
+import net.ankio.ledger.ui.MainActivity
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -94,29 +97,86 @@ class AssistantSessionTest {
         file.delete()
     }
 
-    /** 未授权时不得发送；地址变更后原授权失效。 */
+    /** 旧调用不升级授权，验权必须使用本轮实际要发送的快照。 */
     @Test fun consentIsBoundToDestination() {
+        val assistant = app.assistant.settings
+        val saved = assistant.config()
+        val address = "https://old.example.invalid/v1"
+        try {
+            assistant.save(true, true, "text-model", address)
+            val legacy = assistant.config()
+            assertTrue(legacy.chatConsent)
+            assertFalse(legacy.summaryConsent)
+            assertFalse(assistant.allows(legacy, address, "synthetic-key"))
+
+            assistant.save(true, true, "text-model", address, summaryConsent = true)
+            val approved = assistant.config()
+            assertTrue(assistant.allows(approved, address, "synthetic-key"))
+            assertFalse(assistant.allows(approved, "https://new.example.invalid/v1", "synthetic-key"))
+            assertFalse(assistant.allows(approved, address, null))
+        } finally {
+            assistant.save(saved.enabled, saved.chatConsent, saved.model, saved.consentBaseUrl, saved.summaryConsent)
+        }
+    }
+
+    /** 用合成地址和设置验证页面；不提交任何查账问题，也不访问模型服务。 */
+    @Test fun consentUiRequiresSummaryAndRejectsAStaleAddress() {
         val vision = app.visionSettings
-        val assistant = AssistantSettings(context)
+        val assistant = app.assistant.settings
         val savedVision = vision.config()
         val savedAssistant = assistant.config()
+        val oldAddress = "https://old.example.invalid/v1"
+        val newAddress = "https://new.example.invalid/v1"
         try {
-            vision.save(true, true, "custom", "https://old.example/v1", "vision-model", 0, "test-key")
-            assistant.save(enabled = true, chatConsent = true, model = "text-model", baseUrl = "https://old.example/v1")
-            assertTrue(assistant.allows(vision))
+            vision.save(false, false, "custom", oldAddress, "vision-model", 0,
+                if (savedVision.hasApiKey) null else "synthetic-key")
+            assistant.save(true, true, "text-model", oldAddress)
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                val web = WebUiProbe(scenario)
+                web.ready()
+                web.run("go('assistant')")
+                web.await("!document.getElementById('asst-setup').hidden")
+                assertEquals("true", web.value("document.getElementById('asst-consent').checked"))
+                assertEquals("false", web.value("document.getElementById('asst-summary-consent').checked"))
+                assertEquals("true", web.value("document.getElementById('asst-question').disabled"))
+                assertTrue(web.text("document.getElementById('asst-service-address').textContent").contains(oldAddress))
+                val disclosure = web.text("document.getElementById('asst-disclosure').textContent")
+                assertTrue(disclosure.contains("匿名分组"))
+                assertTrue(disclosure.contains("逐笔记录"))
+                web.run("document.getElementById('asst-save').click()")
+                assertTrue(web.text("document.getElementById('asst-test-result').textContent").contains("统计摘要"))
 
-            // 换地址后必须重新授权，旧同意不延续到新目的地。
-            vision.save(true, true, "custom", "https://new.example/v1", "vision-model", 0, null)
-            assertFalse(assistant.allows(vision))
+                // 通过原生桥换地址，保留当前页面中用户看到的旧地址和未提交的勾选。
+                web.run("document.getElementById('asst-summary-consent').checked=true")
+                fun changeAddress(baseUrl: String) {
+                    val payload = JSONObject().put("provider", "custom").put("baseUrl", baseUrl)
+                    assertEquals("true", web.value("JSON.parse(LedgerNative.saveVisionAi(${JSONObject.quote(payload.toString())})).ok"))
+                }
+                changeAddress(newAddress)
+                web.run("document.getElementById('asst-save').click()")
+                assertTrue(web.text("document.getElementById('asst-test-result').textContent").contains("服务地址已变更"))
+                assertTrue(web.text("document.getElementById('asst-service-address').textContent").contains(newAddress))
+                assertEquals("false", web.value("document.getElementById('asst-consent').checked || document.getElementById('asst-summary-consent').checked"))
+                assertFalse(assistant.allows(vision))
 
-            // 未同意时即使配置完整也不能发送。
-            assistant.save(enabled = true, chatConsent = false, model = "text-model", baseUrl = "https://new.example/v1")
-            assertFalse(assistant.allows(vision))
+                web.run("document.getElementById('asst-consent').checked=true;" +
+                    "document.getElementById('asst-summary-consent').checked=true;document.getElementById('asst-save').click()")
+                web.await("document.getElementById('asst-setup').hidden && !document.getElementById('asst-question').disabled")
+                assertEquals(newAddress, assistant.config().consentBaseUrl)
+                assertTrue(assistant.config().summaryConsent)
+
+                web.run("document.getElementById('asst-settings').click()")
+                web.await("!document.getElementById('asst-setup').hidden")
+                changeAddress(oldAddress)
+                changeAddress(newAddress)
+                assertFalse(assistant.allows(vision))
+            }
         } finally {
             vision.save(savedVision.enabled, savedVision.consent, savedVision.provider, savedVision.baseUrl,
                 savedVision.model, savedVision.retries, null)
             if (!savedVision.hasApiKey) vision.clearApiKey()
-            assistant.save(savedAssistant.enabled, savedAssistant.chatConsent, savedAssistant.model, savedAssistant.consentBaseUrl)
+            assistant.save(savedAssistant.enabled, savedAssistant.chatConsent, savedAssistant.model,
+                savedAssistant.consentBaseUrl, savedAssistant.summaryConsent)
         }
     }
 
@@ -131,7 +191,7 @@ class AssistantSessionTest {
             assertNotNull(error)
             assertTrue(error!!.contains("开启账本助手"))
         } finally {
-            assistant.save(saved.enabled, saved.chatConsent, saved.model, saved.consentBaseUrl)
+            assistant.save(saved.enabled, saved.chatConsent, saved.model, saved.consentBaseUrl, saved.summaryConsent)
         }
     }
 }

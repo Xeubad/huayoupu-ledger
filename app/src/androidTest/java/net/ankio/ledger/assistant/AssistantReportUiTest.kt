@@ -49,7 +49,7 @@ class AssistantReportUiTest {
             val at = date.atTime(1, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
             val record = LedgerRecord(
                 capture = Capture(Source.MANUAL, "report-ui-test", "", at),
-                bill = ParsedBill(amount, Direction.EXPENSE, merchant, category, at, null, true, "", true),
+                bill = ParsedBill(amount, Direction.EXPENSE, merchant, category, at, null, true, "备注测试原文", true),
                 state = RecordState.POSTED,
                 tags = listOf(tag),
             )
@@ -60,7 +60,7 @@ class AssistantReportUiTest {
             // 账单节点先于弹层动画就绪，等变形结束再抓屏才能看到完整内容。
             web.await("document.getElementById('sheet').open === $sheetOpen && " +
                 "!document.querySelector('#sheet.fluid-pending, #sheet.fluid-active') && " +
-                "!document.querySelector('.asst-turn')?.getAnimations().some(a => a.playState === 'running')")
+                "!document.querySelector('.asst-turn:last-child')?.getAnimations().some(a => a.playState === 'running')")
             web.run("window.reportPainted=false;requestAnimationFrame(()=>requestAnimationFrame(()=>window.reportPainted=true))")
             web.await("window.reportPainted")
             // uiAutomation.takeScreenshot 会漏掉 WebView 的独立合成层（弹层标题整块缺失），
@@ -83,17 +83,21 @@ class AssistantReportUiTest {
             assistant.transport = object : AssistantTransport {
                 override suspend fun complete(url: String, apiKey: String, body: JSONObject): JSONObject {
                     requests += JSONObject(body.toString())
-                    val message = if (requests.size == 1) JSONObject().put("tool_calls", JSONArray().put(
-                        JSONObject().put("id", "report-test").put("function", JSONObject()
-                            .put("name", "ledger_compare").put("arguments", toolArgs)),
-                    )) else JSONObject().put("content", "模型占位文字")
+                    val message = when (requests.size) {
+                        1 -> JSONObject().put("tool_calls", JSONArray().put(
+                            JSONObject().put("id", "report-test").put("function", JSONObject()
+                                .put("name", "ledger_compare").put("arguments", toolArgs)),
+                        ))
+                        2 -> JSONObject().put("content", "本月支出高于近三个月月均，值得留意。\n[[cards:report]]")
+                        else -> JSONObject().put("content", "本月账目已核对，暂不生成图表。")
+                    }
                     return JSONObject().put("choices", JSONArray().put(JSONObject().put("message", message)))
                 }
             }
             val url = "https://assistant.example.invalid/v1"
             vision.save(false, false, "custom", url, "vision-test", 0,
                 if (wroteSyntheticKey) "synthetic-test-key" else null)
-            assistant.settings.save(true, true, "assistant-test", url)
+            assistant.settings.save(true, true, "assistant-test", url, summaryConsent = true)
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val web = WebUiProbe(scenario)
                 web.await("window.LedgerUI && document.readyState === 'complete' && document.querySelector('#month h1')", 45_000)
@@ -102,6 +106,11 @@ class AssistantReportUiTest {
                 // 走用户的输入和发送入口，让报告经过正常的保存与轮询链路。
                 web.run("document.getElementById('asst-question').value='这个月花多了吗';document.getElementById('asst-send').click()")
                 web.await("document.querySelector('.asst-report') && !document.getElementById('asst-question').disabled", 20_000)
+                val logText = web.text("document.getElementById('asst-log').textContent")
+                assertTrue(logText, logText.contains("本月支出高于近三个月月均，值得留意。"))
+                assertFalse(logText, logText.contains("[[cards:"))
+                val answerOrder = web.value("(() => { const turn=document.querySelector('.asst-turn:last-child'); const answer=turn.querySelector('.asst-answer'); const note=answer.querySelector('.asst-note'); const report=answer.querySelector('.asst-report'); return Boolean(note && report && (note.compareDocumentPosition(report) & Node.DOCUMENT_POSITION_FOLLOWING)) })()")
+                assertEquals("说明顺序状态：$answerOrder", "true", answerOrder)
                 assertEquals("¥710.00", web.text("document.querySelector('.asst-report-total strong').textContent"))
                 assertFalse(web.text("document.querySelector('.asst-report').textContent").contains("超预算"))
                 assertEquals("3", web.value("document.querySelectorAll('.asst-report-row').length"))
@@ -132,8 +141,28 @@ class AssistantReportUiTest {
                 web.run("""document.querySelector('#sheet .sheet-heading button[aria-label="关闭"]').click()""")
                 web.await("!document.getElementById('sheet').open")
                 assertEquals(2, requests.size)
-                assertFalse(requests.last().toString().contains("合成餐厅"))
-                assertFalse(requests.last().toString().contains("48500"))
+                // 具名标签是模型传给工具的筛选参数，不作为数据泄露断言；只检查工具结果中的账单字段。
+                val toolPayloads = requests.flatMap { request ->
+                    val messages = request.getJSONArray("messages")
+                    (0 until messages.length()).mapNotNull { messages.optJSONObject(it) }
+                        .filter { it.optString("role") == "tool" }
+                        .map { it.optString("content") }
+                }.joinToString("\\n")
+                assertTrue("工具结果载荷应包含数字摘要", toolPayloads.isNotBlank())
+                listOf("餐饮/外卖", "购物", "交通", "合成餐厅", "合成历史账单", "后补合成账单", "备注测试原文").forEach {
+                    assertFalse("工具结果出站载荷泄露 $it", toolPayloads.contains(it))
+                }
+                assertTrue("工具结果载荷包含 summary kind", toolPayloads.contains("\"kind\":\"report\""))
+                assertTrue("匿名报告汇总字段可出站", toolPayloads.contains("\"current\":71000"))
+
+                // 未带选卡标记的最终回答仍显示文字，但不应继承上一轮的报告卡。
+                web.run("document.getElementById('asst-question').value='补充说明';document.getElementById('asst-send').click()")
+                web.await("document.querySelectorAll('.asst-turn').length===2 && " +
+                    "!document.getElementById('asst-question').disabled && " +
+                    "document.getElementById('asst-log').textContent.includes('本月账目已核对，暂不生成图表。')", 20_000)
+                assertEquals("0", web.value("document.querySelectorAll('.asst-turn:last-child .asst-report').length"))
+                assertFalse(web.text("document.getElementById('asst-log').textContent").contains("[[cards:"))
+                shot(web, "assistant-report-text")
 
                 // 让下一轮停在传输层，确认点击停止会取消请求并保留刚完成的报告。
                 val entered = CountDownLatch(1)
@@ -165,7 +194,7 @@ class AssistantReportUiTest {
                 priorVision.model, priorVision.retries, null)
             if (wroteSyntheticKey) vision.clearApiKey()
             assistant.settings.save(priorAssistant.enabled, priorAssistant.chatConsent, priorAssistant.model,
-                priorAssistant.consentBaseUrl)
+                priorAssistant.consentBaseUrl, summaryConsent = priorAssistant.summaryConsent)
             app.changed()
         }
     }
@@ -204,19 +233,21 @@ class AssistantReportUiTest {
             // 前三个月合计 4 分，本期 1 分：月均 1.33 分，差额取整为 0，但实际下降 25%。
             for ((offset, amount) in listOf(3L to 1L, 2L to 1L, 1L to 2L)) seed(month.minusMonths(offset).plusDays(1), amount)
             seed(month, 1)
+            val requests = mutableListOf<JSONObject>()
             assistant.transport = object : AssistantTransport {
                 override suspend fun complete(url: String, apiKey: String, body: JSONObject): JSONObject {
-                    val message = JSONObject().put("tool_calls", JSONArray().put(
+                    requests += JSONObject(body.toString())
+                    val message = if (requests.size == 1) JSONObject().put("tool_calls", JSONArray().put(
                         JSONObject().put("id", "sub-cent").put("function", JSONObject()
                             .put("name", "ledger_compare").put("arguments", toolArgs)),
-                    ))
+                    )) else JSONObject().put("content", "本月支出较近三个月月均减少。\n[[cards:report]]")
                     return JSONObject().put("choices", JSONArray().put(JSONObject().put("message", message)))
                 }
             }
             val url = "https://assistant.example.invalid/v1"
             vision.save(false, false, "custom", url, "vision-test", 0,
                 if (wroteSyntheticKey) "synthetic-test-key" else null)
-            assistant.settings.save(true, true, "assistant-test", url)
+            assistant.settings.save(true, true, "assistant-test", url, summaryConsent = true)
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val web = WebUiProbe(scenario)
                 web.await("window.LedgerUI && document.readyState === 'complete' && document.querySelector('#month h1')", 45_000)
@@ -228,6 +259,7 @@ class AssistantReportUiTest {
                 assertTrue(compare, compare.contains("减少"))
                 assertFalse(compare, compare.contains("持平"))
                 assertTrue(compare, compare.contains("25.0%"))
+                assertEquals("两次模型请求后结束，不能重复消耗工具调用：${requests.size}", 2, requests.size)
             }
         } finally {
             assistant.cancel()
@@ -238,7 +270,7 @@ class AssistantReportUiTest {
                 priorVision.model, priorVision.retries, null)
             if (wroteSyntheticKey) vision.clearApiKey()
             assistant.settings.save(priorAssistant.enabled, priorAssistant.chatConsent, priorAssistant.model,
-                priorAssistant.consentBaseUrl)
+                priorAssistant.consentBaseUrl, summaryConsent = priorAssistant.summaryConsent)
             app.changed()
         }
     }

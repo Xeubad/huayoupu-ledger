@@ -38,10 +38,12 @@ class AssistantController(private val app: LedgerApp) {
         if (text.length > MAX_QUESTION) return "问题过长"
         if (isRunning) return "正在查询，请稍候"
         val shared = app.visionSettings
-        if (!settings.allows(shared)) return "请先在设置中开启账本助手并同意发送对话"
-        val config = settings.config()
-        val service = shared.config()
-        val apiKey = shared.apiKey() ?: return "API Key 无法读取，请重新填写"
+        // 校验和发送使用同一份目的地快照，设置页并发变更时不会把旧授权用于新地址。
+        val (config, service, apiKey) = synchronized(shared) {
+            Triple(settings.config(), shared.config(), shared.apiKey())
+        }
+        if (!settings.allows(config, service.baseUrl, apiKey)) return "请先在设置中开启账本助手并同意发送对话与统计汇总"
+        if (apiKey == null) return "API Key 无法读取，请重新填写"
         val session = sessions.load(sessionId) ?: return "会话不存在"
         val index = sessions.startTurn(sessionId, text)
         if (index < 0) return "会话不存在"
@@ -49,15 +51,10 @@ class AssistantController(private val app: LedgerApp) {
         // 追问继承：取最近一轮已完成查询的条件，条件只在本地使用。
         val previous = lastCarry(session)
         val history = history(session)
-        // 模型可能连着查好几个工具；同类卡片只留最后一张，并限制总数，避免一次回答堆满屏幕。
-        val collected = mutableListOf<JSONObject>()
-        // 本轮用于作答的查询条件，独立于卡片保存：明细不出卡时追问仍能继承。
+        val collected = JSONArray()
+        // 本轮用于作答的查询条件独立于展示，未选卡也能继续追问。
         var carry: JSONObject? = null
-        // 条件有多个匹配时记下候选，页面据此渲染澄清卡。
         var choice: JSONObject? = null
-        // 增量文本累积在内存里，按固定间隔落盘，避免每个字都重写整份会话。
-        val streamed = StringBuilder()
-        var lastWrite = 0L
         runningSession = sessionId
         job = app.scope.launch {
             val result = try {
@@ -69,24 +66,7 @@ class AssistantController(private val app: LedgerApp) {
                     history = history,
                     previous = previous,
                     selection = selection,
-                    onCard = { card ->
-                        val key = card.optString("kind") + ":" + card.optString("groupBy", "")
-                        collected.removeAll { it.optString("kind") + ":" + it.optString("groupBy", "") == key }
-                        collected += card
-                        if (collected.size > MAX_CARDS) collected.removeAt(0)
-                        // 卡片的数字本地就能算出来，不必等解释文本写完再显示。
-                        sessions.cardsTurn(sessionId, index, JSONArray(collected.toList()))
-                        app.changed()
-                    },
-                    onText = { delta ->
-                        streamed.append(delta)
-                        val now = android.os.SystemClock.elapsedRealtime()
-                        if (now - lastWrite >= STREAM_WRITE_MS) {
-                            lastWrite = now
-                            sessions.streamTurn(sessionId, index, streamed.toString())
-                            app.changed()
-                        }
-                    },
+                    onCard = { collected.put(it) },
                     onCarry = { latest -> carry = latest },
                     onChoice = { latest -> choice = latest },
                 )
@@ -108,7 +88,7 @@ class AssistantController(private val app: LedgerApp) {
                 .put("question", text)
                 .put("state", state)
                 .put("status", result.status)
-                .put("cards", JSONArray(collected.toList()))
+                .put("cards", collected)
                 // 追问条件跟着轮次保存，明细不出卡时也能继承。
                 .put("carry", carry ?: JSONObject.NULL)
                 // 澄清候选跟着轮次保存，页面刷新后仍能点选。
@@ -205,9 +185,5 @@ class AssistantController(private val app: LedgerApp) {
 
     private companion object {
         const val MAX_QUESTION = 500
-        // 一轮最多展示两张卡：通常对应「总览 + 明细维度」，再多就变成报表。
-        const val MAX_CARDS = 2
-        // 约 4 次/秒，页面轮询周期比它稍长，肉眼看到的是连续添字。
-        const val STREAM_WRITE_MS = 250L
     }
 }

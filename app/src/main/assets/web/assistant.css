@@ -30,8 +30,9 @@
 .asst-field input[type=text],.asst-field input:not([type]){padding:10px 12px;border-radius:9px;
   border:1px solid #e0e3e8;background:#fff;font-size:14px;color:#15181d}
 .asst-field input:focus{outline:none;border-color:#16866c;box-shadow:0 0 0 3px #16866c1a}
-.asst-field input[type=checkbox]{width:17px;height:17px;margin-right:9px;vertical-align:-3px;accent-color:#16866c}
-.asst-field:has(input[type=checkbox]){flex-direction:row;align-items:center;font-size:14px;color:#15181d}
+.asst-address{margin:0;overflow-wrap:anywhere}
+.asst-field input[type=checkbox]{flex:none;width:17px;height:17px;margin-right:9px;vertical-align:-3px;accent-color:#16866c}
+.asst-field:has(input[type=checkbox]){min-height:48px;flex-direction:row;align-items:center;font-size:14px;color:#15181d}
 .asst-actions{display:flex;flex-wrap:wrap;gap:8px;padding-top:2px}
 .asst-actions button{padding:9px 13px;border-radius:9px;border:1px solid #e0e3e8;background:#fff;
   color:#39404c;font-size:13px;font-weight:500}

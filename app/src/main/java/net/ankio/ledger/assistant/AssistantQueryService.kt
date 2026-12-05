@@ -483,7 +483,10 @@ class AssistantQueryService(
             known += CategoryCatalog.builtInNames(dir)
             known += CategoryCatalog.topLevelNames(dir)
         }
-        store.customCategories().forEach { known += it.name }
+        // 自定义子类与账单一样按完整路径匹配；裸名称只在下方唯一命中时解析。
+        store.customCategories().filter { it.direction.name in directions }.forEach {
+            known += if (it.parent == null) it.name else "${it.parent}/${it.name}"
+        }
         // 改名后的显示名同样可作为查询词，匹配回原路径。
         store.categoryRenames().forEach { known += it.name }
         val matched = known.firstOrNull { it == name }

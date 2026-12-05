@@ -22,8 +22,6 @@ class AssistantModel(
     private val apiKey: String,
     private val model: String,
     private val declarations: List<FunctionDeclaration>,
-    /** 文本增量回调；上游不支持流式时不会触发。 */
-    private val onDelta: ((String) -> Unit)? = null,
 ) : Model {
     override val name: String get() = model
 
@@ -31,8 +29,6 @@ class AssistantModel(
         val url = baseUrl.trimEnd('/') + "/chat/completions"
         val body = AssistantOutbound.request(model, request, declarations, stream)
         AssistantOutbound.validate(body)
-        // 工具调用后由手机展示答案，避免模型在看不到结果时猜测金额或商户。
-        val afterTool = request.contents.any { content -> content.parts.any { it.functionResponse != null } }
         if (!stream) {
             emit(AssistantOutbound.response(transport.complete(url, apiKey, body)))
             return@flow
@@ -46,10 +42,8 @@ class AssistantModel(
             chunk.optJSONObject("error")?.let {
                 throw AssistantServiceException(it.optString("message").ifBlank { "模型服务返回错误" })
             }
-            AssistantOutbound.textDelta(chunk).takeIf { it.isNotEmpty() }?.let {
-                text.append(it)
-                if (!afterTool) onDelta?.invoke(it)
-            }
+            // 等整条响应结束再决定是否展示文本：后续分片可能还有工具调用或选卡标记。
+            text.append(AssistantOutbound.textDelta(chunk))
             AssistantOutbound.accumulate(chunk, calls)
         }
         val finalCalls = calls.toSortedMap().values.map { it.toCall() }
@@ -63,7 +57,7 @@ class AssistantModel(
     }
 }
 
-/** 只读查账工具：结果和候选交给本机，ADK 只拿到受控状态。 */
+/** 只读查账工具：本机保留完整结果，ADK 只拿到受控状态与统计汇总。 */
 class LedgerTool(
     private val declaration: FunctionDeclaration,
     private val service: AssistantQueryService,
@@ -95,7 +89,7 @@ class LedgerTool(
                 .put("candidates", result.optJSONArray("candidates") ?: org.json.JSONArray()))
         }
         onResult(declaration.name, result)
-        return mapOf("status" to result.getString("status"))
+        return AssistantOutbound.toolPayload(declaration.name, result.getString("status"), result.optJSONObject("card"))
     }
 }
 
@@ -190,10 +184,12 @@ object AssistantPrompt {
         你是花有谱记账应用的查账助手，只能调用只读工具，不能新增、修改或删除账单。
         金额、笔数、结余用 ledger_summary，分类或商户排行用 ledger_breakdown，时期对比用 ledger_compare，走势用 ledger_trend。
         「这个月花多了吗」「本月支出分析」使用 ledger_compare，period=this_month、baseline=recent_three_months；明确要求和上月或指定日期比较时不要传 baseline。
-        吃了什么、买了什么、最近几笔或逐笔明细用 ledger_list。外卖、咖啡属于餐饮，打车、地铁属于交通。
+        吃了什么、买了什么、最近几笔或逐笔明细用 ledger_list，明细由手机作答。问某个二级分类的金额时保留该分类（如「咖啡」传 餐饮/咖啡、「外卖」传 外卖），不能把父分类总额当成子分类金额。
         今天、上周等使用 period，最近 7 天用 days=7，近半年用 months=6，自定义日期使用 from/through，年份可省略。
         「不算退款」「除了交通」将排除词放入 exclude。追问只传用户新指定的条件，换新话题传 reset=true。
-        可以在同一次响应中调用多个必要工具。工具只返回状态，账单、金额和候选由应用本地展示。收到结果后结束查询，不重复调用、不猜测结果。
+        一次可调用多个必要工具。查询成功后根据 summary 的真实数字直接用简短中文回答，不重复查同一结果。金额单位为分，回答换算为元；metric=count 时用笔数，ratio=0.25 表示 25%。compare 未指定方向时为支出；report 的 base 是前三个月同期月均，缺少 base 时历史不足，不能判断增减。
+        分组行没有名称，不要猜测商户或分类。没有统计值、逐笔明细、未匹配或需要澄清时，不编造答案，交给手机处理。
+        需要图表辅助说明时，在最终中文答案的最后一行写 [[cards:trend]] 这种展示标记。只选本轮返回的 summary.kind（summary、breakdown、compare、report、trend），可用逗号选最多两种。简单金额或笔数通常只用文字，写 [[cards:none]] 或省略标记。卡片由手机渲染，不输出图表代码或自编数据。
         无需查账时用简短中文回答，不输出工具调用格式的文本。
     """
 }
