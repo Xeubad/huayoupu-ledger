@@ -344,26 +344,102 @@ const AssistantScreen = (() => {
     </div>`;
   }
 
-  /** 只处理模型常用的少量语法：粗体、行内代码、无序列表和分段。先转义再替换，避免 HTML 注入。 */
+  /** 只生成固定的排版标签；先转义全文，模型给的 HTML 和链接均按文本展示。 */
   function renderMarkdown(text) {
-    const inline = (line) => line
-      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-      .replace(/`([^`]+)`/g, '<code>$1</code>');
+    // 同一遍识别行内语法，防止代码里的星号再次被当成强调标记。
+    const inline = (line) => line.replace(
+      /(`+)(.+?)\1|\*\*(.+?)\*\*|__(.+?)__|~~(.+?)~~|\*([^*]+)\*/g,
+      (match, ticks, code, bold, underlineBold, strike, italic) => {
+        if (ticks) return `<code>${code}</code>`;
+        if (bold || underlineBold) return `<strong>${bold || underlineBold}</strong>`;
+        if (strike) return `<del>${strike}</del>`;
+        return `<em>${italic}</em>`;
+      }
+    );
+    const lines = escapeHtml(text || '').replace(/\r\n?/g, '\n').split('\n');
     const out = [];
-    let listOpen = false;
-    const closeList = () => { if (listOpen) { out.push('</ul>'); listOpen = false; } };
-    for (const raw of escapeHtml(text || '').split(/\r?\n/)) {
-      const item = raw.match(/^\s*[-*]\s+(.*)$/);
-      if (item) {
-        if (!listOpen) { out.push('<ul>'); listOpen = true; }
-        out.push(`<li>${inline(item[1])}</li>`);
+    const paragraph = [];
+    const lists = [];
+    const closeParagraph = () => {
+      if (paragraph.length) out.push(`<p>${paragraph.splice(0).map(inline).join('<br>')}</p>`);
+    };
+    const closeList = () => out.push(`</li></${lists.pop().tag}>`);
+    const closeLists = () => { while (lists.length) closeList(); };
+    let fence = null;
+    let code = [];
+    const closeCode = () => {
+      out.push(`<pre><code>${code.join('\n')}</code></pre>`);
+      code = [];
+      fence = null;
+    };
+    for (const raw of lines) {
+      // 未闭合的代码围栏也即时展示已到达的文本，下一次流式渲染会自然补齐。
+      if (fence) {
+        const end = raw.match(/^ {0,3}(`{3,}|~{3,})\s*$/);
+        if (end && end[1][0] === fence[0] && end[1].length >= fence.length) closeCode();
+        else code.push(raw);
         continue;
       }
-      closeList();
-      // 空行只用来分段，不生成空段落。
-      if (raw.trim()) out.push(`<p>${inline(raw.trim())}</p>`);
+      const start = raw.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+      if (start) {
+        closeParagraph();
+        closeLists();
+        fence = start[1];
+        continue;
+      }
+      if (!raw.trim()) {
+        closeParagraph();
+        // 列表项之间的空行不拆散编号，后续块出现时再关闭列表。
+        continue;
+      }
+      const item = raw.match(/^(\s*)(?:([-+*])|([0-9]{1,9})[.)])\s+(.*)$/);
+      if (item) {
+        closeParagraph();
+        const indent = item[1].replace(/\t/g, '    ').length;
+        const tag = item[2] ? 'ul' : 'ol';
+        while (lists.length && indent < lists[lists.length - 1].indent) closeList();
+        let parent = lists[lists.length - 1];
+        if (parent && indent === parent.indent && tag !== parent.tag) {
+          closeList();
+          parent = lists[lists.length - 1];
+        }
+        if (!parent || indent > parent.indent) {
+          // 起始编号只来自数字匹配，正文始终不进入 HTML 属性。
+          const number = tag === 'ol' ? ` start="${Number(item[3])}"` : '';
+          out.push(`<${tag}${number}>`);
+          lists.push({ tag, indent });
+        } else out.push('</li>');
+        out.push(`<li>${inline(item[4])}`);
+        continue;
+      }
+      // 缩进续行属于当前列表项，避免模型把一条说明折行后拆成独立段落。
+      if (lists.length && raw.match(/^\s*/)[0].length > lists[lists.length - 1].indent) {
+        out.push(`<br>${inline(raw.trim())}`);
+        continue;
+      }
+      closeLists();
+      const heading = raw.match(/^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
+      if (heading) {
+        closeParagraph();
+        const level = heading[1].length;
+        out.push(`<h${level}>${inline(heading[2])}</h${level}>`);
+      } else if (/^ {0,3}(?:-\s*){3,}$|^ {0,3}(?:\*\s*){3,}$|^ {0,3}(?:_\s*){3,}$/.test(raw)) {
+        closeParagraph();
+        out.push('<hr>');
+      } else if (/^ {0,3}&gt;(?:\s|$)/.test(raw)) {
+        closeParagraph();
+        const quote = inline(raw.replace(/^ {0,3}&gt;\s?/, ''));
+        // 连续引用合为一个块，保留各行之间的换行。
+        if (out[out.length - 1]?.endsWith('</p></blockquote>')) {
+          out[out.length - 1] = out[out.length - 1].replace(/<\/p><\/blockquote>$/, `<br>${quote}</p></blockquote>`);
+        } else out.push(`<blockquote><p>${quote}</p></blockquote>`);
+      } else {
+        paragraph.push(raw.trim());
+      }
     }
-    closeList();
+    if (fence) closeCode();
+    closeParagraph();
+    closeLists();
     return out.join('');
   }
 

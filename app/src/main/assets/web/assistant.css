@@ -93,13 +93,34 @@
 .asst-note.is-error{color:#a34a3a}
 /* 诊断码只给排查用，压到最小号灰色，不干扰主提示。 */
 .asst-diag{margin:-4px 0 0;font-size:11px;color:#a6acb6;letter-spacing:.2px}
-/* 解释可能带粗体和短列表，行距和字号沿用说明文字，只补块级间距。 */
-.asst-md p{margin:0 0 6px}
-.asst-md p:last-child{margin-bottom:0}
-.asst-md ul{margin:0 0 6px;padding-left:18px}
-.asst-md li{margin:2px 0}
-.asst-md strong{font-weight:600;color:#15181d}
-.asst-md code{padding:1px 4px;border-radius:4px;background:#eceef1;font-size:.95em}
+/* 回复按正文阅读排版；长网址和代码只能在正文自身换行或滚动，不能撑宽聊天列。 */
+.asst-md{min-width:0;max-width:100%;color:#39404c;line-height:1.8;overflow-wrap:anywhere}
+.asst-md p{margin:0 0 10px}
+.asst-md h1,.asst-md h2,.asst-md h3,.asst-md h4,.asst-md h5,.asst-md h6{
+  margin:20px 0 9px;color:#15181d;font-weight:650;line-height:1.45;letter-spacing:0}
+.asst-md h1{font-size:20px}
+.asst-md h2{font-size:18px}
+.asst-md h3{font-size:16px}
+.asst-md h4,.asst-md h5,.asst-md h6{font-size:14.5px}
+.asst-md ul,.asst-md ol{margin:0 0 12px;padding-left:24px}
+.asst-md li{margin:5px 0;padding-left:3px}
+.asst-md li::marker{color:#758078;font-variant-numeric:tabular-nums}
+.asst-md li ul,.asst-md li ol{margin:5px 0 0;padding-left:21px}
+.asst-md strong{font-weight:650;color:#15181d}
+.asst-md em{font-style:italic}
+.asst-md del{color:#7b8490}
+.asst-md blockquote{margin:12px 0;padding:8px 12px;border-left:3px solid #b9d9cf;
+  background:#f4f8f6;border-radius:0 8px 8px 0;color:#60736b}
+.asst-md blockquote p{margin:0}
+.asst-md code{padding:2px 5px;border:1px solid #e6eae8;border-radius:5px;background:#f2f5f3;
+  color:#27624f;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.88em}
+.asst-md pre{max-width:100%;margin:12px 0;padding:12px 14px;overflow-x:auto;
+  border:1px solid #e6eae8;border-radius:10px;background:#f6f8f7;line-height:1.65;tab-size:2}
+.asst-md pre code{display:block;width:max-content;min-width:100%;padding:0;border:0;border-radius:0;
+  background:transparent;color:#394b43;font-size:12.5px;white-space:pre;overflow-wrap:normal}
+.asst-md hr{height:0;margin:18px 0;border:0;border-top:1px solid #e6eae8}
+.asst-md>:first-child{margin-top:0}
+.asst-md>:last-child{margin-bottom:0}
 /* 流式输出时在末尾留一根细光标，让「还在写」这件事可见。 */
 .asst-md.is-streaming::after{content:'';display:inline-block;width:2px;height:1em;margin-left:2px;
   vertical-align:-2px;background:#16866c;animation:asst-caret 1s steps(2) infinite}
