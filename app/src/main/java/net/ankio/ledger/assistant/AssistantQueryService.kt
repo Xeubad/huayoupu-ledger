@@ -491,7 +491,13 @@ class AssistantQueryService(
         store.categoryRenames().forEach { known += it.name }
         val matched = known.firstOrNull { it == name }
             ?: known.filter { it.substringAfterLast('/') == name }.singleOrNull()
-            ?: throw IllegalArgumentException("没有找到分类「$name」")
+            // 未命中时把内置一级分类回给模型，它才能换成真实存在的条件重试；
+            // 只列固定内置名，不带自定义分类或账本记录。
+            ?: throw IllegalArgumentException(
+                "没有找到分类「$name」；可用一级分类：" +
+                    directions.flatMap { CategoryCatalog.topLevelNames(net.ankio.ledger.core.Direction.valueOf(it)) }
+                        .distinct().joinToString("、"),
+            )
         return matched
     }
 

@@ -274,4 +274,95 @@ class AssistantReportUiTest {
             app.changed()
         }
     }
+
+    /** 账单较多时回答按金额归纳商户，而不是罗列全部流水；截图供人工确认。 */
+    @Test
+    fun listAnswerSummarizesMerchantsWhenManyRows() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val app = instrumentation.targetContext.applicationContext as LedgerApp
+        val assistant = app.assistant
+        val vision = app.visionSettings
+        val priorVision = vision.config()
+        val priorAssistant = assistant.settings.config()
+        val priorTransport = assistant.transport
+        val wroteSyntheticKey = !priorVision.hasApiKey
+        val ids = mutableListOf<Long>()
+        val sessionId = assistant.sessions.create().getString("id")
+        val month = LocalDate.now().withDayOfMonth(1)
+        val tag = "归纳验收${System.nanoTime().toString().takeLast(8)}"
+
+        fun seed(amount: Long, merchant: String) {
+            val at = month.plusDays(2).atTime(1, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            ids += app.store.saveEdited(
+                LedgerRecord(
+                    capture = Capture(Source.MANUAL, "report-ui-test", "", at),
+                    bill = ParsedBill(amount, Direction.EXPENSE, merchant, "餐饮", at, null, true, "", true),
+                    state = RecordState.POSTED,
+                    tags = listOf(tag),
+                )
+            ).id
+        }
+        fun shot(web: WebUiProbe, name: String) {
+            // 该用例专用于人工确认归纳效果，每次运行都留一张图。
+            web.run("window.reportPainted=false;requestAnimationFrame(()=>requestAnimationFrame(()=>window.reportPainted=true))")
+            web.await("window.reportPainted")
+            // 以 shell 身份直接写 /sdcard，宿主机 adb pull 才能取到；应用私有目录对 adb 不可见。
+            InstrumentationRegistry.getInstrumentation().uiAutomation
+                .executeShellCommand("screencap -p /sdcard/$name.png").close()
+        }
+
+        try {
+            // 金额从 10 元递增到 100 元，归纳结果应按金额从高到低排列。
+            listOf("合成面馆", "合成烧烤", "合成火锅", "合成奶茶", "合成咖啡",
+                "合成甜品", "合成水果", "合成早餐", "合成晚饭", "合成夜宵")
+                .forEachIndexed { i, merchant -> seed(1000L * (i + 1), merchant) }
+            val toolArgs = JSONObject().put("period", "this_month").put("tags", JSONArray().put(tag)).toString()
+            // 第一次返回工具调用，第二次给文字收尾；一直返回工具调用会打到次数上限。
+            var calls = 0
+            assistant.transport = object : AssistantTransport {
+                override suspend fun complete(url: String, apiKey: String, body: JSONObject): JSONObject {
+                    val message = if (calls++ == 0) {
+                        JSONObject().put("tool_calls", JSONArray().put(
+                            JSONObject().put("id", "summary-test").put("function", JSONObject()
+                                .put("name", "ledger_list").put("arguments", toolArgs)),
+                        ))
+                    } else {
+                        JSONObject().put("content", "查到了")
+                    }
+                    return JSONObject().put("choices", JSONArray().put(JSONObject().put("message", message)))
+                }
+            }
+            val url = "https://assistant.example.invalid/v1"
+            vision.save(false, false, "custom", url, "vision-test", 0,
+                if (wroteSyntheticKey) "synthetic-test-key" else null)
+            assistant.settings.save(true, true, "assistant-test", url, summaryConsent = true)
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                val web = WebUiProbe(scenario)
+                web.await("window.LedgerUI && document.readyState === 'complete' && document.querySelector('#month h1')", 45_000)
+                web.run("go('assistant')")
+                web.await("!document.getElementById('asst-question').disabled")
+                web.run("document.getElementById('asst-question').value='这个月我吃了什么';document.getElementById('asst-send').click()")
+                web.await("document.getElementById('asst-log').textContent.includes('主要花在') && " +
+                    "!document.getElementById('asst-question').disabled", 20_000)
+                val text = web.text("document.getElementById('asst-log').textContent")
+                assertTrue(text, text.contains("共查到 10 笔账单"))
+                assertTrue(text, text.contains("合计 550.00 元"))
+                // 金额最高的三家必须排在最前，不能按流水顺序列举。
+                val top = text.substringAfter("主要花在：")
+                assertTrue("top=$top", top.startsWith("合成夜宵(100.00元)"))
+                shot(web, "assistant-summary")
+            }
+        } finally {
+            assistant.cancel()
+            assistant.transport = priorTransport
+            assistant.sessions.delete(sessionId)
+            ids.forEach(app.store::delete)
+            vision.save(priorVision.enabled, priorVision.consent, priorVision.provider, priorVision.baseUrl,
+                priorVision.model, priorVision.retries, null)
+            if (wroteSyntheticKey) vision.clearApiKey()
+            assistant.settings.save(priorAssistant.enabled, priorAssistant.chatConsent, priorAssistant.model,
+                priorAssistant.consentBaseUrl, summaryConsent = priorAssistant.summaryConsent)
+            app.changed()
+        }
+    }
 }

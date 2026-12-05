@@ -85,15 +85,23 @@ object AssistantOutbound {
     /** 每个工具调用单独回一条 tool 消息；出站前重建载荷，不直接序列化 ADK 的响应。 */
     private fun toolMessage(result: com.google.adk.kt.types.FunctionResponse): JSONObject {
         val card = (result.response["summary"] as? Map<*, *>)?.let { JSONObject(it) }
-        val payload = toolPayload(result.name, result.response["status"] as? String, card)
+        val payload = toolPayload(
+            result.name, result.response["status"] as? String, card,
+            result.response["message"] as? String,
+        )
         return JSONObject().put("role", "tool").put("tool_call_id", result.id ?: result.name)
             .put("content", JSONObject(payload).toString())
     }
 
     /** 仅允许各工具对应的统计字段。分组按原顺序匿名发送，名称及筛选条件留在手机。 */
-    internal fun toolPayload(tool: String, status: String?, card: JSONObject?): Map<String, Any> {
+    internal fun toolPayload(tool: String, status: String?, card: JSONObject?, message: String? = null): Map<String, Any> {
         val safeStatus = status?.takeIf { it in toolStatuses } ?: "unavailable"
         val payload = mutableMapOf<String, Any>("status" to safeStatus)
+        // 条件无效或未命中时把本机提示回给模型，模型才知道该改哪个参数；提示只含用户输入词
+        // 和内置分类名，不含账本记录。澄清候选含真实商户，仍只回状态。
+        if (safeStatus in setOf("invalid_filter", "no_match", "unavailable")) {
+            message?.trim()?.takeIf { it.isNotEmpty() }?.let { payload["message"] = it.take(200) }
+        }
         if (safeStatus != "ok" || card == null) return payload
         val kind = card.opt("kind") as? String ?: return payload
         val expected = when (tool) {

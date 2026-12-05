@@ -128,6 +128,66 @@ class AssistantRuntimeTest {
         assertFalse(result.explanation.contains("私密备注"))
     }
 
+    /** 当查账明细条目较多时，本机应当自动归纳商户，而不是直接列举所有明细。 */
+    @Test
+    fun ledgerDetailsAreSummarizedWhenTooManyRows() = withStore { store ->
+        // 准备 10 笔不同商户的账单，强制触发归纳逻辑
+        val records = (1..10).map { i ->
+            row("2026-11-02", 1000L * i, "商户$i", category = "餐饮")
+        }
+        store.merge(records)
+
+        val transport = FakeTransport(listOf(
+            FakeTransport.toolCall("ledger_list", """{"from":"2026-11-01","through":"2026-11-30"}"""),
+            FakeTransport.text("请查看查询结果"),
+        ))
+
+        val result = runBlocking {
+            AssistantRuntime(AssistantQueryService(store, zone), transport).run(
+                baseUrl = "https://example.test/v1",
+                apiKey = "test-key",
+                model = "test-model",
+                question = "这个月我吃了什么", // 触发 isContentQuestion
+                onCard = {},
+            )
+        }
+
+        assertEquals("ok", result.status)
+        // 验证：结论必须包含归纳逻辑，而不是商户 1 到 10 的简单列表
+        // listAnswer 改良后会返回按金额排序的前 3 家商户
+        val explanation = result.explanation
+        assertTrue("结论未包含归纳提示: $explanation", explanation.contains("商户10") && explanation.contains("主要花在"))
+        assertTrue("结论应当包含数量提示: $explanation", explanation.contains("10 笔"))
+    }
+
+    /** 分类不存在时，本机把可用一级分类回给模型，模型才能换条件重试。 */
+    @Test
+    fun missingCategoryReturnsHintToModel() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 1000, "合成外卖", category = "餐饮")))
+        // 账本里没有「外卖」分类，模型照用户原话传了 category=外卖。
+        val transport = FakeTransport(listOf(
+            FakeTransport.toolCall("ledger_summary", """{"from":"2026-11-01","through":"2026-11-30","category":"外卖"}"""),
+            FakeTransport.text("账本里没有外卖分类，改查餐饮"),
+        ))
+        runBlocking {
+            AssistantRuntime(AssistantQueryService(store, zone), transport).run(
+                baseUrl = "https://example.test/v1", apiKey = "k", model = "m",
+                question = "这个月外卖花了多少", onCard = {},
+            )
+        }
+        val messages = transport.requests.last().getJSONArray("messages")
+        val toolContent = (0 until messages.length())
+            .map { messages.getJSONObject(it) }
+            .first { it.optString("role") == "tool" }
+            .getString("content")
+        val payload = JSONObject(toolContent)
+        assertEquals("invalid_filter", payload.getString("status"))
+        assertTrue("message=$toolContent", payload.getString("message").contains("可用一级分类"))
+        assertTrue("message=$toolContent", payload.getString("message").contains("餐饮"))
+        // 提示只带内置分类名，账本记录不能随错误出站。
+        assertFalse(toolContent.contains("合成外卖"))
+    }
+
     /** 内容类问题即使模型调了统计工具，也不向页面交卡片（实测模型会为归纳商户改调 breakdown）。 */
     @Test
     fun contentQuestionSuppressesCards() = withStore { store ->

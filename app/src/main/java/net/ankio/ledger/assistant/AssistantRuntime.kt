@@ -130,9 +130,38 @@ class AssistantRuntime(
         }
     }
 
-    /** 明细文字由本机按账单生成；不引用备注，也不把支付渠道当作商户。 */
+    /** 明细文字由本机按账单生成；当账单数量较多时进行归纳，否则列举。 */
     private fun listAnswer(card: JSONObject): String {
         val rows = card.getJSONArray("rows")
+        if (rows.length() == 0) return "没有找到相关账单。"
+
+        // 归纳逻辑：当账单笔数较多时，按金额分组统计
+        if (rows.length() > 5) {
+            val merchantMap = mutableMapOf<String, Long>()
+            var totalAmount = 0L
+            for (i in 0 until rows.length()) {
+                val row = rows.getJSONObject(i)
+                val merchant = row.optString("merchant").trim().let { if (it.isEmpty() || it in GENERIC_MERCHANTS) "其他" else it }
+                val amount = row.optLong("amount", 0L)
+                merchantMap[merchant] = merchantMap.getOrDefault(merchant, 0L) + amount
+                totalAmount += amount
+            }
+
+            val sortedMerchants = merchantMap.entries
+                .sortedByDescending { it.value }
+                .take(3)
+
+            return buildString {
+                append("共查到 ${rows.length()} 笔账单，合计 ${centsToText(totalAmount)} 元。\n")
+                append("主要花在：")
+                append(sortedMerchants.joinToString("、") { "${it.key}(${centsToText(it.value)}元)" })
+                append("。")
+                // 明细不出卡片，别让用户往下找；商户多时点明总数。
+                if (merchantMap.size > sortedMerchants.size) append("涉及 ${merchantMap.size} 个商户。")
+            }
+        }
+
+        // 少量账单：维持原有列举逻辑
         val seen = linkedSetOf<String>()
         var unknown = false
         for (i in 0 until rows.length()) {
@@ -145,6 +174,9 @@ class AssistantRuntime(
             add("账单未记录具体商品或菜品。")
         }.joinToString("\n")
     }
+
+    /** 分转元，仅用于明细归纳回显。 */
+    private fun centsToText(cents: Long): String = "%d.%02d".format(cents / 100, cents % 100)
 
     /**
      * 内容类问法：问「吃了什么、是不是吃了火锅」而不是金额、笔数、排行或对比。
