@@ -409,6 +409,7 @@ function showStatisticsDetails(title,range,direction,category,count,amount,loadP
  const groups=(direction?[direction]:['INCOME','EXPENSE']).map(direction=>({direction,rows:[],cursor:null,more:true,failed:false}));
  function load(group){
   try{
+   let currentTotal=null;
    if(native || loadPage){
     const {occurredAt=0,id=0}=group.cursor||{};
     const selected=JSON.stringify(category===null?[]:[category]);
@@ -418,6 +419,7 @@ function showStatisticsDetails(title,range,direction,category,count,amount,loadP
     if(!result.ok)throw Error();
     group.rows.push(...result.records);
     group.cursor=result.nextCursor;group.more=result.hasMore;
+    if(loadPage&&Number.isFinite(result.amount)&&Number.isFinite(result.count))currentTotal={amount:result.amount,count:result.count};
    }else{
     group.rows=statsRecords(range).filter(row=>(category===null||row.category===category||String(row.category).startsWith(category+'/'))&&row.direction===group.direction)
 
@@ -425,6 +427,7 @@ function showStatisticsDetails(title,range,direction,category,count,amount,loadP
     group.more=false;
    }
    group.failed=false;
+   if(currentTotal){count=currentTotal.count;amount=currentTotal.amount;}
   }catch(_){group.failed=true}
  }
  function render(top=0){

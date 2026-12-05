@@ -289,6 +289,7 @@ const AssistantScreen = (() => {
     const rows = card.rows || [];
     const headline = card.base == null ? '历史记录不足，暂无法比较同期变化'
       : `较前三个月同期月均${card.delta > 0 ? '增加' : card.delta < 0 ? '减少' : '持平'}`;
+    const basePeriods = (card.basePeriods || []).map((period) => `${period.from} 至 ${period.through}`).join('、');
     const signed = (value) => `${value > 0 ? '+' : ''}${money(value)}`;
     const tone = card.delta > 0 ? (income ? 'is-good' : 'is-bad')
       : card.delta < 0 ? (income ? 'is-bad' : 'is-good') : '';
@@ -303,6 +304,7 @@ const AssistantScreen = (() => {
       <div class="asst-report-compare"><span>${headline}</span>${card.base == null || card.delta === 0 ? '' :
         `<strong class="${tone}">${signed(card.delta)}${card.ratio == null ? '' : `（${(Math.abs(card.ratio) * 100).toFixed(1)}%）`}</strong>`}</div>
       ${card.base == null ? '' : `<div class="asst-report-meta">同期月均 ${money(card.base)} · 较上月同期 ${signed(card.previousDelta)}</div>`}
+      ${basePeriods ? `<div class="asst-report-meta">比较日期：${escapeHtml(basePeriods)}</div>` : ''}
       ${extraFilters.length ? `<div class="asst-report-meta">${escapeHtml(extraFilters.map((item) => `${item.label}：${item.value}`).join(' · '))}</div>` : ''}
       ${rows.length ? `<div class="asst-report-groups ${income ? 'is-income' : ''}">
         <h3>${name}增加最多的分类</h3>

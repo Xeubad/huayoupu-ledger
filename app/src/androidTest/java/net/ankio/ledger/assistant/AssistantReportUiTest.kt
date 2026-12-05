@@ -1,6 +1,5 @@
 package net.ankio.ledger.assistant
 
-import android.graphics.Bitmap
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -37,6 +36,7 @@ class AssistantReportUiTest {
         val priorVision = vision.config()
         val priorAssistant = assistant.settings.config()
         val priorTransport = assistant.transport
+        val wroteSyntheticKey = !priorVision.hasApiKey
         val ids = mutableListOf<Long>()
         val sessionId = assistant.sessions.create().getString("id")
         val month = LocalDate.now().withDayOfMonth(1)
@@ -63,12 +63,14 @@ class AssistantReportUiTest {
                 "!document.querySelector('.asst-turn')?.getAnimations().some(a => a.playState === 'running')")
             web.run("window.reportPainted=false;requestAnimationFrame(()=>requestAnimationFrame(()=>window.reportPainted=true))")
             web.await("window.reportPainted")
-            val bitmap = instrumentation.uiAutomation.takeScreenshot() ?: error("模拟器截图失败")
-            try {
-                app.openFileOutput("$name.png", 0).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            } finally {
-                bitmap.recycle()
-            }
+            // uiAutomation.takeScreenshot 会漏掉 WebView 的独立合成层（弹层标题整块缺失），
+            // 改走 SurfaceFlinger 的 screencap 取真实合成画面。
+            InstrumentationRegistry.getInstrumentation().uiAutomation
+                .executeShellCommand("screencap -p").use { pfd ->
+                    app.openFileOutput("$name.png", 0).use { out ->
+                        java.io.FileInputStream(pfd.fileDescriptor).copyTo(out)
+                    }
+                }
         }
 
         try {
@@ -90,7 +92,7 @@ class AssistantReportUiTest {
             }
             val url = "https://assistant.example.invalid/v1"
             vision.save(false, false, "custom", url, "vision-test", 0,
-                if (vision.apiKey() == null) "synthetic-test-key" else null)
+                if (wroteSyntheticKey) "synthetic-test-key" else null)
             assistant.settings.save(true, true, "assistant-test", url)
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val web = WebUiProbe(scenario)
@@ -114,9 +116,21 @@ class AssistantReportUiTest {
                 web.await("recordPanelOpen")
                 web.run("cancelEditor()")
                 web.await("!recordPanelOpen && document.querySelectorAll('[data-category-record]').length===1")
+                // 旧报告继续保留快照；再次打开明细时汇总应按现时账本重查。
+                seed(month, 2000, "餐饮/外卖", "后补合成账单")
                 web.run("closeSheet(false);document.querySelector('.asst-report-open').click()")
-                web.await("document.querySelectorAll('[data-category-record]').length===3")
+                web.await("document.querySelectorAll('[data-category-record]').length===4")
+                val summaryText = web.text("document.querySelector('.sheet-copy').textContent")
+                assertTrue(summaryText, summaryText.contains("4 笔 · ¥ 730"))
+                val headingVisible = web.value("(() => { const e=document.querySelector('#sheet-title'); const r=e.getBoundingClientRect(); return r.height>0 && r.top>=0 && r.bottom<=innerHeight && getComputedStyle(e).visibility==='visible' })()")
+                val headingMetrics = web.text("""(() => { const e=document.querySelector('#sheet-title'); const r=e.getBoundingClientRect(); return JSON.stringify({rect:[r.x,r.y,r.width,r.height],visibility:getComputedStyle(e).visibility,display:getComputedStyle(e).display,open:document.querySelector('#sheet').open,classes:document.querySelector('#sheet').className}) })()""")
+                assertTrue("heading=$headingMetrics", headingVisible == "true")
+                val closeVisible = web.value("""(() => { const e=document.querySelector('#sheet .sheet-heading button[aria-label="关闭"]'); const r=e.getBoundingClientRect(); return r.width>0 && r.height>0 && r.top>=0 && r.bottom<=innerHeight && getComputedStyle(e).visibility==='visible' })()""")
+                val closeMetrics = web.text("""(() => { const e=document.querySelector('#sheet .sheet-heading button[aria-label="关闭"]'); const r=e.getBoundingClientRect(); return JSON.stringify({rect:[r.x,r.y,r.width,r.height],visibility:getComputedStyle(e).visibility,display:getComputedStyle(e).display,open:document.querySelector('#sheet').open,classes:document.querySelector('#sheet').className}) })()""")
+                assertTrue("close=$closeMetrics", closeVisible == "true")
                 shot(web, "assistant-report-all", sheetOpen = true)
+                web.run("""document.querySelector('#sheet .sheet-heading button[aria-label="关闭"]').click()""")
+                web.await("!document.getElementById('sheet').open")
                 assertEquals(2, requests.size)
                 assertFalse(requests.last().toString().contains("合成餐厅"))
                 assertFalse(requests.last().toString().contains("48500"))
@@ -149,7 +163,7 @@ class AssistantReportUiTest {
             ids.forEach(app.store::delete)
             vision.save(priorVision.enabled, priorVision.consent, priorVision.provider, priorVision.baseUrl,
                 priorVision.model, priorVision.retries, null)
-            if (!priorVision.hasApiKey) vision.clearApiKey()
+            if (wroteSyntheticKey) vision.clearApiKey()
             assistant.settings.save(priorAssistant.enabled, priorAssistant.chatConsent, priorAssistant.model,
                 priorAssistant.consentBaseUrl)
             app.changed()
