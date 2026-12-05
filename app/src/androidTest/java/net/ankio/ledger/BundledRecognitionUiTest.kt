@@ -50,7 +50,8 @@ class BundledRecognitionUiTest {
                 val about=texts(activity.window.decorView.findViewWithTag<View>("about-page")!!)
                 assertEquals(BuildConfig.UPDATE_REPOSITORY.isNotEmpty(), about.contains("检查更新"))
                 assertTrue(activity.webView.settings.blockNetworkLoads)
-                assertFalse(Regex("OCR|API Key|远端|云端",RegexOption.IGNORE_CASE).containsMatchIn(about))
+                // 关于页会展示当前版本更新日志，「云端备份」是用户可见功能，不再视为泄露。
+                assertFalse(Regex("OCR|API Key|远端",RegexOption.IGNORE_CASE).containsMatchIn(about))
                 activity.modelPage!!.dismiss(false)
             }
         }
