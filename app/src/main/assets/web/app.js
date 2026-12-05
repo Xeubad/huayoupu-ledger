@@ -704,6 +704,23 @@ $('add-account').onclick=()=>editAccount();
 function editAccount(id=0){AccountExperience.edit(id)}
 
 function applySearch(){clearTimeout(searchTimer);query=$('ledger-search').value.slice(0,200);viewLimit=200;refresh()}
+/** 助手卡片跳到账单列表：按卡片的月份、方向和关键词落到同一批账单。 */
+function openLedgerFiltered(options={}){
+ const targetMonth=String(options.month||'');
+ // 账单列表按单月筛选，卡片跨月时落在起始月；原区间仍显示在卡片条件里。
+ if(/^\d{4}-\d{2}$/.test(targetMonth))month=targetMonth;
+ const wanted=String(options.direction||'').toUpperCase();
+ if(wanted==='INCOME'||wanted==='EXPENSE')filter=wanted==='INCOME'?'income':'expense';
+ query=String(options.query||'').slice(0,200);
+ searching=!!query;
+ // 直接摆好搜索条状态，不走 setSearchOpen，避免跳转时弹键盘抢焦点。
+ const header=$('search-toggle').closest('header');
+ header.classList.toggle('is-searching',searching);$('ledger-search-form').hidden=!searching;
+ $('search-toggle').setAttribute('aria-expanded',String(searching));
+ $('ledger-search').value=query;$('search-clear').hidden=!query;
+ go('ledger');
+ viewLimit=200;refresh();remember();
+}
 function setSearchOpen(open,returnFocus=true){
  clearTimeout(searchTimer);searching=open;
  const header=$('search-toggle').closest('header');

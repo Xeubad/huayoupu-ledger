@@ -52,6 +52,20 @@ class AssistantSessionTest {
         assertEquals("completed", store.load(id)!!.getJSONArray("turns").getJSONObject(0).getString("state"))
     }
 
+    /** 手动改名覆盖自动标题，并同步出现在会话列表里。 */
+    @Test fun renameReplacesAutoTitle() {
+        val session = store.create()
+        val id = session.getString("id")
+        store.startTurn(id, "这个月外卖花了多少")
+        assertTrue(store.rename(id, "外卖排查"))
+        assertEquals("外卖排查", store.load(id)!!.getString("title"))
+        assertEquals("外卖排查", store.sessions().first { it.getString("id") == id }.getString("title"))
+        // 标题按抽屉宽度截断，未知会话不新增文件。
+        assertTrue(store.rename(id, "长".repeat(40)))
+        assertEquals(24, store.load(id)!!.getString("title").length)
+        assertFalse(store.rename("missing-id", "x"))
+    }
+
     @Test fun deleteRemovesSessionFile() {
         val session = store.create()
         val id = session.getString("id")

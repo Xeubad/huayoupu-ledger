@@ -143,6 +143,13 @@
 .asst-row{display:grid;grid-template-columns:auto 1fr auto auto;align-items:center;gap:10px;
   padding:8px 0;border-top:1px solid #f0f1f3}
 .asst-row:first-child{border-top:0;padding-top:0}
+/* 可跳转的行给出按压反馈，否则用户不知道能点。 */
+.asst-row.is-jump{cursor:pointer}
+.asst-row.is-jump:active{background:#eceef1}
+/* 卡片底部的小字提示：点哪里能看原始账单。 */
+.asst-hint{margin:0;font-size:11px;color:#9aa1ab}
+.asst-stat.is-jump{cursor:pointer}
+.asst-stat.is-jump:active{background:#eceef1}
 /* 复用统计页的分类图标，但在卡片里收成 30px，不和金额抢视线。 */
 .asst-row .category-icon{width:30px;height:30px;flex-basis:30px;font-size:13px}
 .asst-name{font-size:14px;color:#15181d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

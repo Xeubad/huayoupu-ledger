@@ -191,6 +191,14 @@ const AssistantScreen = (() => {
     box.querySelectorAll('[data-choice-value]').forEach((button) => {
       button.onclick = () => choose(button.dataset.choiceField, button.dataset.choiceValue);
     });
+    // 卡片跳账单：沿用同一套本地筛选，从结论直接落到原始记录。
+    box.querySelectorAll('[data-jump-month]').forEach((node) => {
+      node.onclick = () => openLedgerFiltered({
+        month: node.dataset.jumpMonth,
+        query: node.dataset.jumpQuery || '',
+        direction: node.dataset.jumpDirection || '',
+      });
+    });
   }
 
   /** 聊天布局下滚动容器是日志区，进入时定位到最新一轮。 */
@@ -237,22 +245,31 @@ const AssistantScreen = (() => {
     const filters = (card.filters || []).map((f) => `${f.label}：${f.value}`).join(' · ');
     const detail = escapeHtml(JSON.stringify(card.detail || {}));
     const head = `<div class="asst-card-head">${escapeHtml(filters)}</div>`;
+    // 跳账单列表只需月份、方向和关键词；完整区间仍在卡片条件里展示。
+    const carry = card.detail?.carry || {};
+    const month = String(carry.from || card.from || '').slice(0, 7);
     let body = '';
+    let hint = '';
     if (card.kind === 'summary') {
       const t = card.totals || {};
       body = `<div class="asst-summary">
-        ${stat('收入', money(t.income), `${t.incomeCount} 笔`)}
-        ${stat('支出', money(t.expense), `${t.expenseCount} 笔`)}
+        ${stat('收入', money(t.income), `${t.incomeCount} 笔`, { month, direction: 'INCOME' })}
+        ${stat('支出', money(t.expense), `${t.expenseCount} 笔`, { month, direction: 'EXPENSE' })}
         ${stat('结余', money(t.balance), '')}
       </div>`;
+      hint = '点收入或支出可查看原始账单';
     } else if (card.kind === 'breakdown') {
+      const direction = card.direction || carry.direction || '';
       // 分类行用统计页同一套图标，商户分组没有图标时退回首字。
-      body = (card.rows || []).map((row) => `<div class="asst-row">
+      body = (card.rows || []).map((row) => `<div class="asst-row is-jump"
+          data-jump-month="${escapeHtml(month)}" data-jump-query="${escapeHtml(row.name)}"
+          data-jump-direction="${escapeHtml(direction)}">
         ${categoryBadge(row.name, card.direction)}
         <span class="asst-name">${escapeHtml(row.name)}</span>
         <span class="asst-amount">${money(row.amount)}</span>
         <span class="asst-count">${row.count} 笔</span>
       </div>`).join('');
+      hint = '点分类或商户可查看原始账单';
     } else if (card.kind === 'compare') {
       const ratio = card.ratio == null ? '' : `${(card.ratio * 100).toFixed(1)}%`;
       const delta = Number(card.delta || 0);
@@ -277,6 +294,7 @@ const AssistantScreen = (() => {
       </div>`).join('');
     }
     return `<div class="asst-card">${head}${body}
+      ${hint ? `<p class="asst-hint">${hint}</p>` : ''}
       <button type="button" class="asst-detail" data-detail="${detail}">在统计中查看明细</button>
     </div>`;
   }
@@ -304,8 +322,11 @@ const AssistantScreen = (() => {
     return out.join('');
   }
 
-  function stat(label, value, sub) {
-    return `<div class="asst-stat"><span>${escapeHtml(label)}</span><strong>${value}</strong><small>${escapeHtml(sub || '')}</small></div>`;
+  function stat(label, value, sub, jump = null) {
+    const attrs = jump
+      ? ` data-jump-month="${escapeHtml(jump.month || '')}" data-jump-query="${escapeHtml(jump.query || '')}" data-jump-direction="${escapeHtml(jump.direction || '')}"`
+      : '';
+    return `<div class="asst-stat${jump ? ' is-jump' : ''}"${attrs}><span>${escapeHtml(label)}</span><strong>${value}</strong><small>${escapeHtml(sub || '')}</small></div>`;
   }
 
   function statusText(status) {
@@ -451,6 +472,46 @@ const AssistantScreen = (() => {
     closeHistory();
   }
 
+  /** 给当前会话改名；自动标题只取首句，长对话后很难认，允许用户自己起名。 */
+  function renameSession() {
+    if (!currentId) return;
+    const current = (snapshot.sessions || []).find((item) => item.id === currentId);
+    const title = String(current?.title || '').slice(0, 24);
+    showSheet('重命名对话', `<input id="asst-rename-input" class="month-input" type="text" maxlength="24"
+        value="${escapeHtml(title)}" placeholder="给这段对话起个名字" />
+      <div class="sheet-actions">
+        <button type="button" onclick="closeSheet()">取消</button>
+        <button type="button" class="primary" id="asst-rename-confirm">保存</button>
+      </div>`);
+    const input = el('asst-rename-input');
+    input.focus();
+    input.select();
+    const save = () => {
+      const value = input.value.trim();
+      if (!value) {
+        notify('请输入标题');
+        return;
+      }
+      const result = JSON.parse(bridge.assistantRename(currentId, value));
+      if (result.ok === false) {
+        notify(result.error || '改名失败');
+        return;
+      }
+      closeSheet();
+      readSnapshot();
+      drawList();
+      notify('已重命名');
+    };
+    el('asst-rename-confirm').onclick = save;
+    input.onkeydown = (event) => {
+      // 中文输入法回车用于选词，不能当成提交。
+      if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault();
+        save();
+      }
+    };
+  }
+
   function removeSession() {
     if (!currentId) return;
     // WebView 默认不弹 confirm()，直接返回 false 会让删除永远不执行，改用应用内确认层。
@@ -498,6 +559,7 @@ const AssistantScreen = (() => {
     el('asst-send').onclick = () => send();
     el('asst-stop').onclick = stop;
     el('asst-new').onclick = newSession;
+    el('asst-rename').onclick = renameSession;
     el('asst-remove').onclick = removeSession;
     el('asst-history-open').onclick = openHistory;
     el('asst-history-close').onclick = closeHistory;

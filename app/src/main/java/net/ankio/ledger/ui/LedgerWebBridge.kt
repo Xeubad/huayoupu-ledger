@@ -1013,6 +1013,17 @@ class LedgerWebBridge(private val activity: MainActivity) {
     }
 
     @JavascriptInterface
+    fun assistantRename(id: String, title: String): String = try {
+        val text = title.trim()
+        checkInput(text.isNotEmpty(), "标题不能为空")
+        checkInput(text.length <= 24, "标题最多 24 个字")
+        if (app.assistant.sessions.rename(id, text)) JSONObject().put("ok", true).toString()
+        else failure("会话不存在").toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "改名失败").toString()
+    }
+
+    @JavascriptInterface
     fun assistantDelete(id: String): String = try {
         app.assistant.sessions.delete(id)
         app.changed()

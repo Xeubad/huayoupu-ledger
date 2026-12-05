@@ -91,6 +91,15 @@ class AssistantSessionStore(context: Context) {
         write(session)
     }
 
+    /** 用户手动改名；空标题由调用方拦截，过长的按抽屉宽度截断。 */
+    @Synchronized fun rename(id: String, title: String): Boolean {
+        val session = read(id) ?: return false
+        session.put("title", title.trim().take(TITLE_MAX))
+        session.put("updatedAt", System.currentTimeMillis())
+        write(session)
+        return true
+    }
+
     @Synchronized fun delete(id: String) {
         cache.remove(id)
         file(id).delete()
