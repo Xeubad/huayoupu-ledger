@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   release:
-    if: github.repository == 'AldenHe/huayoupu-ledger' || github.repository == 'zxbdzh/huayoupu-ledger'
+    if: github.repository == 'AldenHe/huayoupu-ledger' || github.repository == 'zxbdzh/huayoupu-ledger' || github.repository == 'Xeubad/huayoupu-ledger'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -29,6 +29,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
       OFFICIAL_CERT_SHA256: 31b8d5ed67959c0bcce58772e20650104b8879a648af1c9c5a7007f5294bed80
+      XEUBAD_CERT_SHA256: da7ae740b2f440a386adc3a398b833b8d3f28275cf8a68ecf4bcfaf2db32b97d
       FORK_CERT_SHA256: ${{ vars.FORK_CERT_SHA256 }}
     steps:
       - name: Validate version tag
@@ -84,6 +85,8 @@ jobs:
           if [[ "$GITHUB_REPOSITORY" == 'zxbdzh/huayoupu-ledger' ]]; then
             [[ "$FORK_CERT_SHA256" =~ ^[a-f0-9]{64}$ ]]
             expected_cert="$FORK_CERT_SHA256"
+          elif [[ "$GITHUB_REPOSITORY" == 'Xeubad/huayoupu-ledger' ]]; then
+            expected_cert="$XEUBAD_CERT_SHA256"
           fi
           grep -Fx "Signer #1 certificate SHA-256 digest: $expected_cert" verified-signature.txt
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "${apk[0]}" > apk-badging.txt

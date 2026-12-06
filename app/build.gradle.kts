@@ -14,7 +14,7 @@ val forkRelease = providers.gradleProperty("ledgerFork").orNull == "true"
 // 官方版号 + 自定义版号（xeu-V...）合成 versionName；versionCode 由两段推导，
 // 每次发版自动单调递增，不用手工改数字。
 val officialVersion = "0.5.114"
-val xeuVersion = "xeu-V1.0.1"
+val xeuVersion = "xeu-V1.0.2"
 require(Regex("""xeu-V\d+\.\d+\.\d+""").matches(xeuVersion)) { "自定义版号格式无效：$xeuVersion" }
 val appVersion = "$officialVersion-$xeuVersion"
 val versionCodeValue = run {
@@ -29,7 +29,7 @@ val versionCodeValue = run {
 // 应用内检查更新：fork 发行版默认开启，本机构建要显式 -PledgerOnlineUpdate=true。
 val onlineUpdate = providers.gradleProperty("ledgerOnlineUpdate").getOrElse(forkRelease.toString()).toBoolean()
 val updateFeed = providers.gradleProperty("ledgerUpdateFeed")
-    .getOrElse("https://github.com/zxbdzh/huayoupu-ledger/releases/latest/download/update.json")
+    .getOrElse("https://github.com/Xeubad/huayoupu-ledger/releases/latest/download/build-info.json")
 require(updateFeed.startsWith("https://")) { "更新地址必须是 https：$updateFeed" }
 val updateMirrors = providers.gradleProperty("ledgerUpdateMirrors").getOrElse("")
 val ledgerAbi = providers.gradleProperty("ledgerAbi").getOrElse("arm64-v8a")
@@ -83,11 +83,14 @@ android {
         minSdk = 30
         targetSdk = 36
         // Fork 发行版带自定义版号，官方版只留上游号。
-        val versionNameValue = if (forkRelease) appVersion else officialVersion
+        // 本仓自己发版，两种构建都用完整版号（0.5.114-xeu-V1.0.2）：
+        // 一是 release.yml 的 tag 校验要求 tag 与 versionName 一致，二是更新清单里的
+        // 文件名要能对上，凭 officialVersion 单独一段会丢掉自定义版号。
+        val versionNameValue = appVersion
         versionCode = versionCodeValue
         versionName = versionNameValue
         // 更新源随发行渠道固定，避免 fork 包误拉取官方签名的安装包。
-        buildConfigField("String", "UPDATE_REPOSITORY", if (forkRelease) "\"zxbdzh/huayoupu-ledger\"" else "\"\"")
+        buildConfigField("String", "UPDATE_REPOSITORY", "\"Xeubad/huayoupu-ledger\"")
         // 关于页展示当前版本更新日志；与发布脚本读同一份发行说明，缺失时留空即可。
         buildConfigField("String", "RELEASE_NOTES", releaseNotesLiteral(versionNameValue))
         buildConfigField("String", "LOCAL_OCR_ENGINE", "\"paddle-v6-tiny\"")

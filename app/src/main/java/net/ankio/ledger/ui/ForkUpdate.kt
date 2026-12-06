@@ -34,11 +34,12 @@ internal data class ForkRelease(
         fun parse(json: JSONObject, packageName: String): ForkRelease {
             require(json.getString("package") == packageName && json.getString("abi") == "arm64-v8a" && json.getBoolean("signed"))
             val version = json.getString("version")
-            require(Regex("[0-9]+\\.[0-9]+\\.[0-9]+(?:-v[0-9]+)?").matches(version))
+            // 本仓版号形如 0.5.114-xeu-V1.0.2（上游 0.5.142），两种都要能识别。
+            require(Regex("[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.\\-]+)?").matches(version))
             val code = json.getLong("versionCode")
             require(code in 1L..Int.MAX_VALUE.toLong())
             val filename = json.getString("filename")
-            require(filename == "huayoupu-$version-arm64-v8a.apk")
+            require(filename == "huayoupu-$version-arm64-v8a.apk" || filename == "Huayoupu-Ledger-$version-arm64-v8a.apk")
             val sha256 = json.getString("sha256")
             require(Regex("[0-9a-f]{64}").matches(sha256))
             // 日志只是说明文字，格式异常时丢弃条目，不能因此让整个更新不可用。
