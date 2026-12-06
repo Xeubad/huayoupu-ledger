@@ -345,6 +345,14 @@
      <button id="backup"><i aria-hidden="true" class="fa-solid fa-folder-open"></i><b>账单与备份</b><span class="chevron">›</span></button>
      <button class="privacy-banner" onclick="privacy()"><i aria-hidden="true" class="fa-solid fa-shield-halved"></i><b>数据与隐私</b><span class="chevron">›</span></button>
     </section>
+    <div class="setting-row update-auto-row" id="update-auto-row" hidden>
+     <span class="circle"><i aria-hidden="true" class="fa-solid fa-arrows-rotate"></i></span>
+     <span class="setting-copy">
+      <b class="setting-title">自动检查更新</b>
+      <small class="setting-description">每天最多一次，只读取发布页的版本号</small>
+     </span>
+     <button aria-checked="false" aria-label="自动检查更新" class="switch" id="update-auto" role="switch" type="button"></button>
+    </div>
     <button class="about-app" onclick="about()">关于花有谱</button>
     <nav aria-label="主导航" class="bottom-nav">
      <button aria-label="首页" class="nav-item" onclick="go('ledger')">
@@ -442,7 +450,9 @@
       </i>
      </button>
     </div>
+    <p class="manual-stage-hint" id="manual-stage-hint">选择分类后输入金额</p>
     <form class="manual-body" id="manual-form">
+     <button class="manual-stage-cat" id="manual-stage-cat" type="button" aria-label="更换分类"></button>
      <section class="entry-amount manual-amount">
       <div class="entry-number">
        <span>

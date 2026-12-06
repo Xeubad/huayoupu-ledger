@@ -267,3 +267,36 @@ input[inputmode="decimal"]:focus,.entry-number input:focus{outline:none;box-shad
 .category-icon-grid button[aria-pressed="true"]{border-color:var(--primary,#268c76);color:var(--primary,#268c76);background:var(--mint-soft,#e6f6ef)}
 .category-manager-tools{display:flex;justify-content:flex-end}
 .category-manager-children{padding-inline-start:20px}
+
+/* 两步式记账：先整屏选分类，选中后才出现金额与键盘。
+   分类阶段把金额、导入、键盘都收起，宫格自己滚动；金额阶段则反过来只留金额区。 */
+#manual.stage-category .manual-amount,
+#manual.stage-category .manual-account-time,
+#manual.stage-category .entry-import,
+#manual.stage-category .entry-keyboard{display:none}
+#manual.stage-category .manual-body{overflow:hidden}
+#manual.stage-category .entry-categories{flex:1 1 auto;overflow-y:auto;padding-bottom:14px}
+#manual.stage-amount .entry-categories{display:none}
+#manual.stage-amount .entry-keyboard{margin-top:auto}
+#manual .manual-stage-hint{margin:0 4px 10px;font-size:12px;color:#8a9a95}
+#manual.stage-amount .manual-stage-hint{display:none}
+
+/* 金额阶段顶部留一枚分类胶囊：看清这次记到哪一类，点一下退回分类宫格。 */
+#manual .manual-stage-cat{display:none}
+#manual.stage-amount .manual-stage-cat{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;margin:0 4px 8px;padding:0 14px;min-height:34px;border:0;border-radius:999px;background:#e8f4ef;color:#186b55;font-size:13px;font-weight:600}
+#manual.stage-amount .manual-stage-cat:after{content:'›';opacity:.5;font-weight:400}
+
+/* 离屏账单行跳过布局、绘制与无障碍物化：真机 a11y 开时 60 行列表的重建从 ~40ms 降到 ~10ms。
+   66px 是实测行高，auto 让浏览器记住每行真实高度，滚动条不抖。 */
+#entries .transactions .swipe-row{content-visibility:auto;contain-intrinsic-size:auto 66px}
+
+/* 分类管理：封存行淡一点，右侧开关保持可点。 */
+.category-manager-row.stored .sheet-row-label span{opacity:.5}
+.category-manager-row .category-store{min-height:32px;padding:0 10px;border-radius:10px;background:rgba(15,45,38,.06);font-size:12.5px;font-weight:500}
+.category-manager-row .category-store[aria-pressed="true"]{background:#e6f4ef;color:#186b55}
+.category-manager-tools{display:flex;gap:8px;flex-wrap:wrap}
+
+/* 分类管理：勾选框与上下移。 */
+.category-manager-row .category-pick{width:20px;height:20px;margin:0 6px 0 0;accent-color:#2a9d7f}
+.category-manager-row .category-move{min-height:28px;width:28px;padding:0;border-radius:8px;background:rgba(15,45,38,.06);font-size:13px;line-height:1}
+.category-manager-tools button[disabled]{opacity:.45}

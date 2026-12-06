@@ -8,12 +8,8 @@ const UiScroll=(()=>{
   const thumb=document.createElement('span');thumb.className='ui-scroll-thumb';track.append(thumb);frame.append(track);
   function update(){
    if(!frame.isConnected)return;
-   // Height comes from the content, never from one row's own box. A single-row
-   // list (the empty-state hint) used to collapse the viewport to that row's
-   // height while the row itself sat 13px lower, so its text was sliced in half.
-   const rows=[...viewport.children];
-   const content=viewport.scrollHeight;
-   const limit=rows.length>maxRows&&rows[maxRows]?rows[maxRows].offsetTop-rows[0].offsetTop:content;
+   const rows=[...viewport.children],last=rows[Math.min(maxRows,rows.length)-1];
+   const limit=last?last.offsetTop+last.offsetHeight-rows[0].offsetTop:0;
    frame.style.height=Math.min(limit,innerHeight*.55)+'px';
    const range=Math.max(0,viewport.scrollHeight-viewport.clientHeight);track.hidden=range<1;const height=track.clientHeight;
    track.setAttribute('aria-valuemin','0');track.setAttribute('aria-valuemax',String(range));track.setAttribute('aria-valuenow',String(Math.round(viewport.scrollTop)));

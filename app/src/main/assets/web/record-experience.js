@@ -17,27 +17,22 @@ const RecordExperience=(()=>{
   if(reset)manual={accountUid:defaultAccount()?.uid||null,accountSpecified:true,occurredAt:Date.now()};
   if(!$('manual-account'))return;
   const a=accounts.find(a=>a.uid===manual.accountUid);
-  // 标签与账户名分成两段并分色：合成一句「支出账户：未关联账户」时，长账户名会把胶囊撑变形，
-  // 也读不出哪部分是标签。分成 span 后标签固定、账户名省略。
-  $('manual-account').innerHTML=(a?AccountExperience.symbol(a):icon('wallet'))+`<span class="manual-account-label">${manualType==='income'?'存入账户':'支出账户'}</span><span class="manual-account-value">${escapeText(accountLabel(manual.accountUid))}</span>`+icon('chevron-down');
-  const when=new Date(manual.occurredAt),week='日一二三四五六'[when.getDay()],sameDay=localTime(manual.occurredAt).slice(0,10)===localTime(Date.now()).slice(0,10);
-  // 只写「11月11日」时分不清是不是自己要的那天，补上周几并保留「今天」前缀。
-  // 「今天」占位更短，账户名就能完整显示；回填历史日期时才写全「12月5日 周六」。
-  $('manual-date-label').textContent=sameDay?`今天 周${week}`:`${when.getMonth()+1}月${when.getDate()}日 周${week}`;
+  $('manual-account').innerHTML=(a?AccountExperience.symbol(a):icon('wallet'))+`<span>${manualType==='income'?'存入账户':'支出账户'}：${escapeText(accountLabel(manual.accountUid))}</span>`+icon('chevron-down');
+  $('manual-date-label').textContent=localTime(manual.occurredAt).slice(0,10)===localTime(Date.now()).slice(0,10)?'今天':localTime(manual.occurredAt).slice(5,10).replace('-','月')+'日';
+  $('manual-time').value=localTime(manual.occurredAt);
   $('manual').classList.toggle('income-entry',manualType==='income');
-  document.querySelector('#manual .entry-import').hidden=true;const importChip=$('manual-import-chip');if(importChip)importChip.hidden=manualType==='income';
+  document.querySelector('#manual .entry-import').hidden=manualType==='income';
   document.querySelector('#manual .entry-save').textContent='保存入账';
  }
  function setManualAccount(uid){manual.accountUid=uid;manual.accountSpecified=true;manualFields();remember()}
- function setManualDate(ms){if(!Number.isFinite(ms))return;manual.occurredAt=ms;manualFields();remember()}
  function manualValues(){return {accountUid:manual.accountUid,occurredAt:manual.occurredAt}}
  function restore(value){if(!value)return;manual={accountUid:value.accountUid??null,accountSpecified:true,occurredAt:Number.isFinite(value.occurredAt)?value.occurredAt:Date.now()};manualFields()}
  function init(){
   if(ready)return;ready=true;
-  const fields=document.createElement('div');fields.className='manual-account-time';fields.innerHTML=`<button id="manual-account" type="button"></button><button class="manual-date" id="manual-date" type="button" aria-label="选择交易日期">${icon('calendar-days')}<span id="manual-date-label">今天</span>${icon('chevron-down')}</button>`;
+  const fields=document.createElement('div');fields.className='manual-account-time';fields.innerHTML=`<button id="manual-account" type="button"></button><label class="manual-date" for="manual-time">${icon('calendar-days')}<span id="manual-date-label">今天</span>${icon('chevron-down')}<input id="manual-time" type="datetime-local" aria-label="收入或支出交易时间"/></label>`;
   document.querySelector('#manual .entry-import').before(fields);
   $('manual-account').onclick=()=>AccountExperience.choose(manualType==='income'?'选择存入账户':'选择支出账户',manual.accountUid,uid=>setManualAccount(uid));
-  $('manual-date').onclick=()=>openManualDatePicker(manual.occurredAt);
+  $('manual-time').onchange=()=>{const time=new Date($('manual-time').value).getTime();if(Number.isFinite(time)){manual.occurredAt=time;manualFields();remember()}};
   document.querySelectorAll('#manual-type button').forEach(b=>b.addEventListener('click',()=>manualFields()));
   manualFields(true);
  }
@@ -81,5 +76,5 @@ const RecordExperience=(()=>{
   editor.querySelector('.card-heading .pending').textContent=draft.state==='POSTED'?(draft.source==='MANUAL'?'已入账':'已自动入账 ✓'):'待确认';
   mirror('merchant');mirror('amount');updateAmountSign();
  }
- return {init,render,manualFields,manualValues,setManualAccount,setManualDate,state:()=>({...manual}),restore,showSupplement,restoreSupplement};
+ return {init,render,manualFields,manualValues,setManualAccount,state:()=>({...manual}),restore,showSupplement,restoreSupplement};
 })();
