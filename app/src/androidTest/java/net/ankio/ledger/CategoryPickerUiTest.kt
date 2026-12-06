@@ -24,10 +24,19 @@ class CategoryPickerUiTest {
             capture(web, "category-expense-expanded.png")
             assertLayout(web)
             assertExpandedVisible(web)
-            web.run("document.querySelector('[data-category=\"餐饮/奶茶\"]').click()")
-            assertEquals("餐饮/奶茶", web.text("manualCategory"))
-            web.run("document.querySelector('[data-category-parent=餐饮]').click()")
-            assertEquals("餐饮", web.text("manualCategory"))
+            web.run("document.querySelector('[data-category=\"餐饮/奶茶咖啡\"]').click()")
+            assertEquals("餐饮/奶茶咖啡", web.text("manualCategory"))
+            // 点了二级就进金额阶段：分类宫格收起、键盘出现，胶囊回退还能回分类。
+            assertEquals("amount", web.text("manualStage"))
+            assertLayout(web, "amount")
+            web.run("document.querySelector('#manual-stage-cat').click()")
+            assertEquals("category", web.text("manualStage"))
+            assertEquals("餐饮/奶茶咖啡", web.text("manualCategory"))
+            // 回到分类阶段后父级展开状态未知，先确保展开，再点一次验证能收起。
+            if (web.value("!!document.querySelector('.category-children')") != "true") {
+                web.run("document.querySelector('[data-category-parent=餐饮]').click()")
+            }
+            web.await("document.querySelector('.category-children')")
             web.run("document.querySelector('[data-category-parent=餐饮]').click()")
             assertTrue(web.value("!document.querySelector('.category-children')") == "true")
         }
@@ -37,8 +46,8 @@ class CategoryPickerUiTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val web = WebUiProbe(scenario)
             open(web, "income")
-            web.run("document.querySelector('[data-category-parent=工作收入]').click()")
-            assertEquals("工作收入", web.text("manualCategory"))
+            web.run("document.querySelector('[data-category-parent=职业收入]').click()")
+            assertEquals("职业收入", web.text("manualCategory"))
             assertExpandedVisible(web)
             assertLayout(web)
             capture(web, "category-income-expanded.png")
@@ -61,6 +70,10 @@ class CategoryPickerUiTest {
             web.run("document.querySelector('[data-category-parent=餐饮]').click()")
             assertLayout(web)
             assertExpandedVisible(web)
+            // 小屏进金额阶段后，键盘和保存键仍要在面板里。
+            web.run("document.querySelector('[data-category=\"餐饮/三餐\"]').click()")
+            assertEquals("amount", web.text("manualStage"))
+            assertLayout(web, "amount")
             assertTrue("小屏保存文案须完整显示", web.value("(()=>{const e=document.querySelector('.entry-save');return e.scrollWidth<=e.clientWidth+1&&getComputedStyle(e).whiteSpace==='nowrap'})()") == "true")
             capture(web, "category-short-phone.png")
         }
@@ -85,8 +98,8 @@ class CategoryPickerUiTest {
                 if(buttons.some(b=>b.scrollHeight>b.clientHeight+1||b.scrollWidth>b.clientWidth+1))return false;
                 }}return true})()
             """.trimIndent()) == "true")
-            assertEquals("mug-saucer", web.text("iconForCategory('餐饮/奶茶')"))
-            assertEquals("wallet", web.text("iconForCategory('工作收入/工资')"))
+            assertEquals("mug-saucer", web.text("iconForCategory('餐饮/奶茶咖啡')"))
+            assertEquals("briefcase", web.text("iconForCategory('职业收入/薪资')"))
             assertEquals("utensils", web.text("iconForCategory('餐饮/自定义分类')"))
         }
     }
@@ -123,19 +136,19 @@ class CategoryPickerUiTest {
                     """.trimIndent()) == "true")
                     assertEquals("餐饮", web.text("readDraft().category"))
                     // 两张卡共用选择器，但选分类只改草稿；落库须分别点击确认记账或保存修改。
-                    web.run("document.querySelector('#sheet-content [data-category=\"交通/打车租车\"]').scrollIntoView({block:'center'})")
-                    web.await("(()=>{const b=document.querySelector('#sheet-content [data-category=\"交通/打车租车\"]').getBoundingClientRect(),s=document.querySelector('#sheet-content').getBoundingClientRect();return b.top>=s.top&&b.bottom<=s.bottom})()")
+                    web.run("document.querySelector('#sheet-content [data-category=\"交通/打车\"]').scrollIntoView({block:'center'})")
+                    web.await("(()=>{const b=document.querySelector('#sheet-content [data-category=\"交通/打车\"]').getBoundingClientRect(),s=document.querySelector('#sheet-content').getBoundingClientRect();return b.top>=s.top&&b.bottom<=s.bottom})()")
                     capture(web, "category-$name-picker.png")
-                    web.run("document.querySelector('#sheet-content [data-category=\"交通/打车租车\"]').click()")
+                    web.run("document.querySelector('#sheet-content [data-category=\"交通/打车\"]').click()")
                     web.await("!document.getElementById('sheet').open && !sheetClosing")
-                    assertEquals("交通/打车租车", web.text("readDraft().category"))
+                    assertEquals("交通/打车", web.text("readDraft().category"))
                     assertEquals("餐饮", app.store.get(record.id)!!.bill.category)
                     assertEquals(record.state, app.store.get(record.id)!!.state)
                     capture(web, "category-$name-changed.png")
                     web.run("document.getElementById('import-form').requestSubmit()")
                     web.await("!recordPanelOpen && !recordPanelClosing")
                     val saved = app.store.get(record.id)!!
-                    assertEquals("交通/打车租车", saved.bill.category)
+                    assertEquals("交通/打车", saved.bill.category)
                     assertEquals(net.ankio.ledger.core.RecordState.POSTED, saved.state)
                     assertEquals(record.bill.amountCents, saved.bill.amountCents)
                 }
@@ -167,7 +180,7 @@ class CategoryPickerUiTest {
     @Test fun builtInNamesCanBeEditedFromSettingsAndStillSelectTheSameBillCategory() {
         val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<LedgerApp>()
         val direction = net.ankio.ledger.core.Direction.EXPENSE
-        val path = "交通/打车租车"
+        val path = "交通/打车"
         val now = System.currentTimeMillis()
         val posted = app.store.saveEdited(net.ankio.ledger.data.LedgerRecord(
             capture = net.ankio.ledger.core.Capture(net.ankio.ledger.core.Source.MANUAL, "manual", "", now),
@@ -188,21 +201,21 @@ class CategoryPickerUiTest {
                     document.querySelector('[data-icon-choice=gift]').click();
                     document.getElementById('category-editor').requestSubmit();
                     document.querySelector('[data-category-expand=交通]').click();
-                    document.querySelector('[data-category-edit="交通/打车租车"]').click();
+                    document.querySelector('[data-category-edit="交通/打车"]').click();
                     document.querySelector('[data-icon-choice=house]').click();
                     document.getElementById('category-editor-back').click();
                 """.trimIndent())
                 assertEquals(originalIcons.firstOrNull { it.direction == direction && it.path == path }?.icon,
                     app.store.categoryIcons().firstOrNull { it.direction == direction && it.path == path }?.icon)
                 web.run("""
-                    document.querySelector('[data-category-edit="交通/打车租车"]').click();
+                    document.querySelector('[data-category-edit="交通/打车"]').click();
                     document.querySelector('[data-icon-choice=house]').click();
                     document.getElementById('new-category-name').value='网约车辆';
                     document.getElementById('category-editor').requestSubmit();
                 """.trimIndent())
                 web.await("document.getElementById('category-manager')?.textContent.includes('网约车辆')")
                 web.run("""
-                    document.querySelector('[data-category-edit="交通/打车租车"]').click();
+                    document.querySelector('[data-category-edit="交通/打车"]').click();
                 """.trimIndent())
                 assertEquals("true", web.value("document.querySelector('[data-icon-choice=house]').getAttribute('aria-pressed')==='true'"))
                 capture(web, "category-management-icon-editor.png")
@@ -217,8 +230,8 @@ class CategoryPickerUiTest {
                 web.run("""
                     document.getElementById('category').click();
                 """.trimIndent())
-                assertEquals("出行费用 · 网约车辆", web.text("document.querySelector('#sheet-content [data-category=\"交通/打车租车\"] .sheet-row-label').textContent"))
-                assertEquals("true", web.value("!!document.querySelector('#sheet-content [data-category=\"交通/打车租车\"] .fa-house')"))
+                assertEquals("出行费用 · 网约车辆", web.text("document.querySelector('#sheet-content [data-category=\"交通/打车\"] .sheet-row-label').textContent"))
+                assertEquals("true", web.value("!!document.querySelector('#sheet-content [data-category=\"交通/打车\"] .fa-house')"))
                 web.run("""
                     closeSheet(false);closeRecordPanel(false);go('stats');
                     document.querySelector('#stats-type [data-type=expense]').click();
@@ -232,22 +245,22 @@ class CategoryPickerUiTest {
                 web.await("document.querySelector('[data-ranking-category=交通] .category-name')?.textContent==='出行费用'")
                 assertEquals("true", web.value("!!document.querySelector('[data-ranking-category=交通] .fa-gift')"))
                 web.run("document.querySelector('[data-ranking-category=交通]').click()")
-                web.await("document.querySelector('[data-category-record=\"${posted.id}\"]') || document.querySelector('[data-breakdown=\"交通/打车租车\"]')")
+                web.await("document.querySelector('[data-category-record=\"${posted.id}\"]') || document.querySelector('[data-breakdown=\"交通/打车\"]')")
                 web.run("closeSheet(false);beginManual();document.getElementById('manage-category').click()")
                 web.await("document.querySelector('[data-category-expand=交通]')?.textContent==='出行费用'")
                 web.run("document.querySelector('[data-category-type=income]').click()")
-                web.await("document.querySelector('[data-category-expand=工作收入]')")
+                web.await("document.querySelector('[data-category-expand=职业收入]')")
                 web.run("closeSheet(false);document.querySelector('#category-grid [data-category-parent=交通]').click()")
-                assertEquals("网约车辆", web.text("document.querySelector('#category-grid [data-category=\"交通/打车租车\"] span').textContent"))
-                assertEquals("true", web.value("!!document.querySelector('#category-grid [data-category-parent=交通] .fa-gift') && !!document.querySelector('#category-grid [data-category=\"交通/打车租车\"] .fa-house')"))
+                assertEquals("网约车辆", web.text("document.querySelector('#category-grid [data-category=\"交通/打车\"] span').textContent"))
+                assertEquals("true", web.value("!!document.querySelector('#category-grid [data-category-parent=交通] .fa-gift') && !!document.querySelector('#category-grid [data-category=\"交通/打车\"] .fa-house')"))
                 web.run("""
                     document.getElementById('manage-category').click();
                     document.querySelector('[data-category-expand=交通]').click();
-                    document.querySelector('[data-category-edit="交通/打车租车"]').click();
+                    document.querySelector('[data-category-edit="交通/打车"]').click();
                     document.querySelector('[data-icon-choice=""]').click();
                     document.getElementById('category-editor').requestSubmit();
                 """.trimIndent())
-                web.await("document.querySelector('[data-category-edit=\"交通/打车租车\"]')?.parentElement.querySelector('.fa-taxi')")
+                web.await("document.querySelector('[data-category-edit=\"交通/打车\"]')?.parentElement.querySelector('.fa-taxi')")
                 assertEquals(path, app.store.get(posted.id)!!.bill.category)
             }
         } finally {
@@ -276,15 +289,22 @@ class CategoryPickerUiTest {
         """.trimIndent()) == "true")
     }
 
-    private fun assertLayout(web: WebUiProbe) {
-        assertTrue("分类区和键盘必须各占独立可用区域：" + geometry(web), web.value("""
+    /** 分类阶段只看分类区，金额阶段才看键盘；两阶段各自都要装得下、且不越出面板。 */
+    private fun assertLayout(web: WebUiProbe, stage: String = "category") {
+        val expectation = if (stage == "category") """
             (()=>{const g=document.querySelector('#category-grid').getBoundingClientRect(),
-            k=document.querySelector('.entry-keyboard').getBoundingClientRect(),
-            s=document.querySelector('.entry-save').getBoundingClientRect(),
+            k=document.querySelector('.entry-keyboard'),
             p=document.querySelector('#manual-panel').getBoundingClientRect(),
             f=document.querySelector('#manual-form');
-            return g.height>=64 && g.bottom<=k.top+1 && s.bottom<=p.bottom+1 && f.scrollHeight<=f.clientHeight+1})()
-        """.trimIndent()) == "true")
+            if(!k||getComputedStyle(k).display!=='none')return false;
+            return g.height>=64 && g.bottom<=p.bottom+1 && f.scrollHeight<=f.clientHeight+1})()
+        """ else """
+            (()=>{const k=document.querySelector('.entry-keyboard').getBoundingClientRect(),
+            s=document.querySelector('.entry-save').getBoundingClientRect(),
+            p=document.querySelector('#manual-panel').getBoundingClientRect();
+            return k.height>=120 && k.bottom<=p.bottom+1 && s.bottom<=p.bottom+1})()
+        """
+        assertTrue("${'$'}stage 阶段布局不成立：" + geometry(web), web.value(expectation.trimIndent()) == "true")
     }
 
     private fun geometry(web: WebUiProbe) = web.text("""
