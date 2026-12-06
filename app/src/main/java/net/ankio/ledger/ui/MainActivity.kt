@@ -48,7 +48,7 @@ class MainActivity : Activity() {
     private var pendingChannel: ChannelSettings.Channel? = null
     internal val permissionSetup by lazy { PermissionSetupController(this) }
     internal val billReports by lazy { BillReportController(this) }
-    private val forkUpdate by lazy { ForkUpdate(this) }
+    internal val forkUpdate by lazy { ForkUpdate(this) }
     private data class PreparedCsvExport(val mode:String,val from:String,val through:String,val records:List<LedgerRecord>)
     private val preparedCsvExports=mutableMapOf<String,PreparedCsvExport>()
     private var csvExportContext:PreparedCsvExport?=null
@@ -739,6 +739,18 @@ class MainActivity : Activity() {
         sheet.action("清空调试日志") { ledger.executionLog.clear();sheet.dismiss();message("调试已停止，日志已清空") }
         sheet.action("关闭") { sheet.dismiss() };sheet.show()
     }
+    internal fun forkUpdateAutoEnabled(): Boolean = BuildConfig.UPDATE_REPOSITORY.isNotEmpty() && forkUpdate.autoCheckEnabled
+
+    internal fun setForkUpdateAuto(enabled: Boolean) {
+        forkUpdate.autoCheckEnabled = enabled
+        if (enabled) forkUpdate.check(manual = false)
+    }
+
+    /** web 端「版本与更新」入口：联网构建去检查，离线构建直接打开导入。 */
+    internal fun openUpdateEntry() {
+        if (BuildConfig.UPDATE_REPOSITORY.isNotEmpty()) forkUpdate.check() else showAbout()
+    }
+
     fun showAbout(origin:android.graphics.RectF?=null,originRadius:Float?=null) {
         if(modelPage?.isClosing==true)modelPage?.dismiss(false)
         if(modelPage!=null)return

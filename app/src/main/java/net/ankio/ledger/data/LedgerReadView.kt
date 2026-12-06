@@ -16,6 +16,22 @@ class LedgerReadView(private val store:LedgerStore) {
         val start=c.timeInMillis;c.add(Calendar.MONTH,1);val end=c.timeInMillis
         c.add(Calendar.MONTH,-2);return Window(start,end,c.timeInMillis)
     }
+    /**
+     * 只有整串都是金额时才返回条件：12 → 1200..1299 分（输整数通常想找「12 块多」那一档），
+     * 12.5 → 精确 1250 分。带字母、负数、超过两位小数都交回文本匹配。
+     */
+    private fun amountClause(value:String):Pair<String,List<String>>? {
+        val match=AMOUNT_INPUT.matchEntire(value.trim().removePrefix("¥").removePrefix("￥"))?:return null
+        val yuan=match.groupValues[1].toLongOrNull()?:return null
+        val fraction=match.groupValues[2]
+        if(fraction.isEmpty()){
+            val base=yuan*100
+            return "r.amount>=? AND r.amount<?" to listOf(base.toString(),(base+100).toString())
+        }
+        val cents=yuan*100+fraction.padEnd(2,'0').toLong()
+        return "r.amount=?" to listOf(cents.toString())
+    }
+
     private fun reimbursementWhere(value:String):String=when(value) {
         ""->"";"required"->" AND r.requires_reimbursement=1";"notRequired"->" AND r.requires_reimbursement=0"
         else->throw IllegalArgumentException("报销条件无效")
@@ -49,7 +65,11 @@ class LedgerReadView(private val store:LedgerStore) {
         else {
             // 新旧名称都可搜到；命中一级改名时包含其下的二级账单。
             val renamed = "EXISTS (SELECT 1 FROM category_names n WHERE n.direction=r.direction AND ${CategoryCatalog.matchesSql("r.category", "n.path")} AND n.name LIKE ? ESCAPE '\\')"
-            where.append(" AND (r.merchant LIKE ? ESCAPE '\\' OR r.category LIKE ? ESCAPE '\\' OR $renamed OR r.note LIKE ? ESCAPE '\\' OR r.transaction_id LIKE ? ESCAPE '\\' OR CASE r.source WHEN 'OCR' THEN '摇一摇' WHEN 'IMAGE' THEN '图片导入' WHEN 'MANUAL' THEN '手动' WHEN 'SMS' THEN '自动 · 短信' WHEN 'NOTIFICATION' THEN '自动 · 通知' END LIKE ? ESCAPE '\\')")
+            val text="r.merchant LIKE ? ESCAPE '\\' OR r.category LIKE ? ESCAPE '\\' OR $renamed OR r.note LIKE ? ESCAPE '\\' OR r.transaction_id LIKE ? ESCAPE '\\' OR CASE r.source WHEN 'OCR' THEN '摇一摇' WHEN 'IMAGE' THEN '图片导入' WHEN 'MANUAL' THEN '手动' WHEN 'SMS' THEN '自动 · 短信' WHEN 'NOTIFICATION' THEN '自动 · 通知' END LIKE ? ESCAPE '\\'"
+            // 整串是数字时同时按金额匹配，并与关键字取并集：输「40」既命中备注里的 40，
+            // 也命中 40 元档（4000..4099 分）与 40.50 元。
+            val amount=amountClause(search)
+            if(amount==null) where.append(" AND ($text)") else { where.append(" AND ((${amount.first}) OR ($text))");args+=amount.second }
             val term="%"+search.replace("\\","\\\\").replace("%","\\%").replace("_","\\_")+"%";repeat(6){args+=term}
         }
         if(direction.isNotBlank()) { where.append(if(direction=="EXPENSE")" AND (r.direction=? OR r.direction IS NULL)" else " AND r.direction=?");args+=direction }
@@ -197,4 +217,8 @@ class LedgerReadView(private val store:LedgerStore) {
         result.put("postedCount",store.readableDatabase.rawQuery("SELECT COUNT(*) FROM records r WHERE state='POSTED' AND NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=r.id)$scope",null).use { it.moveToFirst();it.getInt(0) })
         return result
     }
+    private companion object {
+        private val AMOUNT_INPUT=Regex("([0-9]{1,7})(?:\\.([0-9]{1,2}))?")
+    }
+
 }

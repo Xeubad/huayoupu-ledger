@@ -57,9 +57,19 @@ internal class ForkUpdate(private val activity: MainActivity) {
     private var pendingInstall: File? = null
     private var readyApk: Pair<ForkRelease, File>? = null
     private var foreground = false
+    private val prefs = activity.getSharedPreferences("fork_update", android.content.Context.MODE_PRIVATE)
+
+    /** 用户可见的自动检查开关：关掉之后只保留手动「检查更新」。 */
+    var autoCheckEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_CHECK, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_CHECK, value).apply()
+            if (!value) nextAutoCheckAt = 0
+        }
 
     fun resume() {
         foreground = true
+        if (!autoCheckEnabled) return
         if (BuildConfig.UPDATE_REPOSITORY.isEmpty() || BuildConfig.DEBUG || job?.isActive == true) return
         val now = android.os.SystemClock.elapsedRealtime()
         if (now < nextAutoCheckAt) return
@@ -267,6 +277,8 @@ internal class ForkUpdate(private val activity: MainActivity) {
 
     companion object {
         const val INSTALL_PERMISSION_REQUEST = 17
+        // 自动检查开关存在这里，和更新相关的其它状态分开，便于用户删数据时一并清掉。
+        private const val KEY_AUTO_CHECK = "auto_check"
         // 清单很小，直连 3 秒拿不到就交给镜像，避免国内网络每次检查都白等
         private const val MANIFEST_TIMEOUT_MS = 3_000L
         private const val SPEED_GATE_MS = 5_000L

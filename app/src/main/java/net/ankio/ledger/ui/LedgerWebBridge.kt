@@ -155,6 +155,53 @@ class LedgerWebBridge(private val activity: MainActivity) {
     }
 
     /** Production list entry: exactly one bounded page, with a revision for continuation. */
+    /**
+     * 设置页专用：只回开关状态。改一次渠道开关不该重读 60 条账单 + 汇总，
+     * 那是整页快照的成本，而设置页只用得到下面这几个字段。
+     */
+    /** 更新入口：联网构建才有「检查更新」，离线构建只显示导入安装包。 */
+    @JavascriptInterface
+    fun updateInfo(): String = JSONObject()
+        .put("ok", true).put("version", BuildConfig.VERSION_NAME)
+        .put("online", BuildConfig.UPDATE_REPOSITORY.isNotEmpty())
+        .put("auto", activity.forkUpdateAutoEnabled())
+        .toString()
+
+    @JavascriptInterface
+    fun setUpdateAuto(enabled: Boolean) = onMain { activity.setForkUpdateAuto(enabled) }
+
+    @JavascriptInterface
+    fun updateEntry() = onMain { activity.openUpdateEntry() }
+
+    @JavascriptInterface
+    fun settingsSnapshot(): String = try {
+        val channels = JSONObject()
+        listOf(ChannelSettings.Channel.OCR).forEach { channel ->
+            channels.put(channel.key, JSONObject()
+                .put("enabled", app.channels.enabled(channel))
+                .put("permitted", app.channels.permitted(channel)))
+        }
+        val selectedPackages = app.channels.selectedAutoPackages()
+        val applications = JSONArray()
+        PaymentApps.entries.forEach { item ->
+            val installed = runCatching { activity.packageManager.getApplicationInfo(item.packageName, 0) }.isSuccess
+            applications.put(JSONObject().put("packageName", item.packageName).put("label", item.label)
+                .put("selected", item.packageName in selectedPackages).put("installed", installed)
+                .put("defaultCategory", app.channels.defaultCategory(item.packageName) ?: JSONObject.NULL)
+                .put("coverage", if (item.packageName == "com.taobao.taobao") "testing" else "adapted"))
+        }
+        JSONObject().put("ok", true).put("version", BuildConfig.VERSION_NAME)
+            .put("channels", channels)
+            .put("automatic", JSONObject().put("enabled", app.channels.automaticEnabled()).put("applications", applications))
+            .put("captureHealth", app.captureHealth.snapshot())
+            .put("automationRunning", net.ankio.ledger.capture.CaptureRuntime.running && net.ankio.ledger.capture.ScreenCaptureService.current != null)
+            .put("wechatAutoConsented", app.channels.wechatAutoConsented())
+            .put("status", app.channels.lastStatus())
+            .toString()
+    } catch (failure: Exception) {
+        JSONObject().put("ok", false).put("error", failure.message ?: "读取设置失败").toString()
+    }
+
     @JavascriptInterface
     fun snapshotFirst(month:String,search:String,direction:String,known:String):String = synchronized(app.store) {
         val revision=app.revision.value.toString()
@@ -183,7 +230,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
 
     private fun snapshotViewData(month:String,search:String,limit:Int,direction:String,known:String):JSONObject = try {
         val read=LedgerReadView(app.store)
-        val key="${app.revision.value}|$month|$search|$limit|$direction|${System.currentTimeMillis()/30_000}|${app.channels.permitted(ChannelSettings.Channel.OCR)}|${net.ankio.ledger.capture.CaptureRuntime.running}|${net.ankio.ledger.capture.ScreenCaptureService.current!=null}"
+        val key="${app.revision.value}|$month|$search|$limit|$direction|${app.channels.permitted(ChannelSettings.Channel.OCR)}|${net.ankio.ledger.capture.CaptureRuntime.running}|${net.ankio.ledger.capture.ScreenCaptureService.current!=null}"
         if(known==key)JSONObject().put("ok",true).put("unchanged",true)
         else {
             val view=read.records(month,search,limit=200,direction=direction)
@@ -201,6 +248,12 @@ class LedgerWebBridge(private val activity: MainActivity) {
     } catch(_:Exception) { failure("账本读取失败，请重试") }
 
     private fun buildSnapshot(view:JSONObject?=null):JSONObject = try {
+        val disabledCategories = app.store.disabledCategories()
+        val categoryDisabled = JSONObject()
+        Direction.entries.forEach { direction ->
+            categoryDisabled.put(if (direction == Direction.EXPENSE) "expense" else "income",
+                JSONArray(disabledCategories[direction].orEmpty().sorted()))
+        }
         val records = JSONArray()
         val requestedIds=view?.getJSONArray("records")?.let { rows -> (0 until rows.length()).mapTo(mutableSetOf()) { rows.getJSONObject(it).getLong("id") } }
         val availableOwners = if(requestedIds==null)app.screenshots.availableOwners() else app.store.availableScreenshotOwners(requestedIds)
@@ -315,11 +368,11 @@ class LedgerWebBridge(private val activity: MainActivity) {
         val categoryIconChoices = JSONArray(CategoryIcons.choices.values.map {
             JSONObject().put("id", it.id).put("label", it.label)
         })
-        // 分类树只由 Kotlin 维护一份，前端按这个结构渲染两级选择器。
+        // 分类树只由 Kotlin 维护一份；封存状态单独下发，由前端在选择器与管理页里各自过滤。
         val categoryTree = JSONObject()
         Direction.entries.forEach { direction ->
             categoryTree.put(if (direction == Direction.EXPENSE) "expense" else "income", JSONArray().apply {
-                CategoryCatalog.groups(direction).forEach { group ->
+                CategoryCatalog.ordered(CategoryCatalog.groups(direction), app.store.categoryOrder(direction)).forEach { group ->
                     put(JSONObject().put("name", group.name).put("icon", group.icon)
                         .put("children", JSONArray(group.children)))
                 }
@@ -335,6 +388,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
                 .put("coverage",if(item.packageName=="com.taobao.taobao")"testing" else "adapted"))
         }
         JSONObject().put("ok", true).put("version", BuildConfig.VERSION_NAME)
+            .put("categoryDisabled", categoryDisabled)
             .put("ledgerView",view?.let { JSONObject().put("hasMore",it.getBoolean("hasMore")).put("summary",it.getJSONObject("summary"))
                 .put("nextCursor",it.opt("nextCursor")?:JSONObject.NULL) }?:JSONObject.NULL)
             .put("pendingDeletion",app.store.pendingDeletion()?.let { JSONObject().put("id",it.id).put("expiresAt",it.expiresAt) }?:JSONObject.NULL)
@@ -733,6 +787,37 @@ class LedgerWebBridge(private val activity: MainActivity) {
         failure(error.message ?: "账户删除失败").toString()
     } catch (_: Exception) {
         failure("账户删除失败，请稍后重试").toString()
+    }
+
+    /** 一级分类上移/下移一格。 */
+    @JavascriptInterface
+    fun moveCategory(direction: String, path: String, delta: Int): String = try {
+        val moved = app.store.moveCategory(Direction.valueOf(direction.uppercase()), path, delta)
+        if (moved) app.changed()
+        JSONObject().put("ok", true).put("moved", moved).toString()
+    } catch (error: Exception) {
+        JSONObject().put("ok", false).put("error", error.message ?: "排序保存失败").toString()
+    }
+
+    /** 恢复一级分类的默认顺序。 */
+    @JavascriptInterface
+    fun resetCategoryOrder(direction: String): String = try {
+        app.store.resetCategoryOrder(Direction.valueOf(direction.uppercase()))
+        app.changed()
+        JSONObject().put("ok", true).toString()
+    } catch (error: Exception) {
+        JSONObject().put("ok", false).put("error", error.message ?: "恢复顺序失败").toString()
+    }
+
+    /** 封存 / 恢复某个分类：只影响选择器，历史账单的分类文本不改。 */
+    @JavascriptInterface
+    fun setCategoryDisabled(direction: String, path: String, disabled: Boolean): String = try {
+        app.store.setCategoryDisabled(Direction.valueOf(direction.uppercase()), path, disabled)
+        // 让 revison 变化，下一次快照才会重新下发分类树（否则 unchanged 短路会把旧树带回来）。
+        app.changed()
+        JSONObject().put("ok", true).toString()
+    } catch (error: Exception) {
+        JSONObject().put("ok", false).put("error", error.message ?: "分类状态保存失败").toString()
     }
 
     @JavascriptInterface
