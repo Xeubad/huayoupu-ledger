@@ -13,6 +13,7 @@ import os
 import shutil
 import tarfile
 import time
+import urllib.parse
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,12 +30,17 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def auth_headers():
+GITHUB_HOSTS = {'api.github.com', 'github.com', 'codeload.github.com',
+                'objects.githubusercontent.com', 'raw.githubusercontent.com'}
+
+
+def auth_headers(url):
     # api.github.com 对未认证请求按出口 IP 限流（60 次/小时），CI 的共享机器很容易
-    # 撞到 403 rate limit。有 token 就带上，没有就退回匿名。
+    # 撞到 403 rate limit。有 token 就带上——但只带给 GitHub 自己的域名：模型包在
+    # 别的站点，把 GitHub token 发过去会被判定为坏请求直接 400。
     headers = {'User-Agent': 'Huiming-Ledger-Build'}
     token = os.environ.get('GITHUB_TOKEN') or os.environ.get('GH_TOKEN')
-    if token:
+    if token and urllib.parse.urlsplit(url).hostname in GITHUB_HOSTS:
         headers['Authorization'] = f'Bearer {token}'
     return headers
 
@@ -44,7 +50,7 @@ def get(url):
         raise RuntimeError(f'Pinned input unavailable in offline cache: {url}')
     for attempt in range(3):
         try:
-            request = urllib.request.Request(url, headers=auth_headers())
+            request = urllib.request.Request(url, headers=auth_headers(url))
             with urllib.request.urlopen(request, timeout=90) as response:
                 return response.read()
         except Exception:
