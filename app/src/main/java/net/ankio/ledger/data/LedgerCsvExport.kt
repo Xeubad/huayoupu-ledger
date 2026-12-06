@@ -29,14 +29,19 @@ object LedgerCsvExport {
     private val qianjiHeader = listOf("时间", "分类", "二级分类", "类型", "金额", "账户1", "账户2", "备注",
         "账单标记", "手续费", "优惠券", "标签", "账单图片")
 
-    /** Writes every posted income/expense across all months and returns its row count. Does not close output. */
-    fun write(records: List<LedgerRecord>, format: Format, output: OutputStream): Int {
+    /** Validates before output is opened so the preview count always matches the rows that can be written. */
+    fun validate(records: List<LedgerRecord>): List<LedgerRecord> {
         val posted = records.filter { it.state == RecordState.POSTED }
-        // Never silently omit a corrupt posted record or leave a successful-looking partial export.
         posted.forEach { record ->
             require(record.bill.amountCents != null && record.bill.amountCents in 0..Money.MAX_CENTS &&
                 record.bill.direction != null) { "已入账记录缺少有效金额或收支类型" }
         }
+        return posted
+    }
+
+    /** Writes every posted income/expense across all months and returns its row count. Does not close output. */
+    fun write(records: List<LedgerRecord>, format: Format, output: OutputStream): Int {
+        val posted = validate(records)
         val date = SimpleDateFormat(if (format == Format.QIANJI) "yyyy-MM-dd HH:mm" else "yyyy-MM-dd HH:mm:ss", Locale.ROOT)
         val writer = OutputStreamWriter(output, Charsets.UTF_8)
         fun row(cells: List<String>, identifiers:Set<Int> = emptySet()) {

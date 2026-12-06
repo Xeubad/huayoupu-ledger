@@ -30,10 +30,10 @@ class ReferenceV2UiTest {
                 web.ready()
                 web.run("document.querySelector('[aria-label=\"添加记账\"]').click()")
                 web.await("manualOpen && !document.querySelector('#manual-panel').hidden")
-                web.run("document.querySelector('#manual-type [data-type=\"expense\"]').click();document.querySelector('#category-grid [data-category=\"交通\"]').click();document.querySelector('#manual-amount').value='12.34';document.querySelector('#manual-note').value=${quote(prefix + " 支出")};document.querySelector('#manual-note').dispatchEvent(new Event('input',{bubbles:true}))")
+                web.run("document.querySelector('#manual-type [data-type=\"expense\"]').click();document.querySelector('#category-grid [data-category-parent=\"交通\"]').click();document.querySelector('#manual-amount').value='12.34';document.querySelector('#manual-note').value=${quote(prefix + " 支出")};document.querySelector('#manual-note').dispatchEvent(new Event('input',{bubbles:true}))")
                 scenario.recreate()
                 web.ready()
-                web.await("manualOpen && !document.querySelector('#manual-panel').hidden && document.querySelector('#manual-amount').value==='12.34' && document.querySelector('#manual-note').value===${quote(prefix + " 支出")} && document.querySelector('#category-grid [data-category=\"交通\"]').classList.contains('active')")
+                web.await("manualOpen && !document.querySelector('#manual-panel').hidden && document.querySelector('#manual-amount').value==='12.34' && document.querySelector('#manual-note').value===${quote(prefix + " 支出")} && document.querySelector('#category-grid [data-category-parent=\"交通\"]').classList.contains('active')")
                 web.run("document.querySelector('#manual-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))")
                 web.await("document.querySelector('#ledger').classList.contains('mobile-active') && JSON.parse(LedgerNative.snapshot()).records.some(r=>r.note===${quote(prefix + " 支出")}&&r.amountCents===1234&&r.direction==='EXPENSE'&&r.category==='交通'&&r.source==='MANUAL')")
                 web.run("document.querySelector('[aria-label=\"添加记账\"]').click();document.querySelector('#manual-type [data-type=\"income\"]').click();document.querySelector('#manual-amount').value='56.78';document.querySelector('#manual-note').value=${quote(prefix + " 收入")};document.querySelector('#manual-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))")
@@ -50,7 +50,8 @@ class ReferenceV2UiTest {
 
     @Test fun statisticsUsesActualSelectedMonthRecordsForTotalsCountAndBothFilters() {
         val prefix = "V2-${UUID.randomUUID()}"
-        val time = LocalDateTime.of(2097, 7, 15, 12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        // 统计日期选择器限制为不晚于今天，因此用固定历史月份验证真实选择流程。
+        val time = LocalDateTime.of(2017, 7, 15, 12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val created = listOf(
             seed(prefix + " 支出一", "餐饮", 1234, Direction.EXPENSE, time),
             seed(prefix + " 支出二", "交通", 250, Direction.EXPENSE, time + 60_000),
@@ -60,26 +61,38 @@ class ReferenceV2UiTest {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val web = WebUiProbe(scenario)
                 web.ready()
-                web.run("document.querySelector('#month').click();document.querySelector('#month-picker').value='2097-07';document.querySelector('#month-apply').click();document.querySelector('#ledger .bottom-nav button:nth-child(2)').click()")
-                web.await("document.querySelector('#stats').classList.contains('mobile-active') && document.querySelector('#stats-month').textContent.includes('2097年7月')")
-                // Older Android WebViews ignore CSS inset; the ring hole and center must still fill their boxes.
-                web.await("(()=>{const donut=document.querySelector('#donut').getBoundingClientRect(),center=document.querySelector('.donut-center').getBoundingClientRect(),hole=getComputedStyle(document.querySelector('#donut'),':before');return Math.abs(center.width-donut.width)<1 && Math.abs(center.height-donut.height)<1 && parseFloat(hole.width)>100 && parseFloat(hole.height)>100})()")
-                val current = app.store.all().filter { it.state.name == "POSTED" && it.bill.occurredAt.let { at -> java.time.Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).let { d -> d.year==2097 && d.monthValue==7 } } }
+                web.run("""
+                    document.querySelector('#ledger [aria-label=统计]').click();
+                    document.querySelector('#stats-period [data-period=month]').click();
+                    document.querySelector('#stats-range').click();
+                    document.querySelector('#stats-pick-date').value='2017-07-15';
+                    document.querySelector('#stats-pick-apply').click();
+                """.trimIndent())
+                web.await("document.querySelector('#stats').classList.contains('mobile-active') && document.querySelector('#stats-month').textContent==='2017-07-01 至 2017-07-31'")
+                web.run("document.querySelector('#stats-type [data-type=expense]').click()")
+                // 环图随屏宽缩放，检查内孔与圆环的比例，而不是固定像素大小。
+                web.await("(()=>{const donut=document.querySelector('#donut').getBoundingClientRect(),center=document.querySelector('.donut-center').getBoundingClientRect(),hole=getComputedStyle(document.querySelector('#donut'),':before');return donut.width>0 && Math.abs(donut.width-donut.height)<1 && Math.abs(center.width-donut.width)<1 && Math.abs(center.height-donut.height)<1 && Math.abs(parseFloat(hole.width)-donut.width*.625)<1 && Math.abs(parseFloat(hole.height)-donut.height*.625)<1})()")
+                val current = app.store.all().filter { it.state.name == "POSTED" && it.bill.occurredAt.let { at -> java.time.Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).let { d -> d.year==2017 && d.monthValue==7 } } }
                 for ((type, direction) in listOf("expense" to Direction.EXPENSE, "income" to Direction.INCOME)) {
                     val list = current.filter { it.bill.direction == direction }
                     val total = list.sumOf { it.bill.amountCents ?: 0 }
                     web.run("document.querySelector('#stats-type [data-type=\"$type\"]').click()")
                     web.await("document.querySelector('#stats-total').textContent.includes(${quote(money(total))}) && document.querySelector('#stats-count').textContent===${quote("共 ${list.size} 笔")}")
                     for ((category, group) in list.groupBy { it.bill.category }) {
-                        web.await("Array.from(document.querySelectorAll('#ranking .ranking-row')).some(row=>row.textContent.includes(${quote(category)})&&row.textContent.includes(${quote(money(group.sumOf { it.bill.amountCents ?: 0 }))}))")
+                        val cents = group.sumOf { it.bill.amountCents ?: 0 }
+                        web.await("Array.from(document.querySelectorAll('#ranking .ranking-row')).some(row=>row.dataset.rankingCategory===${quote(category)}&&Math.round(Number(row.querySelector('.category-amount').textContent.replace(/[^0-9.]/g,''))*100)===$cents)")
                     }
-                    web.await("document.querySelector('#ranking-type [data-type=\"$type\"]').classList.contains('active')")
                 }
-                web.run("document.querySelector('#ranking-type [data-type=\"expense\"]').click()")
-                web.await("document.querySelector('#ranking-type [data-type=\"expense\"]').classList.contains('active') && document.querySelector('#ranking').textContent.includes('餐饮')")
                 scenario.recreate()
                 web.ready()
-                web.await("document.querySelector('#stats').classList.contains('mobile-active') && document.querySelector('#stats-month').textContent.includes('2097年7月')")
+                web.run("""
+                    document.querySelector('#ledger [aria-label=统计]').click();
+                    document.querySelector('#stats-period [data-period=month]').click();
+                    document.querySelector('#stats-range').click();
+                    document.querySelector('#stats-pick-date').value='2017-07-15';
+                    document.querySelector('#stats-pick-apply').click();
+                """.trimIndent())
+                web.await("document.querySelector('#stats').classList.contains('mobile-active') && document.querySelector('#stats-month').textContent==='2017-07-01 至 2017-07-31'")
             }
         } finally { created.forEach { app.store.delete(it.id) }; app.changed() }
     }
@@ -93,24 +106,27 @@ class ReferenceV2UiTest {
             web.ready()
             try {
                 web.run("go('manual');document.querySelector('#manual-type [data-type=\"expense\"]').click();document.querySelector('#manage-category').click()")
+                web.run("document.getElementById('category-create').click()")
                 web.await("document.querySelector('#new-category-name') && document.querySelector('#save-category')")
                 web.run("document.querySelector('#new-category-name').value=${quote(category)};document.querySelector('#save-category').click()")
-                web.await("JSON.parse(LedgerNative.snapshot()).customCategories.expense.includes(${quote(category)})")
+                web.await("JSON.parse(LedgerNative.snapshot()).customCategories.expense.some(c=>c.name===${quote(category)}&&!c.parent)")
                 web.run("closeSheet()")
                 scenario.recreate()
                 web.ready()
-                web.await("document.querySelector('#category-grid [data-category=\"$category\"]')")
-                web.run("document.querySelector('#category-grid [data-category=\"$category\"]').click();document.querySelector('#manual-amount').value='3.21';document.querySelector('#manual-note').value=${quote(prefix)};document.querySelector('#manual-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))")
+                web.await("document.querySelector('#category-grid [data-category-parent=\"$category\"]')")
+                web.run("document.querySelector('#category-grid [data-category-parent=\"$category\"]').click();document.querySelector('#manual-amount').value='3.21';document.querySelector('#manual-note').value=${quote(prefix)};document.querySelector('#manual-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))")
                 web.await("JSON.parse(LedgerNative.snapshot()).records.some(r=>r.note===${quote(prefix)}&&r.category===${quote(category)}&&r.amountCents===321)")
             } finally {
-                web.run("LedgerNative.deleteCategory(${quote(category)},'expense')")
+                web.run("LedgerNative.deleteCategory(${quote(category)},'expense','')")
                 cleanupRecords(prefix)
             }
         }
     }
 
     @Test fun assetsAddEditLiabilityHideAndDeletePersistAcrossRecreation() {
-        val prefix = "V2-${UUID.randomUUID()}"
+        // 新账户有 20 字上限，用短随机后缀避免重跑时撞名。
+        val prefix = "V2-${UUID.randomUUID().toString().take(12)}"
+
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val web = WebUiProbe(scenario)
             web.ready()
@@ -126,9 +142,20 @@ class ReferenceV2UiTest {
                 fillAccount(web, prefix, "11.11", "LIABILITY")
                 web.await("JSON.parse(LedgerNative.snapshot()).accounts.some(a=>a.id===$id&&a.amountCents===1111&&a.type==='LIABILITY')")
                 web.run("go('assets')")
-                val all = snapshotItems(web, "accounts")
-                val expected = all.sumOf { if(it.getString("type")=="LIABILITY") -it.getLong("amountCents") else it.getLong("amountCents") }
-                web.await("document.querySelector('#net-amount').textContent.includes(${quote(money(expected))})")
+                val includedAccounts = snapshotItems(web, "accounts").filter { it.optBoolean("includedInAssets", true) }
+                val expected = includedAccounts.sumOf {
+                    val cents = it.getLong("amountCents")
+                    if (it.getString("type") == "LIABILITY") -cents else cents
+                }
+                // 负号与数字之间可能有货币符号，去掉排版字符后仍校验实际正负和金额。
+                web.await("""
+                    (()=>{
+                        const text=document.querySelector('#net-amount').textContent;
+                        const amount=text.replace('−','-').replace(/[¥,\s]/g,'');
+                        return /^-?\d+(\.\d+)?${'$'}/.test(amount) && Math.round(Number(amount)*100)===$expected;
+                    })()
+                """.trimIndent())
+
                 web.run("document.querySelector('#hide-assets').click()")
                 web.await("document.querySelector('#net-amount').textContent.includes('****') && !document.querySelector('[data-account=\"$id\"]').textContent.includes('11.11')")
                 scenario.recreate()
@@ -150,7 +177,14 @@ class ReferenceV2UiTest {
     }
 
     private fun fillAccount(web: WebUiProbe, name: String, amount: String, type: String) {
-        web.run("document.querySelector('#account-name').value=${quote(name)};document.querySelector('#account-description').value='合成测试账户';document.querySelector('#account-amount').value=${quote(amount)};document.querySelector('#account-kind').value='bank';document.querySelector('#account-kind').dispatchEvent(new Event('change'));document.querySelector('#account-type').value=${quote(type)};document.querySelector('#save-account').click()")
+        web.run("""
+            document.querySelector('[data-account-kind=bank]').click();
+            document.querySelector('#account-name').value=${quote(name)};
+            document.querySelector('#account-description').value='合成测试账户';
+            document.querySelector('#account-amount').value=${quote(amount)};
+            document.querySelector('#account-type').value=${quote(type)};
+            document.querySelector('#save-account').click();
+        """.trimIndent())
     }
 
     private fun snapshotItems(web: WebUiProbe, key: String): List<JSONObject> {

@@ -48,7 +48,8 @@ class AccountsReferenceUiTest {
                 web.run("document.getElementById('account-add-bill').click();document.querySelector('#manual-type [data-type=income]').click()")
                 web.await("manualOpen && document.querySelector('#manual').classList.contains('income-entry')")
                 assertEquals("true",web.value("getComputedStyle(document.querySelector('#manual .entry-import')).display==='none'"))
-                assertEquals("8",web.value("document.querySelectorAll('#category-grid button').length"))
+                // 收入改为 5 个一级分类，二级需点开一级才出现。
+                assertEquals("5",web.value("document.querySelectorAll('#category-grid button').length"))
                 web.run("document.getElementById('manual-amount').value='50.25';document.getElementById('manual-note').value='合成指定时间收入';RecordExperience.setManualAccount('${b.uid}');document.getElementById('manual-time').value=localTime($stamp);document.getElementById('manual-time').dispatchEvent(new Event('change'))")
                 shot(app,scenario,web,"income")
                 assertEquals("true",web.value("(()=>{const g=document.getElementById('category-grid').getBoundingClientRect(),k=document.querySelector('#manual .entry-keyboard').getBoundingClientRect();return [...document.querySelectorAll('#category-grid button')].every(e=>{const r=e.getBoundingClientRect();return r.top>=g.top && r.bottom<=g.bottom && r.bottom<=k.top})})()"))

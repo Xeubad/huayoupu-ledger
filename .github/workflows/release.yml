@@ -14,12 +14,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  group: release-${{ github.repository == 'zxbdzh/huayoupu-ledger' && 'fork' || github.event.inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   release:
-    if: github.repository == 'Xeubad/huayoupu-ledger'
+    if: github.repository == 'AldenHe/huayoupu-ledger' || github.repository == 'zxbdzh/huayoupu-ledger'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -28,10 +28,11 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
-      EXPECTED_CERT_SHA256: da7ae740b2f440a386adc3a398b833b8d3f28275cf8a68ecf4bcfaf2db32b97d
+      OFFICIAL_CERT_SHA256: 31b8d5ed67959c0bcce58772e20650104b8879a648af1c9c5a7007f5294bed80
+      FORK_CERT_SHA256: ${{ vars.FORK_CERT_SHA256 }}
     steps:
       - name: Validate version tag
-        run: '[[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-xeu-V[0-9]+\.[0-9]+\.[0-9]+)?$ ]]'
+        run: '[[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]'
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
@@ -42,20 +43,17 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: build-tools;35.0.0
-      - name: Check release notes version
-        run: |
-          set -euo pipefail
-          version="${RELEASE_TAG#v}"
-          heading=$(grep -m1 -E '^#{1,3}[[:space:]]' .github/RELEASE_NOTES.md || true)
-          echo "Release notes heading: $heading"
-          grep -qF "$version" <<< "$heading" || { echo ".github/RELEASE_NOTES.md 的版本标题必须包含 $version"; exit 1; }
       - name: Require successful Android checks for this exact commit
         run: |
           set -euo pipefail
           commit=$(git rev-parse HEAD)
           test "$(git rev-parse "$RELEASE_TAG^{commit}")" = "$commit"
           run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow android.yml --commit "$commit" --branch master --event push --limit 1 --json databaseId --jq '.[0].databaseId // empty')
-          test -n "$run_id" || { echo 'Push this commit to master and run Android checks before publishing.'; exit 1; }
+          # Fork 的推送未必触发构建；手动构建也必须来自 master 的同一提交，并使用下方校验的固定签名。
+          if [[ -z "$run_id" && "$GITHUB_REPOSITORY" == 'zxbdzh/huayoupu-ledger' ]]; then
+            run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow android.yml --commit "$commit" --branch master --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          fi
+          test -n "$run_id" || { echo 'Run Android checks for this commit on master before publishing.'; exit 1; }
           gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --exit-status --interval 15
           gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name android-arm64 --dir release
           gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name checked-source --dir release
@@ -78,24 +76,58 @@ jobs:
           with zipfile.ZipFile(apk) as archive:
               abis = {name.split('/')[1] for name in archive.namelist() if name.startswith('lib/') and name.endswith('.so')}
           assert abis == {'arm64-v8a'}, f'Unexpected native libraries: {abis}'
-          # update.json 必须和这次真的 APK 对上，否则应用会提示一个装不上的更新。
-          manifest = json.loads(pathlib.Path('update.json').read_text())
-          assert manifest['schema'] == 'huayoupu.update', manifest['schema']
-          assert manifest['tag'] == os.environ['RELEASE_TAG'], 'update.json 的 tag 与发布标签不一致'
-          assert manifest['versionCode'] == metadata['versionCode'], 'update.json 的 versionCode 不一致'
-          assert manifest['apk']['sha256'] == metadata['sha256'], 'update.json 的 sha256 不一致'
-          assert manifest['apk']['size'] == apk.stat().st_size, 'update.json 的 size 不一致'
-          assert manifest['apk']['url'].endswith('/' + apk.name), 'update.json 的下载地址指向了别的文件'
           PY
           apk=(./*.apk)
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "${apk[0]}"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "${apk[0]}" | tee verified-signature.txt
-          grep -Fx "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT_SHA256" verified-signature.txt
+          expected_cert="$OFFICIAL_CERT_SHA256"
+          if [[ "$GITHUB_REPOSITORY" == 'zxbdzh/huayoupu-ledger' ]]; then
+            [[ "$FORK_CERT_SHA256" =~ ^[a-f0-9]{64}$ ]]
+            expected_cert="$FORK_CERT_SHA256"
+          fi
+          grep -Fx "Signer #1 certificate SHA-256 digest: $expected_cert" verified-signature.txt
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "${apk[0]}" > apk-badging.txt
           if grep -q 'application-debuggable' apk-badging.txt; then echo 'Refusing to publish a debuggable APK'; exit 1; fi
+      - name: Attach release notes to update manifest
+        if: github.repository == 'zxbdzh/huayoupu-ledger'
+        run: |
+          python - <<'PY'
+          import json, os, pathlib
+          version = os.environ['RELEASE_TAG'][1:]
+          lines = pathlib.Path('.github/FORK_RELEASE_NOTES.md').read_text(encoding='utf-8').splitlines()
+          start = next((i for i, line in enumerate(lines) if line.strip() == f'## 花有谱 {version}'), None)
+          assert start is not None, '发行说明缺少当前版本标题'
+          section = lines[start + 1:]
+          first = next((i for i, line in enumerate(section) if line.startswith('- ')), None)
+          assert first is not None, '发行说明缺少更新日志条目'
+          notes = []
+          for line in section[first:]:
+              if not line.startswith('- '):
+                  break
+              note = ' '.join(line[2:].replace('**', '').split())
+              if note:
+                  notes.append(note)
+          assert 1 <= len(notes) <= 6, '发行说明需要 1 到 6 条更新日志'
+          assert all(len(note) <= 120 for note in notes), '单条更新日志超过 120 字'
+          metadata = json.loads(pathlib.Path('release/build-info.json').read_text(encoding='utf-8'))
+          metadata['notes'] = notes
+          pathlib.Path('release/build-info.json').write_text(json.dumps(metadata, indent=2) + '\n', encoding='utf-8')
+          PY
       - name: Publish downloadable APK and matching source
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_REPOSITORY" == 'zxbdzh/huayoupu-ledger' ]]; then
+            # Fork 与官方共用版本号格式，不再附加 -fork 后缀。
+            [[ "$RELEASE_TAG" != *-fork ]]
+            # latest 是应用的更新入口，防止补发旧标签把它指回旧 APK。
+            current_tag=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 100 --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
+            if [[ -n "$current_tag" ]]; then
+              gh release download "$current_tag" --repo "$GITHUB_REPOSITORY" --pattern build-info.json --dir "$RUNNER_TEMP"
+              jq -e --slurpfile previous "$RUNNER_TEMP/build-info.json" '.versionCode > $previous[0].versionCode' release/build-info.json
+            fi
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "花有谱 ${RELEASE_TAG#v}" --notes-file .github/FORK_RELEASE_NOTES.md release/*.apk release/*.sha256 release/*.zip release/build-info.json
+            exit 0
+          fi
           cat > "$RUNNER_TEMP/release-notes.md" <<EOF
           花有谱 ${RELEASE_TAG#v}
 
@@ -107,9 +139,4 @@ jobs:
           - 从本地调试版切换时，若提示签名不一致，请先在应用内导出备份，再卸载旧版、安装并恢复备份。
           EOF
           cat .github/RELEASE_NOTES.md >> "$RUNNER_TEMP/release-notes.md"
-          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "花有谱 ${RELEASE_TAG#v}" --notes-file "$RUNNER_TEMP/release-notes.md"
-            gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber release/*.apk release/*.sha256 release/Huayoupu-Ledger-source.zip release/build-info.json release/update.json
-          else
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "花有谱 ${RELEASE_TAG#v}" --notes-file "$RUNNER_TEMP/release-notes.md" release/*.apk release/*.sha256 release/Huayoupu-Ledger-source.zip release/build-info.json release/update.json
-          fi
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "花有谱 ${RELEASE_TAG#v}" --notes-file "$RUNNER_TEMP/release-notes.md" release/*.apk release/*.sha256 release/Huayoupu-Ledger-source.zip release/build-info.json

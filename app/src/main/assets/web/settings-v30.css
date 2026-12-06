@@ -18,6 +18,10 @@
 #settings .payment-app .switch:after{width:20px;height:20px;left:3px;top:3px;transform:translateX(0)}
 #settings .payment-app .switch[aria-checked=true]:after{transform:translateX(16px)}
 #settings .payment-app .switch:before{inset:-11px -2px}
+.payment-defaults{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
+.payment-default-category{display:flex;flex-direction:column;gap:5px;font-size:12px;color:#526276}
+.payment-default-category select{width:100%;min-height:44px;border:1px solid #dbe5eb;border-radius:10px;background:var(--paper,#fff);color:inherit;padding:6px 8px;font:inherit;font-size:14px}
+#settings .payment-settings .payment-category-note{margin:6px 0 0;font-size:11px}
 #settings .payment-settings .payment-note{font-size:11px;color:#718096;margin:9px 0 0;padding-left:14px;position:relative;line-height:1.6}
 #settings .payment-note:before{content:'ⓘ';position:absolute;left:0;color:#7f9bb7}
 #settings>.shake{flex:0 0 auto;min-height:0;height:auto;display:flex;flex-direction:column;margin:0;padding:16px 12px 8px;border-radius:20px;background:linear-gradient(130deg,#e2f0ff,#e6efff 65%,#e7f6ff)}
@@ -40,6 +44,8 @@
 #settings .account-preferences #engine-provider{margin-left:auto;font-size:12px;color:#718096;max-width:44%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #settings .account-preferences .chevron{color:#8297a8;margin-left:auto;font-size:20px}
 #settings .account-preferences #engine-provider+.chevron{margin-left:0}
+#settings .account-preferences #vision-ai-entry-state{margin-left:auto;font-size:12px;color:#718096;white-space:nowrap}
+#settings .account-preferences #vision-ai-entry-state+.chevron{margin-left:6px}
 #settings .about-app{flex:none;margin:-5px 0 -7px;min-height:36px;font-size:11px;color:#718096;padding:7px;align-self:center}
 @media(max-height:780px){.native-app #settings.mobile-active{gap:10px;padding:16px 14px 88px}#settings .payment-settings{padding:13px}#settings .payment-app{padding:9px 7px}#settings>.shake{padding:16px 10px 9px}#settings .shake h2{font-size:20px;margin-bottom:7px}#settings .shake>p{margin-bottom:10px;font-size:11px}#settings .shake .steps{padding:8px 2px}#settings .step{font-size:11px}#settings .step b{width:22px;height:22px;margin-bottom:4px;font-size:14px}#settings .shake-runtime{margin-top:3px;min-height:32px}#settings .account-preferences{flex-basis:150px}#settings .account-preferences>button{padding:9px 0;min-height:50px}}
 @media(max-width:360px){#settings .payment-app{gap:5px;font-size:12px;padding-left:6px;padding-right:6px}#settings .payment-logo{width:27px;height:27px;flex-basis:27px}#settings .payment-logo.wechat svg{width:25px;height:25px}#settings .payment-logo.payment-alipay{font-size:18px}#settings .payment-app .switch{width:38px;height:24px}#settings .payment-app .switch:after{width:18px;height:18px}#settings .payment-app .switch[aria-checked=true]:after{transform:translateX(14px)}#settings .shake-illustration{width:78px;height:74px}#settings .shake h2{font-size:19px;gap:8px}}
@@ -54,6 +60,43 @@
 #settings .payment-app{padding:10px 9px}
 #settings .payment-settings>p{margin-bottom:8px}
 #settings .payment-settings .payment-note{margin:7px 0 0}
+/* AI 视觉识别独立页面：与设置页共用卡片外观，头部沿用二级页面返回条。 */
+.screen-vision-ai{background:linear-gradient(125deg,#f8fafd,#f1f4fa 65%,#f7f9fc)}
+.vision-ai-header{display:flex;align-items:center;gap:8px;min-height:48px;margin:0 0 14px}
+.vision-ai-header h1{flex:1;min-width:0;font-size:19px;font-weight:700;margin:0;text-align:center;line-height:1.4}
+.vision-ai-header button{display:flex;align-items:center;justify-content:center;gap:5px;min-height:44px;min-width:44px;font-size:13px;color:#729c90}
+.vision-ai-header button i{font-size:17px}
+#vision-ai .vision-ai-settings{padding:16px;display:flex;flex-direction:column;gap:10px}
+#vision-ai .vision-ai-settings h2{display:flex;align-items:center;gap:10px;font-size:18px;margin:0;line-height:1.4}
+#vision-ai .vision-ai-settings h2 .switch{margin-left:auto;flex:none}
+#vision-ai .vision-ai-settings>p{font-size:12px;color:#718096;line-height:1.6;margin:0}
+#vision-ai .vision-ai-fields{display:grid;grid-template-columns:1fr;gap:8px}
+#vision-ai .vision-ai-fields label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#526276}
+#vision-ai .vision-ai-fields input,#vision-ai .vision-ai-fields select{width:100%;min-height:40px;border:1px solid #dbe5eb;border-radius:10px;background:var(--paper,#fff);color:inherit;padding:6px 9px;font:inherit;font-size:13px}
+#vision-ai .vision-ai-consent{display:flex;align-items:flex-start;gap:8px;font-size:12px;color:#526276;line-height:1.5}
+#vision-ai .vision-ai-consent input{margin-top:2px;flex:none;width:18px;height:18px}
+/* 能力列表：总开关之外单独控制每项能力，后续新增能力沿用同一行结构。 */
+#vision-ai .vision-ai-capabilities{margin-top:4px;padding-top:10px;border-top:1px solid #e9edf3}
+#vision-ai .vision-ai-capability{display:flex;align-items:center;gap:10px;min-height:52px}
+#vision-ai .vision-ai-capability-copy{display:flex;flex-direction:column;gap:3px;min-width:0}
+#vision-ai .vision-ai-capability-copy b{font-size:14px;font-weight:500;color:inherit}
+#vision-ai .vision-ai-capability-copy span{font-size:11px;color:#718096;line-height:1.4}
+#vision-ai .vision-ai-capability .switch{margin-left:auto;flex:none}
+#vision-ai .vision-ai-note{margin:0;font-size:11px;color:#718096;min-height:16px}
+#vision-ai .vision-ai-actions{display:flex;gap:8px}
+#vision-ai .vision-ai-actions button{flex:1;min-height:40px;border-radius:12px;border:1px solid #dbe5eb;background:#f1f7fa;font-size:13px;color:#2f4858}
+#vision-ai .vision-ai-actions #vision-ai-save{background:#21a38a;border-color:#21a38a;color:#fff}
+/* 商户知识库：单列列表，商户名和分类两行，删除按钮靠右。 */
+#merchant-profiles .merchant-profiles-card{padding:16px;display:flex;flex-direction:column;gap:10px}
+#merchant-profiles .merchant-profiles-card>p{font-size:12px;color:#718096;line-height:1.6;margin:0}
+#merchant-profiles .merchant-profiles-list{display:flex;flex-direction:column}
+#merchant-profiles .merchant-profile{display:flex;align-items:center;gap:10px;min-height:52px;padding:8px 0;border-bottom:1px solid #e9edf3}
+#merchant-profiles .merchant-profile:last-child{border-bottom:0}
+#merchant-profiles .merchant-profile-copy{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
+#merchant-profiles .merchant-profile-copy b{font-size:14px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#merchant-profiles .merchant-profile-copy span{font-size:11px;color:#718096;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#merchant-profiles .merchant-profile-delete{flex:none;min-height:36px;padding:0 12px;border-radius:10px;border:1px solid #e3eaf0;background:#f7fafc;color:#b4544f;font-size:12px}
+#merchant-profiles .merchant-profiles-empty{margin:0;padding:18px 0;text-align:center;font-size:12px;color:#8297a8}
 #settings>.shake{}
 #settings .account-preferences{flex-basis:150px}
 #settings .account-preferences>button{min-height:50px}

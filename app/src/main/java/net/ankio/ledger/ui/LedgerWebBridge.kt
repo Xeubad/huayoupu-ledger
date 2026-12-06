@@ -19,6 +19,8 @@ import net.ankio.ledger.data.AccountTransfers
 import net.ankio.ledger.data.AccountTransfer
 import net.ankio.ledger.data.AccountDetailReadView
 import net.ankio.ledger.data.CustomCategory
+import net.ankio.ledger.data.CategoryCatalog
+import net.ankio.ledger.data.CategoryIcons
 import net.ankio.ledger.data.LedgerReadView
 import net.ankio.ledger.data.paymentProvider
 import net.ankio.ledger.ledger
@@ -27,20 +29,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import kotlinx.coroutines.launch
 
-/**
- * Exposed only to the packaged ledger page; native storage remains the source of truth.
- *
- * One page of ledger rows.
- *
- * The list used to open with 200 rows. With an accessibility service bound, the
- * WebView has to materialise its node tree for every content change, so a page
- * switch that rebuilds the list costs O(rows): 200 rows measured 99-334ms and 800
- * rows 434-1079ms on a Redmi 22081212C, against 9ms for the same work on desktop.
- * 60 rows keeps the first paint and every page switch inside one frame budget;
- * paging continues automatically from the sentinel the list already renders.
- */
-private const val PAGE_SIZE = 60
-
+/** Exposed only to the packaged ledger page; native storage remains the source of truth. */
 class LedgerWebBridge(private val activity: MainActivity) {
     private val app get() = activity.ledger
 
@@ -58,11 +47,165 @@ class LedgerWebBridge(private val activity: MainActivity) {
         failure(error.message ?: "月限额保存失败，请重试").toString()
     }
 
+    /** 视觉 AI 设置只暴露给打包页面；apiKey 永不回传，只给掩码状态。 */
+    private fun visionAiSnapshot(): JSONObject {
+        val config = app.visionSettings.config()
+        return JSONObject()
+            .put("enabled", config.enabled)
+            .put("consent", config.consent)
+            .put("provider", config.provider)
+            .put("baseUrl", config.baseUrl)
+            .put("model", config.model)
+            .put("retries", config.retries)
+            .put("hasApiKey", config.hasApiKey)
+            .put("keyBroken", app.visionSettings.apiKeyBroken())
+            .put("visionEnabled", app.visionSettings.visionCapabilityEnabled())
+            .put("testing", app.visionTesting)
+            .put("testResult", app.visionTestResult)
+            .put("providers", JSONArray().apply {
+                net.ankio.ledger.ocr.VisionAiSettings.Providers.entries.forEach { provider ->
+                    put(JSONObject().put("id", provider.id).put("label", provider.label)
+                        .put("baseUrl", provider.baseUrl).put("model", provider.model))
+                }
+            })
+    }
+
+    /** 商户知识库列表：只下发展示和删除需要的字段。 */
+    private fun merchantProfilesSnapshot(): JSONArray = JSONArray().apply {
+        Direction.values().forEach { direction ->
+            app.store.recentProfiles(direction, limit = 200).forEach { profile ->
+                put(JSONObject().put("key", profile.merchantKey).put("direction", direction.name)
+                    .put("name", profile.merchantName).put("category", profile.category)
+                    .put("updatedAt", profile.updatedAt))
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun deleteMerchantProfile(key: String, direction: String): String = try {
+        checkInput(key.length in 1..128, "商户档案无效")
+        val deleted = app.store.deleteMerchantProfile(key, Direction.valueOf(direction))
+        app.changed()
+        JSONObject().put("ok", deleted).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "删除失败，请重试").toString()
+    }
+
+    @JavascriptInterface
+    fun saveVisionAi(json: String): String = try {
+        checkInput(json.length <= 8192, "配置过大")
+        val input = JSONObject(json)
+        val enabled = input.optBoolean("enabled", false)
+        val consent = input.optBoolean("consent", false)
+        // 开启即上传截图，必须先有明确同意。
+        checkInput(!enabled || consent, "请先同意截图上传说明")
+        val provider = input.optString("provider", "custom")
+        val baseUrl = input.optString("baseUrl", "").trim()
+        val model = input.optString("model", "").trim()
+        val retries = input.optInt("retries", 1).coerceIn(0, 3)
+        if (enabled) {
+            checkInput(baseUrl.isNotBlank(), "请填写 API 地址")
+            val parsed = runCatching { java.net.URL(baseUrl) }.getOrNull()
+            checkInput(parsed != null && parsed.protocol in setOf("http", "https"), "请填写有效的 HTTP 或 HTTPS 地址")
+            checkInput(model.isNotBlank(), "请填写模型名")
+            checkInput(app.visionSettings.apiKey() != null || input.optString("apiKey").isNotBlank(), "请填写 API Key")
+        }
+        val settings = app.visionSettings
+        synchronized(settings) {
+            val previousBaseUrl = settings.config().baseUrl
+            settings.save(enabled, consent, provider, baseUrl, model, retries, input.optString("apiKey"))
+            // 和助手设置保存共用同一把锁，避免换地址与授权提交交错。
+            if (previousBaseUrl != baseUrl) app.assistant.settings.clearConsent()
+        }
+        // 能力开关单独保存，旧版本页面不带该字段时保持原值。
+        if (input.has("visionEnabled")) {
+            app.visionSettings.setVisionCapabilityEnabled(input.optBoolean("visionEnabled", true))
+        }
+        app.changed()
+        JSONObject().put("ok", true).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "AI 视觉识别保存失败").toString()
+    }
+
+    @JavascriptInterface
+    fun clearVisionApiKey(): String = try {
+        app.visionSettings.clearApiKey()
+        app.changed()
+        JSONObject().put("ok", true).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "密钥清除失败").toString()
+    }
+
+    @JavascriptInterface
+    fun testVisionAi() = onMain {
+        if (app.visionTesting) return@onMain
+        val config = app.visionSettings.config()
+        val apiKey = app.visionSettings.apiKey()
+        if (apiKey == null || config.baseUrl.isBlank() || config.model.isBlank()) {
+            app.visionTestResult = "请先填写地址、模型和 API Key"
+            app.changed(); return@onMain
+        }
+        app.visionTesting = true; app.visionTestResult = ""; app.changed()
+        app.scope.launch {
+            app.visionTestResult = runCatching { app.visionClient.test(config, apiKey) }
+                .fold({ "连接成功" }, { it.message ?: "连接失败" })
+            app.visionTesting = false
+            app.changed()
+        }
+    }
+
     /** Production list entry: exactly one bounded page, with a revision for continuation. */
+    /**
+     * 设置页专用：只回开关状态。改一次渠道开关不该重读 60 条账单 + 汇总，
+     * 那是整页快照的成本，而设置页只用得到下面这几个字段。
+     */
+    /** 更新入口：联网构建才有「检查更新」，离线构建只显示导入安装包。 */
+    @JavascriptInterface
+    fun updateInfo(): String = JSONObject()
+        .put("ok", true).put("version", BuildConfig.VERSION_NAME)
+        .put("online", BuildConfig.UPDATE_REPOSITORY.isNotEmpty())
+        .put("auto", activity.forkUpdateAutoEnabled())
+        .toString()
+
+    @JavascriptInterface
+    fun setUpdateAuto(enabled: Boolean) = onMain { activity.setForkUpdateAuto(enabled) }
+
+    @JavascriptInterface
+    fun updateEntry() = onMain { activity.openUpdateEntry() }
+
+    @JavascriptInterface
+    fun settingsSnapshot(): String = try {
+        val channels = JSONObject()
+        listOf(ChannelSettings.Channel.OCR).forEach { channel ->
+            channels.put(channel.key, JSONObject()
+                .put("enabled", app.channels.enabled(channel))
+                .put("permitted", app.channels.permitted(channel)))
+        }
+        val selectedPackages = app.channels.selectedAutoPackages()
+        val applications = JSONArray()
+        PaymentApps.entries.forEach { item ->
+            val installed = runCatching { activity.packageManager.getApplicationInfo(item.packageName, 0) }.isSuccess
+            applications.put(JSONObject().put("packageName", item.packageName).put("label", item.label)
+                .put("selected", item.packageName in selectedPackages).put("installed", installed)
+                .put("defaultCategory", app.channels.defaultCategory(item.packageName) ?: JSONObject.NULL)
+                .put("coverage", if (item.packageName == "com.taobao.taobao") "testing" else "adapted"))
+        }
+        JSONObject().put("ok", true).put("version", BuildConfig.VERSION_NAME)
+            .put("channels", channels)
+            .put("automatic", JSONObject().put("enabled", app.channels.automaticEnabled()).put("applications", applications))
+            .put("captureHealth", app.captureHealth.snapshot())
+            .put("automationRunning", net.ankio.ledger.capture.CaptureRuntime.running && net.ankio.ledger.capture.ScreenCaptureService.current != null)
+            .put("wechatAutoConsented", app.channels.wechatAutoConsented())
+            .put("status", app.channels.lastStatus())
+            .toString()
+    } catch (failure: Exception) {
+        JSONObject().put("ok", false).put("error", failure.message ?: "读取设置失败").toString()
+    }
+
     @JavascriptInterface
     fun snapshotFirst(month:String,search:String,direction:String,known:String):String = synchronized(app.store) {
         val revision=app.revision.value.toString()
-        snapshotViewData(month,search,PAGE_SIZE,direction,known).put("dataRevision",revision).toString()
+        snapshotViewData(month,search,200,direction,known).put("dataRevision",revision).toString()
     }
 
     /** A mutation invalidates the cursor rather than mixing two different ledger views. */
@@ -72,7 +215,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
             val revision=app.revision.value.toString()
             if(expectedRevision!=revision)JSONObject().put("ok",true).put("reset",true).toString()
             else {
-                val view=LedgerReadView(app.store).records(month,search,limit=PAGE_SIZE,direction=direction,beforeAt=beforeAt,beforeId=beforeId)
+                val view=LedgerReadView(app.store).records(month,search,direction=direction,beforeAt=beforeAt,beforeId=beforeId)
                     .put("summary",JSONObject()).put("month",month)
                 val result=buildSnapshot(view).put("dataRevision",revision)
                 if(app.revision.value.toString()!=revision)JSONObject().put("ok",true).put("reset",true).toString()
@@ -87,29 +230,30 @@ class LedgerWebBridge(private val activity: MainActivity) {
 
     private fun snapshotViewData(month:String,search:String,limit:Int,direction:String,known:String):JSONObject = try {
         val read=LedgerReadView(app.store)
-        // No wall-clock component: a 30s bucket made this key miss almost every time,
-        // so the "unchanged" short-circuit never fired and every refresh paid a full
-        // SQLite read + JSON serialisation + bridge crossing. Time-dependent copy is
-        // formatted in the WebView, so only real state belongs in the key.
         val key="${app.revision.value}|$month|$search|$limit|$direction|${app.channels.permitted(ChannelSettings.Channel.OCR)}|${net.ankio.ledger.capture.CaptureRuntime.running}|${net.ankio.ledger.capture.ScreenCaptureService.current!=null}"
         if(known==key)JSONObject().put("ok",true).put("unchanged",true)
         else {
-            val pageSize=limit.coerceIn(1,200)
-            val view=read.records(month,search,limit=pageSize,direction=direction)
+            val view=read.records(month,search,limit=200,direction=direction)
             // Each page is bounded, even when the caller requests more history.
-            val pages=limit.coerceIn(pageSize,1_000_000)/pageSize
+            val pages=limit.coerceIn(200,1_000_000)/200
             for(page in 1 until pages) {
                 if(!view.getBoolean("hasMore"))break
-                val next=read.records(month,search,page*pageSize,pageSize,direction)
+                val next=read.records(month,search,page*200,200,direction)
                 val rows=next.getJSONArray("records");repeat(rows.length()){view.getJSONArray("records").put(rows.getJSONObject(it))}
                 view.put("hasMore",next.getBoolean("hasMore"))
             }
-            view.put("summary",read.summary(month,search=search)).put("month",month)
+            view.put("summary",read.summary(month)).put("month",month)
             buildSnapshot(view).put("viewKey",key)
         }
     } catch(_:Exception) { failure("账本读取失败，请重试") }
 
     private fun buildSnapshot(view:JSONObject?=null):JSONObject = try {
+        val disabledCategories = app.store.disabledCategories()
+        val categoryDisabled = JSONObject()
+        Direction.entries.forEach { direction ->
+            categoryDisabled.put(if (direction == Direction.EXPENSE) "expense" else "income",
+                JSONArray(disabledCategories[direction].orEmpty().sorted()))
+        }
         val records = JSONArray()
         val requestedIds=view?.getJSONArray("records")?.let { rows -> (0 until rows.length()).mapTo(mutableSetOf()) { rows.getJSONObject(it).getLong("id") } }
         val availableOwners = if(requestedIds==null)app.screenshots.availableOwners() else app.store.availableScreenshotOwners(requestedIds)
@@ -178,7 +322,13 @@ class LedgerWebBridge(private val activity: MainActivity) {
                 } ?: JSONObject.NULL)
             })
         }
-        val channels = channelsJson()
+        val channels = JSONObject()
+        listOf(ChannelSettings.Channel.OCR).forEach { channel ->
+            val state = JSONObject()
+                .put("enabled", app.channels.enabled(channel))
+                .put("permitted", app.channels.permitted(channel))
+            channels.put(channel.key, state)
+        }
         val accounts = JSONArray()
         val defaultAccountUid=app.store.defaultAccount()?.uid
         val channelDefaults=app.store.channelDefaultAccounts()
@@ -192,32 +342,72 @@ class LedgerWebBridge(private val activity: MainActivity) {
                 .put("isAlipayDefault",channelDefaults["alipay"]==account.uid))
         }
         val custom = JSONObject()
-        val icons = JSONObject()
         val categories = app.store.customCategories()
         Direction.entries.forEach { direction ->
-            val names = JSONArray()
+            // 自定义分类带 parent：null 表示一级，非空表示挂在某个一级下的二级。
+            val values = JSONArray()
             categories.filter { it.direction == direction }.forEach {
-                names.put(it.name)
-                icons.put(it.name, it.icon)
+                values.put(JSONObject().put("name", it.name).put("parent", it.parent ?: JSONObject.NULL))
             }
-            custom.put(if (direction == Direction.EXPENSE) "expense" else "income", names)
+            custom.put(if (direction == Direction.EXPENSE) "expense" else "income", values)
         }
-        val automatic = automaticJson()
+        val categoryNames = JSONObject()
+        val renames = app.store.categoryRenames()
+        Direction.entries.forEach { direction ->
+            val labels = JSONObject()
+            renames.filter { it.direction == direction }.forEach { labels.put(it.path, it.name) }
+            categoryNames.put(if (direction == Direction.EXPENSE) "expense" else "income", labels)
+        }
+        val categoryIcons = JSONObject()
+        val icons = app.store.categoryIcons().groupBy { it.direction }
+        Direction.entries.forEach { direction ->
+            val selected = JSONObject()
+            icons[direction].orEmpty().forEach { selected.put(it.path, it.icon) }
+            categoryIcons.put(if (direction == Direction.EXPENSE) "expense" else "income", selected)
+        }
+        val categoryIconChoices = JSONArray(CategoryIcons.choices.values.map {
+            JSONObject().put("id", it.id).put("label", it.label)
+        })
+        // 分类树只由 Kotlin 维护一份；封存状态单独下发，由前端在选择器与管理页里各自过滤。
+        val categoryTree = JSONObject()
+        Direction.entries.forEach { direction ->
+            categoryTree.put(if (direction == Direction.EXPENSE) "expense" else "income", JSONArray().apply {
+                CategoryCatalog.ordered(CategoryCatalog.groups(direction), app.store.categoryOrder(direction)).forEach { group ->
+                    put(JSONObject().put("name", group.name).put("icon", group.icon)
+                        .put("children", JSONArray(group.children)))
+                }
+            })
+        }
+        val applications=JSONArray()
+        val selectedPackages=app.channels.selectedAutoPackages()
+        PaymentApps.entries.forEach { item ->
+            val installed=runCatching { activity.packageManager.getApplicationInfo(item.packageName,0) }.isSuccess
+            applications.put(JSONObject().put("packageName",item.packageName).put("label",item.label)
+                .put("selected",item.packageName in selectedPackages).put("installed",installed)
+                .put("defaultCategory",app.channels.defaultCategory(item.packageName)?:JSONObject.NULL)
+                .put("coverage",if(item.packageName=="com.taobao.taobao")"testing" else "adapted"))
+        }
         JSONObject().put("ok", true).put("version", BuildConfig.VERSION_NAME)
+            .put("categoryDisabled", categoryDisabled)
             .put("ledgerView",view?.let { JSONObject().put("hasMore",it.getBoolean("hasMore")).put("summary",it.getJSONObject("summary"))
                 .put("nextCursor",it.opt("nextCursor")?:JSONObject.NULL) }?:JSONObject.NULL)
             .put("pendingDeletion",app.store.pendingDeletion()?.let { JSONObject().put("id",it.id).put("expiresAt",it.expiresAt) }?:JSONObject.NULL)
             .put("records", records).put("recognitionTasks",tasks).put("channels", channels)
-            .put("accounts", accounts).put("customCategories", custom).put("categoryIcons", icons)
+            .put("accounts", accounts).put("customCategories", custom).put("categoryTree", categoryTree)
+            .put("categoryIcons", categoryIcons).put("categoryIconChoices", categoryIconChoices)
+            .put("categoryNames", categoryNames).put("categoryMigration", app.store.categoryMigrationSummary() ?: JSONObject.NULL)
             .put("bankOptions",JSONArray().apply { AccountBanks.entries.forEach {
                 put(JSONObject().put("kind",it.kind).put("label",it.label).put("icon",it.icon))
             } })
             .put("captureHealth",app.captureHealth.snapshot())
             .put("automationRunning", net.ankio.ledger.capture.CaptureRuntime.running && net.ankio.ledger.capture.ScreenCaptureService.current != null)
             .put("wechatAutoConsented",app.channels.wechatAutoConsented())
-            .put("automatic",automatic)
+            .put("automatic",JSONObject().put("enabled",app.channels.automaticEnabled()).put("applications",applications))
             .put("screenshotStorage",app.screenshots.stats())
             .put("monthlyBudgetCents",app.monthlyBudget.cents())
+            .put("visionAi", visionAiSnapshot())
+            .put("cloudBackup", cloudBackupSnapshot())
+            .put("merchantProfiles", merchantProfilesSnapshot())
             .put("status", app.channels.lastStatus())
     } catch (_: Exception) {
         // An explicit error avoids making a failed read look like an empty ledger.
@@ -276,6 +466,17 @@ class LedgerWebBridge(private val activity: MainActivity) {
     }
 
     @JavascriptInterface
+    fun prepareCsvExport(mode:String,from:String,through:String) {
+        if(mode !in setOf("all","range"))return
+        onMain { activity.prepareCsvExport(mode,from,through) }
+    }
+
+    @JavascriptInterface
+    fun exportPreparedCsv(token:String) {
+        onMain { activity.exportPreparedCsv(token) }
+    }
+
+    @JavascriptInterface
     fun importBills()=onMain { activity.importBills() }
 
     @JavascriptInterface
@@ -297,6 +498,25 @@ class LedgerWebBridge(private val activity: MainActivity) {
         checkInput(category.length<=1024,"分类无效")
         LedgerReadView(app.store).records(month,offset=offset,direction=direction,category=category,reimbursement=reimbursement,statistical=true).put("ok",true).toString()
     } catch(_:Exception) { failure("明细读取失败，请重试").toString() }
+
+    @JavascriptInterface
+    fun statisticsRange(from: String, through: String, monthly: Boolean, reimbursement: String): String = try {
+        synchronized(app.store) {
+            JSONObject().put("ok", true)
+                .put("summary", LedgerReadView(app.store).statistics(from, through, monthly, reimbursement)).toString()
+        }
+    } catch (_: Exception) { failure("统计读取失败，请重试").toString() }
+
+    @JavascriptInterface
+    fun statisticsRangeRecords(from: String, through: String, direction: String, category: String, beforeAt: Long, beforeId: Long, reimbursement: String): String = try {
+        checkInput(category.length <= 8192, "分类无效")
+        val selected = JSONArray(category)
+        checkInput(selected.length() <= 1, "分类无效")
+        val exactCategory = if (selected.length() == 0) null else selected.getString(0)
+        checkInput((beforeAt == 0L && beforeId == 0L) || (beforeAt > 0 && beforeId > 0), "分页位置无效")
+        LedgerReadView(app.store).statisticsRecords(from, through, direction, exactCategory,
+            beforeAt.takeIf { it != 0L }, beforeId.takeIf { it != 0L }, reimbursement).put("ok", true).toString()
+    } catch (_: Exception) { failure("明细读取失败，请重试").toString() }
 
     @JavascriptInterface
     fun save(json: String): String = try {
@@ -347,6 +567,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
                     capture = Capture(Source.MANUAL, "manual", "", now),
                     bill = ParsedBill(null, null, "", "其他", now, null, true, ""),
                     state = RecordState.POSTED)
+                // 旧渠道标注仅随记录兼容保留，账户选择统一交给既有 accountUid 链路。
                 val saved = app.store.saveEdited(base.copy(
                     bill = base.bill.copy(amountCents = cents, direction = direction,
                         merchant = merchant, category = category, occurredAt = occurredAt,
@@ -361,7 +582,11 @@ class LedgerWebBridge(private val activity: MainActivity) {
                     app.tasks.image(taskId)?.let { app.store.attachScreenshot(saved.id,it) }
                     app.tasks.update(taskId,"SUCCEEDED","已手动补录账单",saved.id)
                 }
+                // 用户确认入账即写商户档案，下次识别优先沿用。
+                app.store.rememberMerchant(saved)
                 app.changed()
+                // 分享进来的账单确认保存后回到分享前的应用
+                activity.shareRecordConfirmed(saved.id)
                 JSONObject().put("ok", true).put("id", saved.id)
             }
         }
@@ -564,34 +789,66 @@ class LedgerWebBridge(private val activity: MainActivity) {
         failure("账户删除失败，请稍后重试").toString()
     }
 
+    /** 一级分类上移/下移一格。 */
     @JavascriptInterface
-    fun addCategory(name: String, direction: String, icon: String): String = try {
-        val category = categoryInput(name, direction, icon)
-        val added = app.store.addCategory(category)
+    fun moveCategory(direction: String, path: String, delta: Int): String = try {
+        val moved = app.store.moveCategory(Direction.valueOf(direction.uppercase()), path, delta)
+        if (moved) app.changed()
+        JSONObject().put("ok", true).put("moved", moved).toString()
+    } catch (error: Exception) {
+        JSONObject().put("ok", false).put("error", error.message ?: "排序保存失败").toString()
+    }
+
+    /** 恢复一级分类的默认顺序。 */
+    @JavascriptInterface
+    fun resetCategoryOrder(direction: String): String = try {
+        app.store.resetCategoryOrder(Direction.valueOf(direction.uppercase()))
         app.changed()
-        JSONObject().put("ok", true).put("added", added).toString()
+        JSONObject().put("ok", true).toString()
+    } catch (error: Exception) {
+        JSONObject().put("ok", false).put("error", error.message ?: "恢复顺序失败").toString()
+    }
+
+    /** 封存 / 恢复某个分类：只影响选择器，历史账单的分类文本不改。 */
+    @JavascriptInterface
+    fun setCategoryDisabled(direction: String, path: String, disabled: Boolean): String = try {
+        app.store.setCategoryDisabled(Direction.valueOf(direction.uppercase()), path, disabled)
+        // 让 revison 变化，下一次快照才会重新下发分类树（否则 unchanged 短路会把旧树带回来）。
+        app.changed()
+        JSONObject().put("ok", true).toString()
+    } catch (error: Exception) {
+        JSONObject().put("ok", false).put("error", error.message ?: "分类状态保存失败").toString()
+    }
+
+    @JavascriptInterface
+    fun addCategory(name: String, direction: String, parent: String): String = try {
+        val category = categoryInput(name, direction, parent)
+        checkInput(app.store.addCategory(category), "分类已存在")
+        app.changed()
+        JSONObject().put("ok", true).put("added", true).toString()
     } catch (error: InvalidInput) {
         failure(error.message ?: "分类数据无效").toString()
+    } catch (error: IllegalArgumentException) {
+        failure(error.message ?: "分类名称无效").toString()
     } catch (_: Exception) {
         failure("分类保存失败，请重试").toString()
     }
 
     @JavascriptInterface
-    fun setCategoryIcon(name: String, direction: String, icon: String): String = try {
-        app.store.setCategoryIcon(categoryInput(name, direction, icon))
+    fun editCategory(path: String, direction: String, name: String, icon: String): String = try {
+        val input = categoryInput(name.ifEmpty { path.substringAfterLast('/') }, direction, "")
+        app.store.editCategory(input.direction, path, input.name.takeIf { name.isNotEmpty() }, icon.ifEmpty { null })
         app.changed()
         JSONObject().put("ok", true).toString()
-    } catch (error: InvalidInput) {
-        failure(error.message ?: "分类数据无效").toString()
     } catch (error: IllegalArgumentException) {
-        failure(error.message ?: "分类数据无效").toString()
+        failure(error.message ?: "分类名称无效").toString()
     } catch (_: Exception) {
-        failure("分类图标保存失败，请重试").toString()
+        failure("分类保存失败，请重试").toString()
     }
 
     @JavascriptInterface
-    fun deleteCategory(name: String, direction: String): String = try {
-        app.store.deleteCategory(categoryInput(name, direction))
+    fun deleteCategory(name: String, direction: String, parent: String): String = try {
+        app.store.deleteCategory(categoryInput(name, direction, parent))
         app.changed()
         JSONObject().put("ok", true).toString()
     } catch (error: InvalidInput) {
@@ -600,56 +857,21 @@ class LedgerWebBridge(private val activity: MainActivity) {
         failure("分类删除失败，请重试").toString()
     }
 
-    private fun categoryInput(name: String, direction: String, icon: String = CustomCategory.TAG_ICON): CustomCategory {
+    private fun categoryInput(name: String, direction: String, parent: String): CustomCategory {
         checkInput(name.length <= 40 && name.isNotBlank(), "分类名称需为 1 至 40 个字符")
         val parsed = when (direction) {
             "expense" -> Direction.EXPENSE
             "income" -> Direction.INCOME
             else -> throw InvalidInput("分类收支类型无效")
         }
-        return CustomCategory(name.trim(), parsed, icon)
+        // 空字符串表示一级；非空时必须是一个已有的上级名称。
+        val trimmedParent = parent.trim().ifEmpty { null }
+        checkInput(trimmedParent == null || trimmedParent.length <= 40, "上级分类无效")
+        return CustomCategory(name.trim(), parsed, trimmedParent)
     }
 
     @JavascriptInterface
     fun importImage() = onMain { activity.importImage() }
-
-    /** 设置页专用：只回通道、支付应用、采集健康与运行态，不带账单/账户/分类。
-     *  「我的」页每点一次开关都要刷新状态，走全量快照会白读 60 条账单再序列化一遍。 */
-    @JavascriptInterface
-    fun settingsSnapshot(): String = try {
-        JSONObject().put("ok", true).put("version", BuildConfig.VERSION_NAME)
-            .put("channels", channelsJson())
-            .put("automatic", automaticJson())
-            .put("captureHealth", app.captureHealth.snapshot())
-            .put("automationRunning", net.ankio.ledger.capture.CaptureRuntime.running && net.ankio.ledger.capture.ScreenCaptureService.current != null)
-            .put("wechatAutoConsented", app.channels.wechatAutoConsented())
-            .put("status", app.channels.lastStatus())
-            .toString()
-    } catch (error: Exception) {
-        JSONObject().put("ok", false).put("error", error.message ?: "无法读取设置状态").toString()
-    }
-
-    private fun channelsJson(): JSONObject {
-        val channels = JSONObject()
-        listOf(ChannelSettings.Channel.OCR).forEach { channel ->
-            channels.put(channel.key, JSONObject()
-                .put("enabled", app.channels.enabled(channel))
-                .put("permitted", app.channels.permitted(channel)))
-        }
-        return channels
-    }
-
-    private fun automaticJson(): JSONObject {
-        val applications = JSONArray()
-        val selectedPackages = app.channels.selectedAutoPackages()
-        PaymentApps.entries.forEach { item ->
-            val installed = runCatching { activity.packageManager.getApplicationInfo(item.packageName, 0) }.isSuccess
-            applications.put(JSONObject().put("packageName", item.packageName).put("label", item.label)
-                .put("selected", item.packageName in selectedPackages).put("installed", installed)
-                .put("coverage", if (item.packageName == "com.taobao.taobao") "testing" else "adapted"))
-        }
-        return JSONObject().put("enabled", app.channels.automaticEnabled()).put("applications", applications)
-    }
 
     @JavascriptInterface
     fun setChannel(key: String, enabled: Boolean) {
@@ -697,6 +919,14 @@ class LedgerWebBridge(private val activity: MainActivity) {
     }
 
     @JavascriptInterface
+    fun setPaymentDefaultCategory(packageName:String,category:String):String = try {
+        checkInput(packageName in setOf(PaymentApps.WECHAT,PaymentApps.ALIPAY),"不支持的支付应用")
+        checkInput(category.isEmpty() || category in app.store.topLevelCategoryNames(Direction.EXPENSE),"请选择有效的支出类别")
+        app.channels.setDefaultCategory(packageName,category.ifEmpty { null });app.changed()
+        JSONObject().put("ok",true).toString()
+    } catch(e:Exception) { failure(e.message?:"无法保存默认类别").toString() }
+
+    @JavascriptInterface
     fun repairCapture()=onMain { activity.repairCapture() }
 
     @JavascriptInterface
@@ -729,20 +959,135 @@ class LedgerWebBridge(private val activity: MainActivity) {
         }
     }
 
-    /** 「版本与更新」这一行要显示当前版本，并决定点开是导入还是检查。 */
-    @JavascriptInterface
-    fun updateInfo(): String = JSONObject()
-        .put("ok", true)
-        .put("version", BuildConfig.VERSION_NAME)
-        .put("online", BuildConfig.ONLINE_UPDATE)
-        .put("lastCheck", if (BuildConfig.ONLINE_UPDATE) activity.updateLastCheckLabel() else "")
-        .toString()
+    // ---- 云端备份 ----
+
+    /** 云备份配置与内存状态；密码只回传“是否已保存”，明文永不进入页面。 */
+    private fun cloudBackupSnapshot(): JSONObject {
+        val config = app.cloudBackupSettings.config()
+        return JSONObject()
+            .put("type", config.type.name)
+            .put("webdav", JSONObject()
+                .put("url", config.webdav.url)
+                .put("username", config.webdav.username)
+                .put("remoteDir", config.webdav.remoteDir)
+                .put("hasSecret", config.webdav.hasSecret)
+                .put("secretBroken", app.cloudBackupSettings.webDavSecretBroken()))
+            .put("s3", JSONObject()
+                .put("endpoint", config.s3.endpoint)
+                .put("region", config.s3.region)
+                .put("bucket", config.s3.bucket)
+                .put("accessKey", config.s3.accessKey)
+                .put("prefix", config.s3.prefix)
+                .put("pathStyle", config.s3.pathStyle)
+                .put("hasSecret", config.s3.hasSecret)
+                .put("secretBroken", app.cloudBackupSettings.s3SecretBroken()))
+            .put("ready", config.ready())
+            .put("lastBackupAt", config.lastBackupAt)
+            .put("lastBackupName", config.lastBackupName)
+            .put("busy", app.cloudBackupBusy)
+            .put("message", app.cloudBackupMessage)
+            .put("testing", app.cloudBackupTesting)
+            .put("testResult", app.cloudBackupTestResult)
+            .put("files", JSONArray().apply {
+                app.cloudBackupFiles.forEach { file ->
+                    put(JSONObject().put("name", file.name).put("size", file.size).put("modifiedAt", file.modifiedAt))
+                }
+            })
+    }
 
     @JavascriptInterface
-    fun updateEntry() = onMain { activity.openUpdateEntry() }
+    fun saveCloudBackup(json: String): String = try {
+        checkInput(json.length <= 4096, "配置过大")
+        val input = JSONObject(json)
+        when (input.optString("type")) {
+            "WEBDAV" -> {
+                val url = input.optString("url").trim()
+                checkInput(url.isNotBlank(), "请填写 WebDAV 地址")
+                val parsed = runCatching { java.net.URL(url) }.getOrNull()
+                checkInput(parsed != null && parsed.protocol in setOf("http", "https"), "WebDAV 地址需以 http:// 或 https:// 开头")
+                app.cloudBackupSettings.saveWebDav(url, input.optString("username"), input.optString("remoteDir"), input.optString("secret"))
+            }
+            "S3" -> {
+                val endpoint = input.optString("endpoint").trim()
+                checkInput(endpoint.isNotBlank(), "请填写 S3 服务地址")
+                val parsed = runCatching { java.net.URL(endpoint) }.getOrNull()
+                checkInput(parsed != null && parsed.protocol in setOf("http", "https"), "S3 服务地址需以 http:// 或 https:// 开头")
+                checkInput(input.optString("bucket").isNotBlank(), "请填写存储桶")
+                checkInput(input.optString("accessKey").isNotBlank(), "请填写 Access Key")
+                checkInput(app.cloudBackupSettings.s3Secret() != null || input.optString("secret").isNotBlank(), "请填写 Secret Key")
+                app.cloudBackupSettings.saveS3(endpoint, input.optString("region"), input.optString("bucket"),
+                    input.optString("accessKey"), input.optString("prefix"), input.optBoolean("pathStyle", true), input.optString("secret"))
+            }
+            else -> throw InvalidInput("请选择备份类型")
+        }
+        app.changed()
+        JSONObject().put("ok", true).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "云备份设置保存失败").toString()
+    }
 
+    /** test/list/backup/restore/delete 都在后台执行；进度和结果通过 snapshot 回读。 */
     @JavascriptInterface
-    fun updateEntryFrom(json:String) = withPageOrigin(json) { bounds,radius -> activity.openUpdateEntry(bounds,radius) }
+    fun cloudBackupAction(action: String, name: String): String = try {
+        checkInput(!app.cloudBackupBusy, "正在处理，请稍候")
+        checkInput(app.cloudBackupSettings.config().ready(), "请先填写并保存云备份设置")
+        when (action) {
+            "test" -> {
+                app.cloudBackupTesting = true; app.cloudBackupTestResult = ""; app.changed()
+                app.scope.launch {
+                    app.cloudBackupTestResult = runCatching { app.cloudBackup.check() }
+                        .fold({ "连接成功" }, { it.message ?: "连接失败" })
+                    app.cloudBackupTesting = false; app.changed()
+                }
+            }
+            "list" -> runCloudAction {
+                val files = app.cloudBackup.list()
+                app.cloudBackupFiles = files
+                if (files.isEmpty()) "云端还没有备份" else "找到 ${files.size} 份备份"
+            }
+            "backup" -> runCloudAction {
+                val saved = app.cloudBackup.backup()
+                app.cloudBackupFiles = app.cloudBackup.list()
+                "已备份到云端：$saved"
+            }
+            "restore" -> {
+                checkInput(name.endsWith(".zip"), "备份文件无效")
+                runCloudAction {
+                    val count = app.cloudBackup.restore(name)
+                    // 和本地恢复一致：恢复后不自动开启采集，系统授权也需要重新确认。
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        ChannelSettings.Channel.entries.forEach { app.channels.set(it, false) }
+                        net.ankio.ledger.capture.CaptureRuntime.stopSafely()
+                        app.changed()
+                    }
+                    "已恢复 $count 笔账单，采集保持暂停"
+                }
+            }
+            "delete" -> {
+                checkInput(name.endsWith(".zip"), "备份文件无效")
+                runCloudAction {
+                    app.cloudBackup.delete(name)
+                    app.cloudBackupFiles = app.cloudBackup.list()
+                    "已删除 $name"
+                }
+            }
+            else -> throw InvalidInput("未知操作")
+        }
+        JSONObject().put("ok", true).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "云备份操作失败").toString()
+    }
+
+    /** 统一维护忙碌状态；失败也把原因写回页面，不用让用户猜。 */
+    private fun runCloudAction(block: suspend () -> String) {
+        app.cloudBackupBusy = true; app.cloudBackupMessage = ""; app.changed()
+        app.scope.launch {
+            val message = try { block() } catch (error: Exception) { error.message ?: "操作失败，请重试" }
+            app.cloudBackupBusy = false
+            app.cloudBackupMessage = message
+            app.changed()
+        }
+    }
 
     @JavascriptInterface
     fun about() = onMain { activity.showAbout() }
@@ -789,6 +1134,9 @@ class LedgerWebBridge(private val activity: MainActivity) {
     fun setupAction(action:String) { if(action in setOf("open","check","close","restricted","back","skip","view:battery","view:autostart","view:task_lock","reset:autostart","reset:task_lock","open:accessibility","open:battery_oem","open:battery","open:task_lock","open:autostart"))onMain { activity.permissionSetup.action(action) } }
 
     @JavascriptInterface
+    fun setupDefaultCategory(category:String)=onMain { activity.permissionSetup.selectCategory(category) }
+
+    @JavascriptInterface
     fun revokeChannel(key: String) = onMain { activity.revokeChannel(key) }
 
     @JavascriptInterface
@@ -817,6 +1165,181 @@ class LedgerWebBridge(private val activity: MainActivity) {
         checkInput(value is Int || value is Long, "字段必须是整数：$key")
         return (value as Number).toLong().also {
             checkInput(it in minimum..maximum, "字段超出范围：$key")
+        }
+    }
+
+    // ---- 账本助手 ----
+
+    /** 助手配置、会话列表与运行状态；服务凭据只给掩码状态。 */
+    @JavascriptInterface
+    fun assistantSnapshot(): String = JSONObject().apply {
+        val shared = app.visionSettings
+        val (config, service, apiKey) = synchronized(shared) {
+            Triple(app.assistant.settings.config(), shared.config(), shared.apiKey())
+        }
+        val sameAddress = service.baseUrl.isNotBlank() && config.consentBaseUrl == service.baseUrl
+        put("enabled", config.enabled)
+        put("chatConsent", sameAddress && config.chatConsent)
+        put("summaryConsent", sameAddress && config.summaryConsent)
+        put("model", config.model)
+        put("consentBaseUrl", config.consentBaseUrl)
+        put("baseUrl", service.baseUrl)
+        put("provider", service.provider)
+        put("hasApiKey", service.hasApiKey)
+        put("apiKeyBroken", service.hasApiKey && apiKey == null)
+        put("allowed", app.assistant.settings.allows(config, service.baseUrl, apiKey))
+        put("runningSession", app.assistant.runningSession ?: JSONObject.NULL)
+        put("testing", app.assistantTesting)
+        put("testResult", app.assistantTestResult)
+        put("sessions", org.json.JSONArray(app.assistant.sessions.sessions()))
+    }.toString()
+
+    /** 单个会话全文，含历史卡片快照；断网也能读。 */
+    @JavascriptInterface
+    fun assistantSession(id: String): String = try {
+        app.assistant.sessions.load(id)?.toString() ?: failure("会话不存在").toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "会话读取失败").toString()
+    }
+
+    @JavascriptInterface
+    fun assistantNew(): String = try {
+        JSONObject().put("ok", true).put("session", app.assistant.sessions.create()).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "新建会话失败").toString()
+    }
+
+    /** 明细沿用报告的筛选条件，不能退化成按月份和关键词搜索。 */
+    @JavascriptInterface
+    fun assistantReportRecords(detail: String, grouped: Boolean, category: String, beforeAt: Long, beforeId: Long): String = try {
+        checkInput(detail.length <= 8192 && category.length <= 1024, "报告筛选无效")
+        app.assistant.reportRecords(JSONObject(detail), category.takeIf { grouped }, beforeAt, beforeId).toString()
+    } catch (_: Exception) {
+        failure("明细读取失败，请重试").toString()
+    }
+
+    @JavascriptInterface
+    fun assistantAsk(sessionId: String, question: String): String = try {
+        checkInput(question.length <= 1000, "问题过长")
+        val error = app.assistant.ask(sessionId, question)
+        if (error == null) JSONObject().put("ok", true).toString()
+        else failure(error).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "发送失败").toString()
+    }
+
+    @JavascriptInterface
+    fun assistantChoose(sessionId: String, field: String, value: String): String = try {
+        checkInput(value.length <= 100, "选择内容过长")
+        val error = app.assistant.choose(sessionId, field, value)
+        if (error == null) JSONObject().put("ok", true).toString()
+        else failure(error).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "选择失败").toString()
+    }
+
+    @JavascriptInterface
+    fun assistantCancel(): String = try {
+        app.assistant.runningSession?.let(app.assistant::interrupt)
+        app.assistant.cancel()
+        JSONObject().put("ok", true).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "取消失败").toString()
+    }
+
+    @JavascriptInterface
+    fun assistantRename(id: String, title: String): String = try {
+        val text = title.trim()
+        checkInput(text.isNotEmpty(), "标题不能为空")
+        checkInput(text.length <= 24, "标题最多 24 个字")
+        if (app.assistant.sessions.rename(id, text)) JSONObject().put("ok", true).toString()
+        else failure("会话不存在").toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "改名失败").toString()
+    }
+
+    @JavascriptInterface
+    fun assistantDelete(id: String): String = try {
+        app.assistant.sessions.delete(id)
+        app.changed()
+        JSONObject().put("ok", true).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "删除失败").toString()
+    }
+
+    @JavascriptInterface
+    fun assistantClear(): String = try {
+        app.assistant.cancel()
+        app.assistant.sessions.clear()
+        app.changed()
+        JSONObject().put("ok", true).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "清空失败").toString()
+    }
+
+    /** 助手授权与模型单独保存，服务地址和 Key 仍由视觉设置管理。 */
+    @JavascriptInterface
+    fun saveAssistant(json: String): String = try {
+        checkInput(json.length <= 4096, "配置过大")
+        val input = JSONObject(json)
+        val enabled = input.optBoolean("enabled", false)
+        val consent = input.opt("chatConsent") == true
+        val summaryConsent = input.opt("summaryConsent") == true
+        val model = input.optString("model", "").trim()
+        val shared = app.visionSettings
+        val saved = synchronized(shared) {
+            val baseUrl = shared.config().baseUrl
+            // 页面只提交渲染时看到的地址；服务变动后不能把旧勾选写到新地址。
+            if (input.opt("baseUrl") != baseUrl) return@synchronized false
+            if (enabled) {
+                checkInput(baseUrl.isNotBlank(), "请先在 AI 设置中填写服务地址")
+                checkInput(consent, "请先同意发送对话")
+                checkInput(summaryConsent, "请先同意发送账单统计摘要")
+                checkInput(shared.apiKey() != null, "请先在 AI 设置中填写 API Key")
+                checkInput(model.isNotBlank(), "请填写助手使用的文本模型")
+            }
+            app.assistant.settings.save(enabled, consent, model, baseUrl, summaryConsent = summaryConsent)
+            true
+        }
+        if (saved) {
+            app.changed()
+            JSONObject().put("ok", true).toString()
+        } else {
+            failure("服务地址已变更，请核对新地址后重新同意").put("addressChanged", true).toString()
+        }
+    } catch (error: Exception) {
+        failure(error.message ?: "助手设置保存失败").toString()
+    }
+
+    /** 连接测试与工具能力探针分开反馈；探针只用固定合成输入，不查询账本。 */
+    @JavascriptInterface
+    fun testAssistant(withTools: Boolean) = onMain {
+        if (app.assistantTesting) return@onMain
+        val config = app.assistant.settings.config()
+        val service = app.visionSettings.config()
+        val apiKey = app.visionSettings.apiKey()
+        if (apiKey == null || service.baseUrl.isBlank() || config.model.isBlank()) {
+            app.assistantTestResult = "请先填写服务地址、助手模型和 API Key"
+            app.changed(); return@onMain
+        }
+        app.assistantTesting = true; app.assistantTestResult = ""; app.changed()
+        app.scope.launch {
+            val body = JSONObject().put("model", config.model).put("temperature", 0)
+                .put("messages", org.json.JSONArray().put(JSONObject().put("role", "user")
+                    .put("content", if (withTools) "查询本月支出" else "ping")))
+            if (withTools) {
+                body.put("tools", org.json.JSONArray(net.ankio.ledger.assistant.AssistantTools.declarations().map {
+                    JSONObject().put("type", "function").put("function", net.ankio.ledger.assistant.AssistantOutbound.function(it))
+                }))
+            }
+            app.assistantTestResult = runCatching {
+                app.assistant.transport.complete(service.baseUrl.trimEnd('/') + "/chat/completions", apiKey, body)
+            }.fold(
+                { if (withTools) "模型支持工具调用" else "连接成功" },
+                { it.message ?: "测试失败" },
+            )
+            app.assistantTesting = false
+            app.changed()
         }
     }
 

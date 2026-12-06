@@ -32,7 +32,7 @@ body.permission-open>.workspace{filter:blur(4px);pointer-events:none}
 .no-flex-gap #detailDialog .permission-privacy>div{margin-left:13px}
 .no-flex-gap #detailDialog .permission-mini span{margin-top:14px}
 @media(prefers-reduced-motion:reduce){#detailDialog{animation:none!important}}
-@media(orientation:landscape){#detailDialog.sms-sheet{max-width:560px;max-height:min(94%,var(--vvh,100dvh))}}
+@media(orientation:landscape){#detailDialog.sms-sheet{max-width:560px;max-height:94%}}
 
 /* The independent upload choice remains readable without hiding the primary action. */
 #detailDialog.page-auto-consent .permission-shield{width:48px;height:48px;font-size:27px;margin:0 auto 12px}
@@ -47,7 +47,7 @@ body.permission-open>.workspace{filter:blur(4px);pointer-events:none}
 #detailDialog.page-auto-consent .permission-cta{font-size:15px;width:100%}
 
 /* V30 sequential setup reference. Overflow stays available for accessibility and small screens. */
-#detailDialog.system-flow{padding:36px 19px 22px;max-height:min(94dvh,var(--vvh,100dvh));color:#101a2b}
+#detailDialog.system-flow{padding:36px 19px 22px;max-height:94dvh;color:#101a2b}
 #detailDialog.system-flow .flow-progress{margin:14px 0 21px}
 #detailDialog.system-flow .sms-sheet-close{width:29px;height:29px;background:#f0f2f6;border-radius:50%;right:15px;top:15px;font-size:22px;color:#566174}
 #detailDialog.system-flow button{cursor:pointer}

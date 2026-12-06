@@ -3,8 +3,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <!-- 安装自己下载/导入的更新包。这不是联网权限，账本仍然只在本机。 -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 可选的视觉 AI 识别需要联网；默认关闭，只有用户主动配置后才发起请求。 -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <queries>
         <package android:name="com.tencent.mm" />
         <package android:name="com.eg.android.AlipayGphone" />
@@ -12,17 +12,27 @@
     </queries>
     <application android:name=".LedgerApp" android:label="花有谱" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/AppTheme" android:allowBackup="false" android:fullBackupContent="false"
-        android:dataExtractionRules="@xml/data_extraction_rules" android:supportsRtl="true">
-        <activity android:name=".ui.MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
+        android:dataExtractionRules="@xml/data_extraction_rules" android:supportsRtl="true"
+        android:usesCleartextTraffic="${cleartextTraffic}">
+        <!-- singleTask：从分享面板进来时复用栈里已有的实例。
+             若用 singleTop，花有谱在后台时会新建一个实例，旧实例的 collector 会先把识别结果消费掉，
+             新实例便一直停在「识别中」。 -->
+        <activity android:name=".ui.MainActivity" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.updates"
-            android:exported="false" android:grantUriPermissions="true">
-            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths" />
-        </provider>
+        <!-- 分享面板里的独立入口：用「花有谱识别」区别于主图标，用户一眼看出是直接识别图片 -->
+        <activity-alias android:name=".ShareRecognition" android:targetActivity=".ui.MainActivity"
+            android:exported="true" android:label="花有谱识别">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity-alias>
         <service android:name="com.google.android.accessibility.selecttospeak.SelectToSpeakService" android:exported="true"
             android:label="花有谱 · 页面识别" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>

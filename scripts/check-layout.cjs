@@ -76,7 +76,10 @@ const plant=count=>{
  }));
  const page=(from,size)=>{const slice=all.slice(from,from+size);return {records:slice,ledgerView:{hasMore:from+size<all.length,nextCursor:slice.length?{occurredAt:slice.at(-1).occurredAt,id:slice.at(-1).id}:null,summary:{totals:{expense:all.length*1500,income:0,expenseCount:all.length,incomeCount:0},previous:{},categories:[],days:[]}}};
  };
- const base={ok:true,channels:{ocr:{enabled:true,permitted:true}},accounts:[],bankOptions:[],recognitionTasks:[],automatic:{enabled:false,applications:[]},captureHealth:{ready:true,shakeReady:true,shakeStatus:'ready',shakeMessage:'摇一摇运行中',lastSuccessfulAt:at},automationRunning:true,month};
+ const base={ok:true,channels:{ocr:{enabled:true,permitted:true}},accounts:[],bankOptions:[],recognitionTasks:[],automatic:{enabled:false,applications:[]},captureHealth:{ready:true,shakeReady:true,shakeStatus:'ready',shakeMessage:'摇一摇运行中',lastSuccessfulAt:at},automationRunning:true,month,
+  // 记账面板的分类宫格来自 categoryTree；缺了它抽屉是空的，下面点分类那一步就没得点。
+  categoryTree:{expense:[{name:'餐饮',icon:'utensils',children:['三餐','外卖']},{name:'交通',icon:'bus',children:['公交地铁']},{name:'购物',icon:'bag-shopping',children:[]}],income:[{name:'职业收入',icon:'briefcase',children:['薪资']}]},
+  categoryNames:{expense:{'餐饮':'餐饮'},income:{}},categoryIcons:{expense:{},income:{}},categoryIconChoices:[],customCategories:{expense:[],income:[]},categoryDisabled:{expense:[],income:[]},screenshotStorage:{},visionAi:{},cloudBackup:{},merchantProfiles:[],monthlyBudgetCents:0};
  window.LedgerNative={
   snapshotFirst(){return JSON.stringify({...base,month,...page(0,60),dataRevision:'1',viewKey:'k1'})},
   recordPage(month_,query,direction,beforeAt,beforeId){const from=all.findIndex(r=>r.id===beforeId);return JSON.stringify({ok:true,...page(Math.max(0,from+1),60),dataRevision:'1'})},
@@ -118,7 +121,8 @@ const plant=count=>{
     // category screen is measured first (it must not slice the grid) and then the pad.
     assert.equal(await page.locator('#manual-panel .entry-keyboard').isVisible(),false,
       'manual panel must not show the number pad before a category is picked');
-    await page.evaluate(()=>document.querySelector('#category-grid .category-choice').click());
+    // 有二级的分类点了只展开二级，得挑一个没有二级的才会进金额阶段。
+ await page.evaluate(()=>{const pick=[...document.querySelectorAll('#category-grid .category-choice')].find(b=>/购物/.test(b.textContent));pick.click()});
     await page.waitForTimeout(260);
     await audit('manual amount');
     const pad=await page.locator('#manual-panel .entry-keyboard').boundingBox();

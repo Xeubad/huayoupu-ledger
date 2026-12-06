@@ -47,16 +47,11 @@ object AccountBanks {
     )
 }
 
-data class CustomCategory(val name: String, val direction: Direction, val icon: String = TAG_ICON) {
+data class CustomCategory(val name: String, val direction: Direction, val parent: String? = null) {
     fun validate() {
         require(name.isNotBlank() && name.length <= 40 && name == name.trim()) { "分类名称需为 1 至 40 个字符" }
-        // Icons are Font Awesome class suffixes rendered as `fa-solid fa-<icon>` in the
-        // WebView, so only the bare slug is accepted and nothing else can be injected.
-        require(ICON_SLUG.matches(icon)) { "分类图标标识无效" }
-    }
-
-    companion object {
-        const val TAG_ICON = "tag"
-        private val ICON_SLUG = Regex("[a-z0-9-]{1,40}")
+        // 斜杠是“一级/二级”的存储分隔符，名称里不允许出现。
+        require('/' !in name) { "分类名称不能包含 /" }
+        require(parent == null || parent.isNotBlank() && parent.length <= 40) { "上级分类无效" }
     }
 }

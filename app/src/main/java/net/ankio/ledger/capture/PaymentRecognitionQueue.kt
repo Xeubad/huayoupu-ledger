@@ -19,7 +19,7 @@ class PaymentRecognitionQueue(private val app:LedgerApp,
     @Synchronized fun size()=jobs.size
 
     @Synchronized fun enqueue(id:Long,pkg:String,automatic:Boolean,
-        factory:()->CaptureProcessor={CaptureProcessor(app)},feedback:(String,Boolean)->Unit={message,loading->deliver(id,message,loading)}):Boolean {
+        factory:()->CaptureProcessor={CaptureProcessor(app)},feedback:(String,Boolean)->Unit={message,loading->deliver(id,message,loading,automatic)}):Boolean {
         if(jobs.containsKey(id))return true
         if(!hasCapacity())return false
         val epoch=if(automatic)app.channels.automaticGeneration(pkg) else app.channels.generation(ChannelSettings.Channel.OCR)
@@ -78,11 +78,11 @@ class PaymentRecognitionQueue(private val app:LedgerApp,
         IngestResult.Ignored -> "未识别到金额，请重试"
         is IngestResult.Skipped -> result.message
     }
-    private fun deliver(id:Long,message:String,loading:Boolean) {
+    private fun deliver(id:Long,message:String,loading:Boolean,automatic:Boolean) {
         val linked=if(!loading && message.startsWith("已记账 ¥"))app.tasks.recordId(id)?.takeIf { app.store.get(it)!=null } else null
         val display=if(!loading && message.startsWith("已记账 ¥") && linked==null)"账单已移除，未新增记账" else message
         val service=ScreenCaptureService.current
-        if(service!=null)service.showQueuedFeedback(display,loading,linked)
+        if(service!=null)service.showQueuedFeedback(display,loading,linked,automatic)
         else { app.channels.status(display);app.changed() }
     }
 

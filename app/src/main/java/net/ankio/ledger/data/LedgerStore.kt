@@ -9,6 +9,8 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import net.ankio.ledger.core.*
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.UUID
 
 data class LedgerRecord(
@@ -25,6 +27,7 @@ data class LedgerRecord(
     val requiresReimbursement: Boolean = false,
     val accountUid: String? = null,
     val accountEffect: Long = 0,
+    val userProvider: String? = null,
 ) {
     fun existing() = ExistingBill(id, capture.source, capture.origin, capture.text,
         bill.amountCents, bill.direction, bill.merchant, bill.occurredAt, bill.transactionId, bill.timeExplicit)
@@ -39,8 +42,9 @@ sealed class IngestResult {
 
 data class DeletedRecord(val id:Long,val expiresAt:Long)
 
-class LedgerStore(context: Context, private val name: String = "ledger.db", private val screenshots: ScreenshotStore = ScreenshotStore.get(context)) : SQLiteOpenHelper(context, name, null, 15) {
+class LedgerStore(context: Context, private val name: String = "ledger.db", private val screenshots: ScreenshotStore = ScreenshotStore.get(context)) : SQLiteOpenHelper(context, name, null, DATABASE_VERSION) {
     internal val reimbursementContext: Context = context.applicationContext
+    private val appContext: Context = context.applicationContext
     internal val reimbursementDirectory = java.io.File(context.filesDir, "reimbursement-originals/" + UUID.nameUUIDFromBytes(name.toByteArray()).toString())
     private fun imageOwner(id: Long) = "ledger:$name:$id"
     private fun historyOwner(id: Long, sequence: Int) = if (sequence == 1) imageOwner(id) else "ledger:$name:$id:history:$sequence"
@@ -83,27 +87,81 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         ReimbursementStore.createSchema(db)
         AccountPostings.create(db)
         AccountTransfers.createSchema(db)
-        addCategoryIconColumn(db)
+        createShareProviderColumn(db)
+        CategoryNames.create(db)
+        CategoryIcons.create(db)
+        MerchantProfiles.create(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        check(oldVersion in 1..20 && newVersion==21) { "Unsupported database migration $oldVersion → $newVersion" }
         if(oldVersion<13)upgradeLegacy(db,oldVersion,13)
-        check(oldVersion in 1..14 && newVersion==15) { "Unsupported database migration $oldVersion → $newVersion" }
-        AccountPostings.create(db)
-        AccountTransfers.createSchema(db)
-        // v15: custom categories remember the icon the user picked. Existing rows fall
-        // back to the generic tag glyph, so the picker keeps rendering after upgrade.
-        if(oldVersion<15)addCategoryIconColumn(db)
+        if(oldVersion<14) {
+            AccountPostings.create(db)
+            AccountTransfers.createSchema(db)
+        }
+        createShareProviderColumn(db)
+        // 两级分类：先备份旧分类文本，再挂 parent 列并迁移旧内置值。
+        if(oldVersion<16)migrateCategories(db)
+        CategoryNames.create(db)
+        CategoryIcons.create(db)
+        // v20：商户分类记忆升级为商户档案，旧表数据迁移后删除。
+        if(oldVersion<20) MerchantProfiles.migrateFromCategories(db)
+        // v21：分类封存表，内置与自定义共用一套「隐藏了哪些」的记录。
+        if(oldVersion<21) CategoryState.create(db)
     }
 
-    private fun addCategoryIconColumn(db:SQLiteDatabase) {
-        // SQLite 没有 ADD COLUMN IF NOT EXISTS，所以这里先看列在不在：测试用 fixture 把新库
-        // 投影回旧版本（列已存在），真实老库才是缺列要补的那种。
-        val present=db.rawQuery("PRAGMA table_info(custom_categories)",null).use { cursor ->
-            generateSequence { if(cursor.moveToNext())cursor.getString(1) else null }.any { it=="icon" }
+    /**
+     * v16：custom_categories 增加 parent；records.category 的旧内置值按 CategoryCatalog 映射一次。
+     * 迁移不可逆，先把 uid→旧分类写入应用私有目录作为兜底。
+     */
+    private fun migrateCategories(db: SQLiteDatabase) {
+        val snapshot = JSONArray()
+        db.rawQuery("SELECT uid, category FROM records", null).use { cursor ->
+            while (cursor.moveToNext()) snapshot.put(
+                JSONObject().put("uid", cursor.getString(0)).put("category", cursor.getString(1)))
         }
-        if(present)return
-        db.execSQL("ALTER TABLE custom_categories ADD COLUMN icon TEXT NOT NULL DEFAULT '${CustomCategory.TAG_ICON}'")
+        val dir = appContext.filesDir
+        // 只保留最近一份分类迁移备份，避免反复升级时堆积。
+        dir.listFiles { file -> file.name.startsWith("category-migration-") }
+            ?.forEach { it.delete() }
+        java.io.File(dir, "category-migration-${System.currentTimeMillis()}.json")
+            .writeText(JSONObject().put("version", 1).put("records", snapshot).toString())
+
+        // 从 v1 直升时 createAccountsAndCategories 已用新表结构，需避免重复加列。
+        val hasParent = db.rawQuery("PRAGMA table_info(custom_categories)", null).use { c ->
+            var found = false
+            while (c.moveToNext()) if (c.getString(c.getColumnIndexOrThrow("name")) == "parent") found = true
+            found
+        }
+        if (!hasParent) db.execSQL("ALTER TABLE custom_categories ADD COLUMN parent TEXT")
+
+        var changed = 0
+        Direction.entries.forEach { direction ->
+            val names = db.rawQuery("SELECT DISTINCT category FROM records WHERE direction=?",
+                arrayOf(direction.name)).use { c ->
+                buildList { while (c.moveToNext()) add(c.getString(0)) }
+            }
+            names.forEach { old ->
+                val new = CategoryCatalog.migrationTarget(direction, old) ?: return@forEach
+                if (new == old) return@forEach
+                changed += db.update("records", ContentValues().apply { put("category", new) },
+                    "category=? AND direction=?", arrayOf(old, direction.name))
+            }
+        }
+        appContext.getSharedPreferences(PREFS_CATEGORY_MIGRATION, Context.MODE_PRIVATE).edit()
+            .putInt(KEY_CATEGORY_MIGRATION_CHANGED, changed)
+            .putLong(KEY_CATEGORY_MIGRATION_AT, System.currentTimeMillis())
+            .apply()
+    }
+
+    /** 分类迁移结果，供前端显示一次性提示；没有迁移过时返回 null。 */
+    fun categoryMigrationSummary(): JSONObject? {
+        val prefs = appContext.getSharedPreferences(PREFS_CATEGORY_MIGRATION, Context.MODE_PRIVATE)
+        if (!prefs.contains(KEY_CATEGORY_MIGRATION_CHANGED)) return null
+        return JSONObject()
+            .put("changed", prefs.getInt(KEY_CATEGORY_MIGRATION_CHANGED, 0))
+            .put("at", prefs.getLong(KEY_CATEGORY_MIGRATION_AT, 0))
     }
 
     private fun upgradeLegacy(db:SQLiteDatabase,oldVersion:Int,newVersion:Int) {
@@ -204,6 +262,14 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     /** Read-only resolution for feedback after an already-known capture. */
     fun matchingIdentity(capture:Capture,bill:ParsedBill):LedgerRecord? = identityMatch(readableDatabase,capture,bill)?.let { get(it.id) }
 
+    private fun createShareProviderColumn(db:SQLiteDatabase) {
+        // 用户标注不参与退款、去重或账户匹配，原始支付证据保留在 capture 中。
+        val exists=db.rawQuery("PRAGMA table_info(records)",null).use { c ->
+            generateSequence { if(c.moveToNext())c.getString(1) else null }.any { it=="user_provider" }
+        }
+        if(!exists)db.execSQL("ALTER TABLE records ADD COLUMN user_provider TEXT CHECK(user_provider IS NULL OR (user_provider IN ('wechat','alipay') AND source='IMAGE' AND origin='share'))")
+    }
+
     private fun createRefunds(db: SQLiteDatabase) {
         val columns=db.rawQuery("PRAGMA table_info(records)",null).use { c -> buildSet { while(c.moveToNext())add(c.getString(1)) } }
         mapOf("refund_provider" to "TEXT","refund_original" to "INTEGER","refund_amount" to "INTEGER",
@@ -303,8 +369,10 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE,
             name TEXT NOT NULL, description TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount >= 0),
             kind TEXT NOT NULL, type TEXT NOT NULL CHECK(type IN ('ASSET', 'LIABILITY')))""")
+        CategoryState.create(db)
         db.execSQL("""CREATE TABLE custom_categories (
             name TEXT NOT NULL, direction TEXT NOT NULL CHECK(direction IN ('EXPENSE', 'INCOME')),
+            parent TEXT,
             PRIMARY KEY(direction, name))""")
     }
 
@@ -317,7 +385,13 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     }
 
     @Synchronized
-    fun ingest(capture: Capture, bill: ParsedBill, eventKey: String? = null, screenshot: ByteArray? = null, merchantIcon: ByteArray? = null, requireReview: Boolean = false): IngestResult {
+    fun ingest(capture: Capture, bill: ParsedBill, eventKey: String? = null, screenshot: ByteArray? = null, merchantIcon: ByteArray? = null, requireReview: Boolean = false, defaultCategory: String? = null): IngestResult {
+        // 识别器仍输出旧一级名，入库前统一换成新分类树，避免新账单继续写旧值。
+        val normalized = bill.copy(category = CategoryCatalog.normalizeLegacy(bill.direction, bill.category))
+        return ingestNormalized(capture, normalized, eventKey, screenshot, merchantIcon, requireReview, defaultCategory)
+    }
+
+    private fun ingestNormalized(capture: Capture, bill: ParsedBill, eventKey: String? = null, screenshot: ByteArray? = null, merchantIcon: ByteArray? = null, requireReview: Boolean = false, defaultCategory: String? = null): IngestResult {
         require(screenshot == null || screenshot.isNotEmpty() && screenshot.size <= 5 * 1024 * 1024) { "Invalid screenshot size" }
         require(merchantIcon == null || merchantIcon.isNotEmpty() && merchantIcon.size <= 128 * 1024) { "Invalid icon size" }
         val db = writableDatabase
@@ -417,7 +491,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
                 val previous = requireNotNull(get(duplicate.id))
                 val promoted=previous.state==RecordState.REVIEW && previous.duplicateId==null && previous.bill.refund==null &&
                     previous.capture.source in setOf(Source.OCR,Source.IMAGE) && !requireReview && bill.reliable
-                val original=if(promoted)previous.copy(bill=bill,state=RecordState.POSTED,reason=bill.reason,duplicateId=null)
+                val original=if(promoted)previous.copy(bill=withAutomaticCategory(bill,defaultCategory),state=RecordState.POSTED,reason=bill.reason,duplicateId=null)
                     else enrichPaymentPresentation(db,previous,capture,bill,merchantIcon)
                 if(promoted)check(db.update("records",values(original),"id=?",arrayOf(original.id.toString()))==1)
                 if(promoted)AccountPostings.synchronize(db,original.id,assignDefault=true)
@@ -460,9 +534,11 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             }
             val reason = if(refundedPaymentCandidate!=null) "疑似为已退款账单的原付款页面，请核对后保存"
                 else if (possible != null) "疑似与已有账单重复，请核对后保存" else bill.reason
-            val record = LedgerRecord(capture = capture, bill = bill.copy(reason = reason),
-                state = if (!requireReview && bill.reliable && bill.amountCents != null && bill.direction != null && possible == null)
-                    RecordState.POSTED else RecordState.REVIEW,
+            val state = if (!requireReview && bill.reliable && bill.amountCents != null && bill.direction != null && possible == null)
+                RecordState.POSTED else RecordState.REVIEW
+            val classified = if (state == RecordState.POSTED) withAutomaticCategory(bill, defaultCategory) else bill
+            val record = LedgerRecord(capture = capture, bill = classified.copy(reason = reason),
+                state = state,
                 reason = reason,
                 duplicateId = possible?.id)
             val id = db.insertOrThrow("records", null, values(record))
@@ -611,11 +687,13 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         }
         require(amount <= Money.MAX_CENTS) { "金额过大" }
         require(record.bill.direction != null) { "请选择收入或支出" }
+        // 旧渠道标注只读兼容，确认与编辑均不得创建或修改它，也不参与账户路由。
+        val userProvider=previous?.userProvider
         // Category/note edits must not erase the native success-page provenance used by later details.
         val provenance=previous?.takeIf { isAutomaticPayment(it) && it.bill.amountCents==record.bill.amountCents &&
             it.bill.direction==record.bill.direction && it.bill.merchant==record.bill.merchant &&
             it.bill.occurredAt==record.bill.occurredAt && it.bill.timeExplicit==record.bill.timeExplicit }?.reason.orEmpty()
-        val posted = record.copy(accountEffect=previous?.accountEffect ?: 0,identities=previous?.identities ?: record.identities,bill = record.bill.copy(reliable = true, reason = provenance),
+        val posted = record.copy(userProvider=userProvider,accountEffect=previous?.accountEffect ?: 0,identities=previous?.identities ?: record.identities,bill = record.bill.copy(reliable = true, reason = provenance),
             state = RecordState.POSTED, reason = provenance, duplicateId = null)
         val db = writableDatabase
         db.beginTransaction()
@@ -1170,7 +1248,12 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         return ids
     }
 
-    companion object { const val UNDO_WINDOW_MS=6_000L }
+    companion object { const val DATABASE_VERSION = 21
+        const val UNDO_WINDOW_MS=6_000L
+        private const val PREFS_CATEGORY_MIGRATION = "ledger_category_migration"
+        private const val KEY_CATEGORY_MIGRATION_CHANGED = "changed"
+        private const val KEY_CATEGORY_MIGRATION_AT = "at"
+    }
 
     fun accounts(): List<LedgerAccount> = readableDatabase.query("accounts", null, null, null,
         null, null, "id ASC").use { cursor -> buildList { while (cursor.moveToNext()) add(readAccount(cursor)) } }
@@ -1231,33 +1314,236 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         } finally { db.endTransaction() }
     }
 
+    internal fun categoryRenames() = CategoryNames.read(readableDatabase)
+
+    internal fun categoryLabel(direction: Direction?, path: String): String =
+        if (direction == null) path else CategoryNames.labels(categoryRenames(), direction, path)
+
+    @Synchronized internal fun renameCategory(rename: CategoryRename) {
+        rename.validate()
+        require(CategoryNames.nameAvailable(rename, categoryRenames(), customCategories())) { "同级分类已使用这个名称" }
+        CategoryNames.set(writableDatabase, rename)
+    }
+
+    internal fun mergeCategoryRenames(incoming: List<CategoryRename>) {
+        val local = categoryRenames().toMutableList()
+        val custom = customCategories()
+        // 合并备份时，本机改名和已用名称优先，避免覆盖用户在本机的修改。
+        for (rename in incoming) {
+            if (local.none { it.direction == rename.direction && it.path == rename.path } &&
+                CategoryNames.nameAvailable(rename, local, custom)) {
+                CategoryNames.set(writableDatabase, rename)
+                local += rename
+            }
+        }
+    }
+
+    internal fun categoryIcons() = CategoryIcons.read(readableDatabase)
+
+    @Synchronized internal fun editCategory(direction: Direction, path: String, name: String?, icon: String?) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            require(path in categoryNames(direction)) { "分类不存在" }
+            icon?.let { CategoryIcon(direction, path, it).validate() }
+            // 改名与换图标同次保存，失败时两项一起回滚。
+            name?.let { renameCategory(CategoryRename(direction, path, it)) }
+            CategoryIcons.set(db, direction, path, icon)
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    internal fun mergeCategoryIcons(incoming: List<CategoryIcon>) {
+        if (incoming.isEmpty()) return
+        val local = categoryIcons().mapTo(mutableSetOf()) { it.direction to it.path }
+        val paths = Direction.entries.associateWith { categoryNames(it).toSet() }
+        for (item in incoming) {
+            item.validate()
+            // 与分类名称一致，备份只补齐本机没有的设置。
+            if (item.path in paths.getValue(item.direction) && local.add(item.direction to item.path)) {
+                CategoryIcons.set(writableDatabase, item.direction, item.path, item.icon)
+            }
+        }
+    }
+
+    fun categoryNames(direction: Direction): List<String> {
+        val builtIn = CategoryCatalog.builtInNames(direction)
+        // 自定义一级存自身名称，自定义二级存“一级/二级”，与 records.category 的约定一致。
+        val custom = customCategories().filter { it.direction == direction }
+            .map { if (it.parent == null) it.name else "${it.parent}/${it.name}" }
+        // 封存的分类不再作为合法候选：识别器、AI 提示词、自动入账都拿不到它。
+        return CategoryCatalog.usable((builtIn + custom).distinct(), direction, CategoryState.disabled(readableDatabase, direction))
+    }
+
+    /** 只含一级，用于自动入账默认类别等不应落到二级的配置。 */
+    fun topLevelCategoryNames(direction: Direction): List<String> =
+        CategoryCatalog.usable((CategoryCatalog.topLevelNames(direction) +
+            customCategories().filter { it.direction == direction && it.parent == null }.map { it.name }).distinct(),
+            direction, CategoryState.disabled(readableDatabase, direction))
+
+    private fun withAutomaticCategory(bill: ParsedBill, defaultCategory: String?): ParsedBill {
+        // 默认类别只补齐自动入账中的「其他」；删掉的自定义类别也不再使用。
+        // 分类已归一化，落库的兜底名是「其他支出」。
+        return if (bill.direction == Direction.EXPENSE && bill.category in setOf("其他", "其他支出") &&
+            defaultCategory != null && defaultCategory in topLevelCategoryNames(Direction.EXPENSE))
+            bill.copy(category = defaultCategory) else bill
+    }
+
+    @Synchronized fun updateBillCategory(id: Long, uid: String, category: String): Boolean {
+        val record = get(id) ?: return false
+        val direction = record.bill.direction ?: return false
+        if (record.uid != uid || record.state != RecordState.POSTED) return false
+        if (category == record.bill.category) return true
+        if (category !in categoryNames(direction)) return false
+        // 只修改这一笔的分类，不重算账户余额或覆盖账单其他字段。
+        val updated = writableDatabase.update("records", ContentValues().apply { put("category",category) },
+            "id=? AND uid=?", arrayOf(id.toString(),uid)) == 1
+        // 用户主动改分类即视为学习：记住该商户，下次识别直接命中。
+        if (updated) rememberMerchantCategory(record, category)
+        return updated
+    }
+
+    /** 商户记忆与历史统计，供识别阶段决策分类。 */
+    fun merchantCategory(merchantKey: String, direction: Direction): String? =
+        MerchantProfiles.get(readableDatabase, merchantKey, direction)?.category
+
+    fun merchantProfile(merchantKey: String, direction: Direction): MerchantProfile? =
+        MerchantProfiles.get(readableDatabase, merchantKey, direction)
+
+    fun categoryHistory(merchant: String, direction: Direction): Map<String, Int> =
+        MerchantProfiles.history(readableDatabase, merchant, direction)
+
+    /** 最近更新的商户档案，识别时注入提示词。 */
+    fun recentProfiles(direction: Direction, limit: Int = MerchantProfiles.RECENT_LIMIT): List<MerchantProfile> =
+        MerchantProfiles.recent(readableDatabase, direction, limit)
+
+    /** 删除商户档案；已有账单和统计不受影响。 */
+    @Synchronized
+    fun deleteMerchantProfile(merchantKey: String, direction: Direction): Boolean =
+        MerchantProfiles.delete(writableDatabase, merchantKey, direction)
+
+    /** 用户确认入账：写入商户档案，标签和备注一并保留。 */
+    @Synchronized
+    fun rememberMerchant(record: LedgerRecord) {
+        val key = MerchantNames.key(record.bill.merchant) ?: return
+        val direction = record.bill.direction ?: return
+        MerchantProfiles.upsert(writableDatabase, MerchantProfile(
+            merchantKey = key, direction = direction, merchantName = record.bill.merchant,
+            category = record.bill.category, tags = record.tags, note = record.note,
+            source = MerchantProfiles.SOURCE_USER, updatedAt = System.currentTimeMillis()))
+    }
+
+    /** 用户改分类：只更新档案的分类，保留商户名、标签和备注。 */
+    @Synchronized
+    private fun rememberMerchantCategory(record: LedgerRecord, category: String) {
+        val key = MerchantNames.key(record.bill.merchant) ?: return
+        val direction = record.bill.direction ?: return
+        val db = writableDatabase
+        val existing = MerchantProfiles.get(db, key, direction)
+        MerchantProfiles.upsert(db, (existing ?: MerchantProfile(key, direction, record.bill.merchant, category))
+            .copy(merchantName = record.bill.merchant.ifBlank { existing?.merchantName.orEmpty() },
+                category = category, updatedAt = System.currentTimeMillis()))
+    }
+
     fun customCategories(): List<CustomCategory> = readableDatabase.query("custom_categories", null,
         null, null, null, null, "direction ASC, rowid ASC").use { cursor -> buildList {
+        val parentIndex = cursor.getColumnIndexOrThrow("parent")
         while (cursor.moveToNext()) add(CustomCategory(cursor.getString(cursor.getColumnIndexOrThrow("name")),
             Direction.valueOf(cursor.getString(cursor.getColumnIndexOrThrow("direction"))),
-            cursor.getString(cursor.getColumnIndexOrThrow("icon"))))
+            if (cursor.isNull(parentIndex)) null else cursor.getString(parentIndex)))
     } }
 
-    /** Only the icon changes here: the name is the identity that past bills point at. */
-    @Synchronized
-    fun setCategoryIcon(category: CustomCategory) {
-        category.validate()
-        writableDatabase.update("custom_categories", ContentValues().apply { put("icon", category.icon) },
-            "direction = ? AND name = ?", arrayOf(category.direction.name, category.name))
+    /** 每个收支方向被隐藏（封存）的分类路径；一级是名字，二级是「父/子」。 */
+    fun disabledCategories(): Map<Direction, Set<String>> = Direction.entries.associateWith { direction ->
+        CategoryState.disabled(readableDatabase, direction)
     }
+
+    /** 一级分类的自定义顺序；没有记录的按内置顺序跟在后头。 */
+    fun categoryOrder(direction: Direction): List<String> = CategoryState.order(readableDatabase, direction)
+
+    /**
+     * 把某个一级分类上移/下移一格。只在「可视一级」范围内交换，写回完整位次表。
+     * 二级顺序由 CategoryCatalog 决定，不参与排序。
+     */
+    @Synchronized
+    fun moveCategory(direction: Direction, path: String, delta: Int): Boolean {
+        val tops = topLevelCategoryNames(direction)
+        val index = tops.indexOf(path)
+        if (index < 0) return false
+        val target = index + delta
+        if (target !in tops.indices) return false
+        val reordered = tops.toMutableList().apply { add(target, removeAt(index)) }
+        CategoryState.saveOrder(writableDatabase, direction, reordered)
+        return true
+    }
+
+    /** 清掉自定义位次，回到 CategoryCatalog 的默认顺序。 */
+    @Synchronized
+    fun resetCategoryOrder(direction: Direction) {
+        CategoryState.saveOrder(writableDatabase, direction, emptyList())
+    }
+
+    /**
+     * 封存 / 恢复一个分类。内置分类只记录路径，自定义分类仍留在 custom_categories 里——
+     * 封存只影响选择器，历史账单里的分类文本永远不改。
+     */
+    @Synchronized
+    fun setCategoryDisabled(direction: Direction, path: String, disabled: Boolean) {
+        require(path.isNotBlank() && path.length <= 120) { "分类路径无效" }
+        val custom = customCategories().any { it.direction == direction && categoryPath(it) == path }
+        val builtIn = CategoryCatalog.exists(direction, path)
+        require(custom || builtIn) { "分类不存在" }
+        CategoryState.set(writableDatabase, direction, path, disabled)
+    }
+
+    private fun categoryPath(category: CustomCategory): String =
+        category.parent?.let { "$it/${category.name}" } ?: category.name
 
     @Synchronized
     fun addCategory(category: CustomCategory): Boolean {
         category.validate()
-        return writableDatabase.insertWithOnConflict("custom_categories", null, categoryValues(category),
+        if (category.parent != null) {
+            val customParents = customCategories()
+                .filter { it.direction == category.direction && it.parent == null }
+                .map { it.name }
+            require(CategoryCatalog.isTopLevel(category.direction, category.parent) || category.parent in customParents) {
+                "上级分类不存在"
+            }
+        }
+        val siblings = if (category.parent == null) CategoryCatalog.topLevelNames(category.direction)
+            else CategoryCatalog.childNames(category.direction, category.parent)
+        require(category.name !in siblings && categoryRenames().none {
+            it.direction == category.direction && it.path.substringBeforeLast('/', "") == category.parent.orEmpty() && it.name == category.name
+        }) { "同级分类已使用这个名称" }
+        val inserted = writableDatabase.insertWithOnConflict("custom_categories", null, categoryValues(category),
             SQLiteDatabase.CONFLICT_IGNORE) != -1L
+        // 重新加回一个曾被封存的同名分类时，顺手恢复显示，避免「加了却看不到」。
+        if (inserted) CategoryState.set(writableDatabase, category.direction, categoryPath(category), false)
+        return inserted
     }
 
     @Synchronized fun deleteCategory(category: CustomCategory) {
         category.validate()
         // Past bills keep their original category text after removal from the picker.
-        writableDatabase.delete("custom_categories", "direction = ? AND name = ?",
-            arrayOf(category.direction.name, category.name))
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val paths = categoryNames(category.direction).toSet()
+            db.delete("custom_categories", "direction = ? AND name = ? AND COALESCE(parent,'') = COALESCE(?,'')",
+                arrayOf(category.direction.name, category.name, category.parent))
+            // 删除自定义一级时，其下自定义二级一并移出选择器；历史账单文本不变。
+            if (category.parent == null) {
+                db.delete("custom_categories", "direction = ? AND parent = ?",
+                    arrayOf(category.direction.name, category.name))
+            }
+            // 仅清掉实际移除的路径，避免影响同名内置分类或另一收支方向。
+            for (path in paths - categoryNames(category.direction).toSet()) {
+                CategoryIcons.set(db, category.direction, path, null)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     @Synchronized
@@ -1324,7 +1610,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     }
 
     private fun categoryValues(category: CustomCategory) = ContentValues().apply {
-        put("name", category.name); put("direction", category.direction.name); put("icon", category.icon)
+        put("name", category.name); put("direction", category.direction.name); put("parent", category.parent)
     }
 
     private fun readAccount(cursor: Cursor) = LedgerAccount(
@@ -1346,12 +1632,13 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         put("uid", r.uid); put("source", r.capture.source.name); put("origin", r.capture.origin)
         put("raw_text", r.capture.text); put("received_at", r.capture.receivedAt)
         put("amount", r.bill.amountCents); put("direction", r.bill.direction?.name)
-        put("merchant", r.bill.merchant); put("category", r.bill.category)
+        put("merchant", r.bill.merchant); put("category", CategoryCatalog.normalizeLegacy(r.bill.direction, r.bill.category))
         put("occurred_at", r.bill.occurredAt); put("transaction_id", r.bill.transactionId)
         put("reliable", if (r.bill.reliable) 1 else 0); put("time_explicit", if (r.bill.timeExplicit) 1 else 0)
         put("state", r.state.name); put("reason", r.reason); put("duplicate_id", r.duplicateId)
         put("note", r.note);put("tags",BillTags.toStorage(r.tags))
         put("requires_reimbursement",if(r.requiresReimbursement)1 else 0)
+        put("user_provider",r.userProvider)
         put("account_uid",r.accountUid);put("account_effect",r.accountEffect)
         put("transaction_identities",TransactionIdentities.encode(identities(r)))
         put("refund_provider", r.bill.refund?.provider);put("refund_original", r.bill.refund?.originalAmountCents)
@@ -1370,6 +1657,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
                 number("reliable") == 1L, text("reason"), number("time_explicit") == 1L,
                 optionalText("refund_provider")?.let { RefundInfo(it,number("refund_original"),number("refund_amount"),text("refund_mode"),optionalText("refund_id")) }),
             RecordState.valueOf(text("state")), text("reason"), optionalNumber("duplicate_id"), text("note"),
-            TransactionIdentities.decode(text("transaction_identities")),BillTags.fromStorage(text("tags")),number("requires_reimbursement")==1L,if(c.getColumnIndex("account_uid")>=0)optionalText("account_uid") else null,if(c.getColumnIndex("account_effect")>=0)number("account_effect") else 0)
+            TransactionIdentities.decode(text("transaction_identities")),BillTags.fromStorage(text("tags")),number("requires_reimbursement")==1L,if(c.getColumnIndex("account_uid")>=0)optionalText("account_uid") else null,if(c.getColumnIndex("account_effect")>=0)number("account_effect") else 0,
+            if(c.getColumnIndex("user_provider")>=0)optionalText("user_provider") else null)
     }
 }

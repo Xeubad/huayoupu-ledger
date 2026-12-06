@@ -13,7 +13,9 @@ data class ValidatedBackup(val records: List<LedgerRecord>, val channels: Map<Ch
     val histories:Map<String,List<RestoredCaptureHistory>> = emptyMap(),
     val reimbursement: JSONObject? = null, val defaultAccountUid:String? = null,
     val channelDefaultAccounts:Map<String,String> = emptyMap(),
-    val transfers:List<AccountTransfer> = emptyList())
+    val transfers:List<AccountTransfer> = emptyList(),
+    val categoryRenames: List<CategoryRename> = emptyList(),
+    val categoryIcons: List<CategoryIcon> = emptyList())
 
 object LedgerBackup {
     const val MAX_BYTES = 16 * 1024 * 1024
@@ -55,7 +57,7 @@ object LedgerBackup {
     }
     fun encode(store: LedgerStore, channels: ChannelSettings): String = synchronized(store) {
         val records=store.all()
-        val root=JSONObject(encode(records, channels, store.accounts(), store.customCategories(),store.defaultAccount()?.uid,store.channelDefaultAccounts(),AccountTransfers(store).list()))
+        val root=JSONObject(encode(records, channels, store.accounts(), store.customCategories(),store.defaultAccount()?.uid,store.channelDefaultAccounts(),AccountTransfers(store).list(),store.categoryRenames(),store.categoryIcons()))
         val histories=JSONObject()
         val grouped=store.captureHistories()
         var imageBytes=0L
@@ -90,6 +92,8 @@ object LedgerBackup {
         db.beginTransaction()
         try {
             val count=store.mergeRestored(backup.records,backup.accounts,backup.categories,backup.transfers)
+            store.mergeCategoryRenames(backup.categoryRenames)
+            store.mergeCategoryIcons(backup.categoryIcons)
             if(!hadAccounts) {
                 if(backup.defaultAccountUid!=null)store.setDefaultAccount(backup.defaultAccountUid)
                 backup.channelDefaultAccounts.forEach { (channel,uid)->store.setChannelDefaultAccount(channel,uid) }
@@ -118,7 +122,8 @@ object LedgerBackup {
 
     fun encode(records: List<LedgerRecord>, channels: ChannelSettings,
                accounts: List<LedgerAccount> = emptyList(), categories: List<CustomCategory> = emptyList(), defaultAccountUid:String? = null,
-               channelDefaultAccounts:Map<String,String> = emptyMap(), transfers:List<AccountTransfer> = emptyList()): String {
+               channelDefaultAccounts:Map<String,String> = emptyMap(), transfers:List<AccountTransfer> = emptyList(),
+               categoryRenames: List<CategoryRename> = emptyList(), categoryIcons: List<CategoryIcon> = emptyList()): String {
         validateChannelDefaults(channelDefaultAccounts,accounts)
         val settings = JSONObject()
         ChannelSettings.Channel.entries.forEach { settings.put(it.key, channels.enabled(it)) }
@@ -133,6 +138,7 @@ object LedgerBackup {
             put("reliable", r.bill.reliable); put("timeExplicit", r.bill.timeExplicit)
             put("state", r.state.name); put("reason", r.reason)
             put("note", r.note);put("tags",JSONArray(BillTags.encode(r.tags)));put("requiresReimbursement",r.requiresReimbursement)
+            if(r.userProvider!=null)put("userProvider",r.userProvider)
             put("identities",JSONArray(TransactionIdentities.encode(r.identities)))
             put("accountUid",r.accountUid ?: JSONObject.NULL);put("accountEffect",r.accountEffect)
             r.bill.refund?.let { refund -> put("refund",JSONObject().put("provider",refund.provider)
@@ -148,14 +154,12 @@ object LedgerBackup {
         }
         val custom = JSONObject()
         Direction.entries.forEach { direction ->
-            val names = JSONArray()
-            // Objects carry the user-picked icon; readers still accept the legacy
-            // array-of-strings form, so older backups keep restoring.
+            val values = JSONArray()
             categories.filter { it.direction == direction }.forEach {
                 it.validate()
-                names.put(JSONObject().put("name", it.name).put("icon", it.icon))
+                values.put(JSONObject().put("name", it.name).put("parent", it.parent ?: JSONObject.NULL))
             }
-            custom.put(if (direction == Direction.EXPENSE) "expense" else "income", names)
+            custom.put(if (direction == Direction.EXPENSE) "expense" else "income", values)
         }
         val accountsByUid=accounts.associateBy { it.uid }
         require(transfers.map { it.uid }.distinct().size==transfers.size) { "转账标识重复" }
@@ -169,10 +173,19 @@ object LedgerBackup {
                 .put("fromEffect",AccountTransfers.effect(from.type,value.amountCents,true))
                 .put("toEffect",AccountTransfers.effect(to.type,value.amountCents,false)))
         }
-        return JSONObject().put("format", "simple-ledger").put("version", 8)
+        return JSONObject().put("format", "simple-ledger").put("version", 9)
             .put("channels", settings).put("records", array).put("accounts", accountArray)
             .put("customCategories", custom).put("defaultAccountUid",defaultAccountUid?:JSONObject.NULL)
-            .put("channelDefaultAccounts",JSONObject(channelDefaultAccounts)).put("transfers",transferArray).toString(2)
+            .put("channelDefaultAccounts",JSONObject(channelDefaultAccounts)).put("transfers",transferArray)
+            .apply {
+                // 可选字段让旧备份仍可读取，账单本身始终保存原始分类路径。
+                if (categoryIcons.isNotEmpty()) put("categoryIcons", JSONArray(categoryIcons.map {
+                    JSONObject().put("direction", it.direction.name).put("path", it.path).put("icon", it.icon)
+                }))
+                if (categoryRenames.isNotEmpty()) put("categoryNames", JSONArray(categoryRenames.map {
+                    JSONObject().put("direction", it.direction.name).put("path", it.path).put("name", it.name)
+                }))
+            }.toString(2)
     }
 
     private fun validateChannelDefaults(defaults:Map<String,String>,accounts:List<LedgerAccount>) {
@@ -198,7 +211,7 @@ object LedgerBackup {
     /** Reuse the legacy schema validation for ZIP metadata, whose image bytes live separately. */
     internal fun decodeMetadata(root: JSONObject): ValidatedBackup {
         val version = root.get("version")
-        require(root.get("format") == "simple-ledger" && version is Int && version in 1..8) { "备份格式或版本不支持" }
+        require(root.get("format") == "simple-ledger" && version is Int && version in 1..9) { "备份格式或版本不支持" }
         val array = root.getJSONArray("records")
         require(array.length() <= 100_000) { "备份记录过多" }
         val uids = mutableSetOf<String>()
@@ -233,12 +246,17 @@ object LedgerBackup {
             require(state != RecordState.POSTED || amount != null && direction != null) { "已入账记录缺少金额或收支类型" }
             val tags=if(version>=4)BillTags.decode(obj.getJSONArray("tags").toString()) else emptyList()
             val reimbursement=if(version>=5)bool("requiresReimbursement") else BillTags.LEGACY_REIMBURSEMENT in tags
+            val capture=Capture(Source.valueOf(text("source")), text("origin"), text("text", 32_768), positiveTime("receivedAt"))
+            val userProvider=if(obj.isNull("userProvider")) null else text("userProvider",7).also {
+                require(it in setOf("wechat","alipay") && capture.source==Source.IMAGE && capture.origin=="share") { "支付渠道无效" }
+            }
             LedgerRecord(uid = uid,
-                capture = Capture(Source.valueOf(text("source")), text("origin"), text("text", 32_768), positiveTime("receivedAt")),
+                capture = capture,
                 bill = ParsedBill(amount, direction, text("merchant"), text("category"), positiveTime("occurredAt"),
                     if (obj.isNull("transactionId")) null else text("transactionId"), bool("reliable"), text("reason"), bool("timeExplicit"),refund),
                 state = state, reason = text("reason"), note = text("note", 500), tags=tags-BillTags.LEGACY_REIMBURSEMENT,requiresReimbursement=reimbursement,
                 identities=obj.optJSONArray("identities")?.let { TransactionIdentities.decode(it.toString()) } ?: emptyList(),
+                userProvider=userProvider,
                 accountUid=if(version>=6 && !obj.isNull("accountUid"))text("accountUid",36) else null,
                 accountEffect=if(version>=6)integer("accountEffect").also { require(it in -Money.MAX_CENTS..Money.MAX_CENTS) } else 0)
         }
@@ -309,16 +327,16 @@ object LedgerBackup {
                 require(names.length() <= 1_000) { "备份分类过多" }
                 val unique = mutableSetOf<String>()
                 (0 until names.length()).map { index ->
-                    val entry = names.get(index)
-                    val name = when (entry) {
-                        is JSONObject -> entry.optString("name")
-                        else -> entry as? String
-                    } ?: error("分类名称格式错误")
-                    val icon = (entry as? JSONObject)?.optString("icon")?.takeIf { it.isNotBlank() }
-                        ?: CustomCategory.TAG_ICON
-                    CustomCategory(name, direction, icon).also {
+                    // v9 起自定义分类带 parent；旧备份仍是纯名称，按一级处理。
+                    val value = names.get(index)
+                    val category = if (version >= 9) {
+                        val obj = value as? JSONObject ?: error("分类名称格式错误")
+                        CustomCategory(obj.getString("name"), direction,
+                            if (obj.isNull("parent")) null else obj.getString("parent"))
+                    } else CustomCategory(value as? String ?: error("分类名称格式错误"), direction)
+                    category.also {
                         it.validate()
-                        require(unique.add(name)) { "分类名称重复" }
+                        require(unique.add(it.name)) { "分类名称重复" }
                     }
                 }
             }
@@ -351,6 +369,30 @@ object LedgerBackup {
             }
         }
         val reimbursement=if(root.has("reimbursement"))ReimbursementStore.validateBackup(root.getJSONObject("reimbursement"),records) else null
-        return ValidatedBackup(records, channels, accounts, categories,histories,reimbursement,defaultAccountUid,channelDefaultAccounts,transfers)
+        val renames = if (!root.has("categoryNames")) emptyList() else {
+            val values = root.getJSONArray("categoryNames")
+            require(values.length() <= Direction.entries.sumOf { CategoryCatalog.builtInNames(it).size }) { "备份分类过多" }
+            val seen = mutableSetOf<Pair<Direction, String>>()
+            (0 until values.length()).map { index ->
+                val item = values.getJSONObject(index)
+                CategoryRename(Direction.valueOf(item.getString("direction")), item.getString("path"), item.getString("name")).also {
+                    it.validate()
+                    require(seen.add(it.direction to it.path)) { "备份分类重复" }
+                }
+            }
+        }
+        val icons = if (!root.has("categoryIcons")) emptyList() else {
+            val entries = root.getJSONArray("categoryIcons")
+            require(entries.length() <= categories.size + Direction.entries.sumOf { CategoryCatalog.builtInNames(it).size }) { "备份分类图标过多" }
+            val seen = mutableSetOf<Pair<Direction, String>>()
+            (0 until entries.length()).map { index ->
+                val item = entries.getJSONObject(index)
+                CategoryIcon(Direction.valueOf(item.getString("direction")), item.getString("path"), item.getString("icon")).also {
+                    it.validate()
+                    require(seen.add(it.direction to it.path)) { "备份分类图标重复" }
+                }
+            }
+        }
+        return ValidatedBackup(records, channels, accounts, categories,histories,reimbursement,defaultAccountUid,channelDefaultAccounts,transfers,renames,icons)
     }
 }

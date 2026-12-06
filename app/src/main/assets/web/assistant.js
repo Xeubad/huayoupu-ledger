@@ -1,0 +1,786 @@
+/* 账本助手页面：结果卡与逐笔明细只在本地渲染，原生层只把受控状态发给模型。 */
+const AssistantScreen = (() => {
+  const bridge = window.LedgerNative;
+  let snapshot = null;
+  let session = null;
+  let currentId = null;
+  let poller = null;
+  let pollDeadline = 0;
+  let busy = false;
+  // 已渲染过的轮数：轮询会重建整段 HTML，只有新增的轮次才播入场动画，避免反复闪烁。
+  let renderedTurns = 0;
+  // 统计卡默认收起，用户点「查看统计」才展开；轮询重建 HTML 后按这个集合恢复。
+  const expandedStats = new Set();
+
+  const el = (id) => document.getElementById(id);
+  const money = (cents) => {
+    const value = Number(cents || 0);
+    const sign = value < 0 ? '−' : '';
+    const abs = Math.abs(value);
+    return `${sign}¥${Math.floor(abs / 100).toLocaleString()}.${String(abs % 100).padStart(2, '0')}`;
+  };
+  const day = (ms) => localTime(ms).slice(0, 10);
+  /** 对比卡三列很窄，日期省掉年份只保留月-日。 */
+  const shortDay = (value) => String(value || '').slice(5) || String(value || '');
+
+  /* ---------- 数据 ---------- */
+
+  function readSnapshot() {
+    snapshot = JSON.parse(bridge.assistantSnapshot());
+    return snapshot;
+  }
+  function readSession(id) {
+    const raw = JSON.parse(bridge.assistantSession(id));
+    return raw && raw.ok !== false ? raw : null;
+  }
+
+  function ensureSession() {
+    const list = snapshot?.sessions || [];
+    if (currentId && list.some((item) => item.id === currentId)) return currentId;
+    currentId = list[0]?.id || null;
+    if (!currentId) {
+      const created = JSON.parse(bridge.assistantNew());
+      currentId = created.ok ? created.session.id : null;
+      // 新建后重读列表，否则首次进入会显示「还没有对话」。
+      if (currentId) readSnapshot();
+    }
+    return currentId;
+  }
+
+  /* ---------- 渲染 ---------- */
+
+  function open() {
+    readSnapshot();
+    ensureSession();
+    session = currentId ? readSession(currentId) : null;
+    draw();
+    // 内容高度在首帧后才稳定，补一次滚动，确保打开就停在最新一轮。
+    scrollBottom();
+    requestAnimationFrame(scrollBottom);
+    setTimeout(scrollBottom, 120);
+    startPolling();
+  }
+
+  function close() {
+    stopPolling();
+  }
+
+  function startPolling() {
+    stopPolling();
+    // 运行中加密到 300ms 才能看到逐字出现；空闲时回落，减少无谓读取。
+    const tick = () => {
+      if (typeof page !== 'undefined' && page !== 'assistant') {
+        stopPolling();
+        return;
+      }
+      const before = busy;
+      readSnapshot();
+      const running = !!snapshot.runningSession;
+      busy = running;
+      if (running || before) {
+        session = currentId ? readSession(currentId) : null;
+        drawList();
+        drawLog();
+        drawComposer();
+        // 新内容到达时跟到底部，不打断用户上翻查看历史的手势。
+        if (running || before) scrollBottom();
+      }
+      if (!running && Date.now() > pollDeadline) {
+        poller = null;
+        return;
+      }
+      poller = setTimeout(tick, running ? 300 : 900);
+    };
+    poller = setTimeout(tick, 200);
+  }
+
+  function stopPolling() {
+    if (poller) clearTimeout(poller);
+    poller = null;
+  }
+
+  function draw() {
+    if (!snapshot) return;
+    drawList();
+    drawLog();
+    drawComposer();
+    drawSetup();
+  }
+
+  /** 会话按最后活动时间分组，和列表本身的时间倒序一致。 */
+  function groupLabel(ms) {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const dayMs = 86400000;
+    if (ms >= start) return '今天';
+    if (ms >= start - dayMs) return '昨天';
+    if (ms >= start - 7 * dayMs) return '近 7 天';
+    if (ms >= start - 30 * dayMs) return '近 30 天';
+    return '更早';
+  }
+
+  function drawList() {
+    const box = el('asst-sessions');
+    if (!box) return;
+    const items = snapshot.sessions || [];
+    // 按组插入小标题，同一组只出现一次。
+    let lastGroup = '';
+    box.innerHTML = items.length === 0
+      ? '<p class="muted small">还没有对话</p>'
+      : items.map((item) => {
+        const group = groupLabel(item.updatedAt || 0);
+        const head = group === lastGroup ? '' : `<p class="asst-group">${group}</p>`;
+        lastGroup = group;
+        return `${head}
+        <button type="button" class="asst-session${item.id === currentId ? ' active' : ''}" data-id="${item.id}">
+          <span class="asst-session-title">${escapeHtml(item.title || '新对话')}</span>
+          ${item.running ? '<span class="asst-badge">进行中</span>' : ''}
+          <span class="asst-session-time">${day(item.updatedAt)}</span>
+        </button>`;
+      }).join('');
+    box.querySelectorAll('.asst-session').forEach((button) => {
+      button.onclick = () => {
+        currentId = button.dataset.id;
+        renderedTurns = 0;
+        session = readSession(currentId);
+        drawList();
+        drawLog();
+        drawComposer();
+        closeHistory();
+      };
+    });
+  }
+
+  function drawLog() {
+    const box = el('asst-log');
+    if (!box) return;
+    const turns = session?.turns || [];
+    if (turns.length === 0) {
+      renderedTurns = 0;
+      box.innerHTML = `<div class="asst-empty">
+        <p>试试这样问：</p>
+        <button type="button" data-q="这个月外卖花了多少">这个月外卖花了多少</button>
+        <button type="button" data-q="和上个月比呢">和上个月比呢</button>
+        <button type="button" data-q="这个月支出按分类排行">这个月支出按分类排行</button>
+      </div>`;
+      box.querySelectorAll('[data-q]').forEach((b) => (b.onclick = () => send(b.dataset.q)));
+      return;
+    }
+    box.innerHTML = turns.map((turn, i) => renderTurn(turn, i >= renderedTurns, `${session.id}:${i}`)).join('');
+    renderedTurns = turns.length;
+    box.querySelectorAll('[data-detail]').forEach((button) => {
+      button.onclick = () => openDetail(JSON.parse(button.dataset.detail));
+    });
+    box.querySelectorAll('[data-stats]').forEach((button) => {
+      const key = button.dataset.stats;
+      const body = button.nextElementSibling;
+      // 统计卡是可选内容：默认只显示入口，由用户决定要不要展开。
+      const apply = (open) => {
+        body.hidden = !open;
+        button.setAttribute('aria-expanded', String(open));
+        button.textContent = open ? '收起统计' : `查看统计 (${body.children.length})`;
+      };
+      apply(expandedStats.has(key));
+      button.onclick = () => {
+        const next = !expandedStats.has(key);
+        if (next) expandedStats.add(key); else expandedStats.delete(key);
+        apply(next);
+      };
+    });
+    // 澄清候选：点选后按原问句重跑，候选由本地提交，模型不参与选择。
+    box.querySelectorAll('[data-choice-value]').forEach((button) => {
+      button.onclick = () => choose(button.dataset.choiceField, button.dataset.choiceValue);
+    });
+    box.querySelectorAll('[data-report-records]').forEach((button) => {
+      button.onclick = () => {
+        const { detail, category, count, amount } = JSON.parse(button.dataset.reportRecords);
+        const direction = detail.direction;
+        const title = category == null ? '本期相关账单' : `${categoryLabel(category || '其他', direction)}账单`;
+        showStatisticsDetails(title, detail, direction, category, count, amount,
+          (beforeAt, beforeId) => bridge.assistantReportRecords(JSON.stringify(detail), category != null, category ?? '', beforeAt, beforeId));
+      };
+    });
+    // 旧卡片保留原来的账单跳转，报告使用上方的精确筛选。
+    box.querySelectorAll('[data-jump-month]').forEach((node) => {
+      node.onclick = () => openLedgerFiltered({
+        month: node.dataset.jumpMonth,
+        query: node.dataset.jumpQuery || '',
+        direction: node.dataset.jumpDirection || '',
+      });
+    });
+    // 建议追问：直接在当前会话里继续问，和空态推荐问句共用 data-q。
+    box.querySelectorAll('[data-q]').forEach((button) => {
+      button.onclick = () => send(button.dataset.q);
+    });
+  }
+
+  /** 聊天布局下滚动容器是日志区，进入时定位到最新一轮。 */
+  function scrollBottom() {
+    const log = el('asst-log');
+    if (log) log.scrollTop = log.scrollHeight;
+  }
+
+  function renderTurn(turn, isNew, key) {
+    const state = turn.state || 'completed';
+    const status = turn.status || '';
+    const cards = turn.cards || [];
+    const reports = cards.filter((card) => card.kind === 'report');
+    const stats = cards.filter((card) => card.kind !== 'report');
+    // 每条说明带错误标记，失败文案单独着色，其余保持中性灰。
+    const notes = [];
+    // 已有流式文本时不再显示「正在查询」；卡片先到时换成整理说明的提示。
+    if (state === 'running' && !turn.explanation) {
+      notes.push({ text: cards.length ? '已查到，正在整理说明…' : statusText('running') });
+    }
+    else if (state === 'interrupted') notes.push({ text: '本轮已停止' });
+    else if (state === 'failed') notes.push({ text: turn.error || '查询失败，可重试', error: true });
+    else if (status && status !== 'ok') notes.push({ text: statusText(status) });
+    // 澄清卡：候选来自本地查询，用户点一下就把选择带回原问句。
+    const choice = turn.choice;
+    const choices = choice && Array.isArray(choice.candidates) && choice.candidates.length
+      ? `<div class="asst-choices">${choice.candidates.map((candidate) =>
+          `<button type="button" class="asst-choice" data-choice-field="${escapeHtml(choice.field)}" data-choice-value="${escapeHtml(candidate)}">${escapeHtml(candidate)}</button>`).join('')}</div>`
+      : '';
+    const followUps = followUpsFor(turn);
+    return `<div class="asst-turn${isNew ? ' is-new' : ''}">
+      <div class="asst-question">${escapeHtml(turn.question || '')}</div>
+      <div class="asst-answer">
+        ${notes.map((note) => `<p class="asst-note${note.error ? ' is-error' : ''}">${escapeHtml(note.text)}</p>`).join('')}
+        ${turn.explanation ? `<div class="asst-note asst-md${state === 'running' ? ' is-streaming' : ''}">${renderMarkdown(turn.explanation)}</div>` : ''}
+        ${state === 'failed' && turn.errorDetail ? `<p class="asst-diag">诊断码：${escapeHtml(turn.errorDetail)}</p>` : ''}
+        ${choices}
+        ${reports.map(renderReport).join('')}
+        ${stats.length ? `<div class="asst-stats">
+          <button type="button" class="asst-stats-toggle" data-stats="${escapeHtml(key)}" aria-expanded="false">查看统计 (${stats.length})</button>
+          <div class="asst-stats-body" hidden>${stats.map(renderCard).join('')}</div>
+        </div>` : ''}
+        ${followUps.length ? `<div class="asst-follow">${followUps.map((q) =>
+          `<button type="button" data-q="${escapeHtml(q)}">${escapeHtml(q)}</button>`).join('')}</div>` : ''}
+      </div>
+    </div>`;
+  }
+
+  /** 两个可点的追问，只用已查到的分类/商户，不额外请模型生成。 */
+  function followUpsFor(turn) {
+    if (turn.state !== 'completed' || (turn.status && turn.status !== 'ok')) return [];
+    const card = (turn.cards || [])[0];
+    if (!card) return [];
+    const word = /收入/.test(turn.question || '') ? '收入' : '支出';
+    const top = (card.rows || [])[0]?.name || '';
+    let list;
+    if (card.kind === 'breakdown' && top) {
+      const amountAsk = word === '收入' ? `${top}这个月收入多少` : `${top}这个月花了多少`;
+      list = [`${top}最近半年走势`, amountAsk];
+    } else if (card.kind === 'summary') {
+      list = [`这个月${word}按分类排行`, `最近半年${word}走势`];
+    } else if (card.kind === 'trend') {
+      list = ['和上个月比', `这个月${word}按分类排行`];
+    } else if (card.kind === 'compare') {
+      list = [`这个月${word}按分类排行`, `最近半年${word}走势`];
+    } else {
+      list = [`这个月${word}按分类排行`, '和上个月比'];
+    }
+    return [...new Set(list)].filter((q) => q !== turn.question).slice(0, 2);
+  }
+
+  function renderReport(card) {
+    const income = card.direction === 'INCOME';
+    const name = income ? '收入' : '支出';
+    const rows = card.rows || [];
+    // 后端按未取整的比例给出趋势；差额不足一分时仍显示涨跌，而不是误报持平。
+    const trend = card.trend || (card.delta > 0 ? 'higher' : card.delta < 0 ? 'lower' : 'flat');
+    const headline = card.base == null ? '历史记录不足，暂无法比较同期变化'
+      : trend === 'flat' ? '较前三个月同期月均持平'
+      : `较前三个月同期月均${trend === 'higher' ? '增加' : '减少'}`;
+    const basePeriods = (card.basePeriods || []).map((period) => `${period.from} 至 ${period.through}`).join('、');
+    const signed = (value) => `${value > 0 ? '+' : ''}${money(value)}`;
+    const tone = trend === 'higher' ? (income ? 'is-good' : 'is-bad')
+      : trend === 'lower' ? (income ? 'is-bad' : 'is-good') : '';
+    const jump = (category, count, amount) => escapeHtml(JSON.stringify({ detail: card.detail, category, count, amount }));
+    const label = (category) => categoryLabel(category || '其他', card.direction);
+    const peak = Number(rows[0]?.delta) || 1;
+    const extraFilters = (card.filters || []).filter((filter) => !['日期', '方向'].includes(filter.label));
+    // 横条只表示增加额，金额标签给出精确数值，点整行核对本期账单。
+    return `<section class="asst-card asst-report" aria-label="本期${name}报告">
+      <div class="asst-report-total"><span>本期${name}</span><strong>${money(card.current)}</strong></div>
+      <div class="asst-report-meta">${escapeHtml(card.from)} 至 ${escapeHtml(card.through)} · ${Number(card.count)} 笔</div>
+      <div class="asst-report-compare"><span>${headline}</span>${card.base == null || trend === 'flat' ? '' :
+        `<strong class="${tone}">${card.delta === 0 ? '' : signed(card.delta)}${card.ratio == null ? '' : `（${(Math.abs(card.ratio) * 100).toFixed(1)}%）`}</strong>`}</div>
+      ${card.base == null ? '' : `<div class="asst-report-meta">同期月均 ${money(card.base)} · 较上月同期 ${signed(card.previousDelta)}</div>`}
+      ${basePeriods ? `<div class="asst-report-meta">比较日期：${escapeHtml(basePeriods)}</div>` : ''}
+      ${extraFilters.length ? `<div class="asst-report-meta">${escapeHtml(extraFilters.map((item) => `${item.label}：${item.value}`).join(' · '))}</div>` : ''}
+      ${rows.length ? `<div class="asst-report-groups ${income ? 'is-income' : ''}">
+        <h3>${name}增加最多的分类</h3>
+        ${rows.map((row) => `<button type="button" class="asst-report-row" data-report-records="${jump(row.name, row.count, row.amount)}">
+          <span>${escapeHtml(label(row.name))}</span><strong>${signed(row.delta)}</strong>
+          <span class="asst-trend-bar" aria-hidden="true"><i style="width:${Math.round(Number(row.delta) / peak * 100)}%"></i></span>
+        </button>`).join('')}
+      </div>` : ''}
+      ${!income && trend === 'higher' && rows.length ? `<p class="asst-report-tip">如果想控制本月支出，可以先看看增加最多的${escapeHtml(label(rows[0].name))}账单。</p>` : ''}
+      <button type="button" class="asst-report-open" data-report-records="${jump(null, card.count, card.current)}">查看全部相关账单 <span aria-hidden="true">›</span></button>
+    </section>`;
+  }
+
+  function renderCard(card) {
+    const filters = (card.filters || []).map((f) => `${f.label}：${f.value}`).join(' · ');
+    const detail = escapeHtml(JSON.stringify(card.detail || {}));
+    const head = `<div class="asst-card-head">${escapeHtml(filters)}</div>`;
+    // 跳账单列表只需月份、方向和关键词；完整区间仍在卡片条件里展示。
+    const carry = card.detail?.carry || {};
+    const month = String(carry.from || card.from || '').slice(0, 7);
+    let body = '';
+    let hint = '';
+    if (card.kind === 'summary') {
+      const t = card.totals || {};
+      body = `<div class="asst-summary">
+        ${stat('收入', money(t.income), `${t.incomeCount} 笔`, { month, direction: 'INCOME' })}
+        ${stat('支出', money(t.expense), `${t.expenseCount} 笔`, { month, direction: 'EXPENSE' })}
+        ${stat('结余', money(t.balance), '')}
+      </div>`;
+      hint = '点收入或支出可查看原始账单';
+    } else if (card.kind === 'breakdown') {
+      const direction = card.direction || carry.direction || '';
+      // 分类行用统计页同一套图标，商户分组没有图标时退回首字。
+      body = (card.rows || []).map((row) => `<div class="asst-row is-jump"
+          data-jump-month="${escapeHtml(month)}" data-jump-query="${escapeHtml(row.name)}"
+          data-jump-direction="${escapeHtml(direction)}">
+        ${categoryBadge(row.name, card.direction)}
+        <span class="asst-name">${escapeHtml(row.name)}</span>
+        <span class="asst-amount">${money(row.amount)}</span>
+        <span class="asst-count">${row.count} 笔</span>
+      </div>`).join('');
+      hint = '点分类或商户可查看原始账单';
+    } else if (card.kind === 'compare') {
+      const ratio = card.ratio == null ? '' : `${(card.ratio * 100).toFixed(1)}%`;
+      const delta = Number(card.delta || 0);
+      // 颜色看「对用户是否有利」：支出少花是好事，收入多赚才是好事，不能只看正负。
+      const income = card.direction === 'INCOME';
+      const tone = delta === 0 ? '' : (income ? delta > 0 : delta < 0) ? ' is-good' : ' is-bad';
+      // 趋势折线图标在 12px 下会糊成波浪线，改用实心箭头更清楚。
+      const arrow = delta === 0 ? 'fa-minus' : delta > 0 ? 'fa-arrow-up' : 'fa-arrow-down';
+      body = `<div class="asst-summary">
+        ${stat('本期', money(card.current), `${shortDay(card.from)} ~ ${shortDay(card.through)}`)}
+        ${stat('对比期', money(card.base), `${shortDay(card.baseFrom)} ~ ${shortDay(card.baseThrough)}`)}
+        <div class="asst-stat asst-delta${tone}"><span>差额</span>
+          <strong><i class="fa-solid ${arrow}" aria-hidden="true"></i>${money(Math.abs(delta))}</strong>
+          <small>${ratio}</small></div>
+      </div>`;
+    } else if (card.kind === 'trend') {
+      // 不引图表库：用按最大值归一化的浅条表达走势，空桶也保留一行，看出断档。
+      const income = card.direction === 'INCOME';
+      const series = card.series || [];
+      const peak = Math.max(1, ...series.map((row) => Number(income ? row.income : row.expense) || 0));
+      body = series.map((row) => {
+        const amount = Number(income ? row.income : row.expense) || 0;
+        const count = Number(income ? row.incomeCount : row.expenseCount) || 0;
+        return `<div class="asst-row asst-trend">
+          <span class="asst-name">${escapeHtml(row.label)}</span>
+          <span class="asst-trend-bar" aria-hidden="true"><i style="width:${Math.round(amount / peak * 100)}%"></i></span>
+          <span class="asst-amount">${money(amount)}</span>
+          <span class="asst-count">${count} 笔</span>
+        </div>`;
+      }).join('');
+    } else if (card.kind === 'list') {
+      body = (card.rows || []).map((row) => `<div class="asst-row is-list">
+        ${categoryBadge(row.category || row.merchant || '其他', row.direction)}
+        <span class="asst-name">${escapeHtml(row.merchant || '未填写商户')}
+          <span class="asst-sub">${escapeHtml(row.category || '')} · ${day(row.occurredAt)}</span></span>
+        <span class="asst-amount">${money(row.amount)}</span>
+      </div>`).join('');
+    }
+    return `<div class="asst-card">${head}${body}
+      ${hint ? `<p class="asst-hint">${hint}</p>` : ''}
+      <button type="button" class="asst-detail" data-detail="${detail}">在统计中查看明细</button>
+    </div>`;
+  }
+
+  /** 只生成固定的排版标签；先转义全文，模型给的 HTML 和链接均按文本展示。 */
+  function renderMarkdown(text) {
+    // 同一遍识别行内语法，防止代码里的星号再次被当成强调标记。
+    const inline = (line) => line.replace(
+      /(`+)(.+?)\1|\*\*(.+?)\*\*|__(.+?)__|~~(.+?)~~|\*([^*]+)\*/g,
+      (match, ticks, code, bold, underlineBold, strike, italic) => {
+        if (ticks) return `<code>${code}</code>`;
+        if (bold || underlineBold) return `<strong>${bold || underlineBold}</strong>`;
+        if (strike) return `<del>${strike}</del>`;
+        return `<em>${italic}</em>`;
+      }
+    );
+    const lines = escapeHtml(text || '').replace(/\r\n?/g, '\n').split('\n');
+    const out = [];
+    const paragraph = [];
+    const lists = [];
+    const closeParagraph = () => {
+      if (paragraph.length) out.push(`<p>${paragraph.splice(0).map(inline).join('<br>')}</p>`);
+    };
+    const closeList = () => out.push(`</li></${lists.pop().tag}>`);
+    const closeLists = () => { while (lists.length) closeList(); };
+    let fence = null;
+    let code = [];
+    const closeCode = () => {
+      out.push(`<pre><code>${code.join('\n')}</code></pre>`);
+      code = [];
+      fence = null;
+    };
+    for (const raw of lines) {
+      // 未闭合的代码围栏也即时展示已到达的文本，下一次流式渲染会自然补齐。
+      if (fence) {
+        const end = raw.match(/^ {0,3}(`{3,}|~{3,})\s*$/);
+        if (end && end[1][0] === fence[0] && end[1].length >= fence.length) closeCode();
+        else code.push(raw);
+        continue;
+      }
+      const start = raw.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+      if (start) {
+        closeParagraph();
+        closeLists();
+        fence = start[1];
+        continue;
+      }
+      if (!raw.trim()) {
+        closeParagraph();
+        // 列表项之间的空行不拆散编号，后续块出现时再关闭列表。
+        continue;
+      }
+      const item = raw.match(/^(\s*)(?:([-+*])|([0-9]{1,9})[.)])\s+(.*)$/);
+      if (item) {
+        closeParagraph();
+        const indent = item[1].replace(/\t/g, '    ').length;
+        const tag = item[2] ? 'ul' : 'ol';
+        while (lists.length && indent < lists[lists.length - 1].indent) closeList();
+        let parent = lists[lists.length - 1];
+        if (parent && indent === parent.indent && tag !== parent.tag) {
+          closeList();
+          parent = lists[lists.length - 1];
+        }
+        if (!parent || indent > parent.indent) {
+          // 起始编号只来自数字匹配，正文始终不进入 HTML 属性。
+          const number = tag === 'ol' ? ` start="${Number(item[3])}"` : '';
+          out.push(`<${tag}${number}>`);
+          lists.push({ tag, indent });
+        } else out.push('</li>');
+        out.push(`<li>${inline(item[4])}`);
+        continue;
+      }
+      // 缩进续行属于当前列表项，避免模型把一条说明折行后拆成独立段落。
+      if (lists.length && raw.match(/^\s*/)[0].length > lists[lists.length - 1].indent) {
+        out.push(`<br>${inline(raw.trim())}`);
+        continue;
+      }
+      closeLists();
+      const heading = raw.match(/^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
+      if (heading) {
+        closeParagraph();
+        const level = heading[1].length;
+        out.push(`<h${level}>${inline(heading[2])}</h${level}>`);
+      } else if (/^ {0,3}(?:-\s*){3,}$|^ {0,3}(?:\*\s*){3,}$|^ {0,3}(?:_\s*){3,}$/.test(raw)) {
+        closeParagraph();
+        out.push('<hr>');
+      } else if (/^ {0,3}&gt;(?:\s|$)/.test(raw)) {
+        closeParagraph();
+        const quote = inline(raw.replace(/^ {0,3}&gt;\s?/, ''));
+        // 连续引用合为一个块，保留各行之间的换行。
+        if (out[out.length - 1]?.endsWith('</p></blockquote>')) {
+          out[out.length - 1] = out[out.length - 1].replace(/<\/p><\/blockquote>$/, `<br>${quote}</p></blockquote>`);
+        } else out.push(`<blockquote><p>${quote}</p></blockquote>`);
+      } else {
+        paragraph.push(raw.trim());
+      }
+    }
+    if (fence) closeCode();
+    closeParagraph();
+    closeLists();
+    return out.join('');
+  }
+
+  function stat(label, value, sub, jump = null) {
+    const attrs = jump
+      ? ` data-jump-month="${escapeHtml(jump.month || '')}" data-jump-query="${escapeHtml(jump.query || '')}" data-jump-direction="${escapeHtml(jump.direction || '')}"`
+      : '';
+    return `<div class="asst-stat${jump ? ' is-jump' : ''}"${attrs}><span>${escapeHtml(label)}</span><strong>${value}</strong><small>${escapeHtml(sub || '')}</small></div>`;
+  }
+
+  function statusText(status) {
+    return {
+      running: '正在查询…',
+      ok: '已为你查到，结果见下方卡片',
+      no_match: '这段时间没有符合条件的账单',
+      needs_clarification: '条件有歧义，请补充说明',
+      invalid_filter: '条件无效，请调整后再问',
+      unsupported: '这个请求超出只读查账范围',
+      unavailable: '本地查询暂时不可用',
+      failed: '查询失败，可重试',
+    }[status] || '';
+  }
+
+  let setupRequested = false;
+
+  function drawComposer() {
+    const allowed = !!snapshot?.allowed;
+    const setupOpen = !allowed || setupRequested;
+    const input = el('asst-question');
+    const sendButton = el('asst-send');
+    const stopButton = el('asst-stop');
+    if (!input) return;
+    input.disabled = setupOpen || busy;
+    sendButton.hidden = busy;
+    stopButton.hidden = !busy;
+    sendButton.disabled = setupOpen || busy;
+    input.placeholder = allowed ? '问一句…' : '请先在助手设置中确认发送范围';
+    // 展开设置时整页可滚动，避免长地址或说明被裁掉。
+    el('assistant').classList.toggle('setup-open', setupOpen);
+  }
+
+  function drawSetup(addressChanged = false) {
+    const box = el('asst-setup');
+    if (!box) return;
+    const config = snapshot || {};
+    let toggle = el('asst-settings');
+    if (!toggle) {
+      toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.id = 'asst-settings';
+      toggle.textContent = '设置';
+      toggle.setAttribute('aria-controls', 'asst-setup');
+      el('asst-history-open').before(toggle);
+      toggle.onclick = () => {
+        readSnapshot();
+        setupRequested = !setupRequested;
+        drawComposer();
+        drawSetup();
+      };
+    }
+    toggle.hidden = !config.allowed;
+    box.hidden = !!config.allowed && !setupRequested;
+    toggle.setAttribute('aria-expanded', String(!box.hidden));
+    if (box.hidden) return;
+
+    const baseUrl = config.baseUrl || '';
+    box.innerHTML = `
+      <label class="asst-field"><input type="checkbox" id="asst-enabled" ${config.enabled ? 'checked' : ''}> 开启账本助手</label>
+      <p class="muted small asst-address" id="asst-service-address">服务地址：${escapeHtml(baseUrl || '未配置，请先在 AI 设置中填写')}</p>
+      <p class="asst-warn" id="asst-disclosure"><strong>会发送</strong>：你主动发送的问题、近期问句、查询状态，以及账单统计数字（如金额、笔数）、统计日期、收支方向和匿名分组。<br><strong>账本中不会发送</strong>：商户、分类名、备注、账户、标签、截图和逐笔记录。</p>
+      <label class="asst-field"><input type="checkbox" id="asst-consent" ${!addressChanged && config.chatConsent ? 'checked' : ''}> 我同意向此地址发送对话</label>
+      <label class="asst-field"><input type="checkbox" id="asst-summary-consent" ${!addressChanged && config.summaryConsent ? 'checked' : ''}> 我同意向此地址发送账单统计摘要</label>
+      <label class="asst-field">助手文本模型<input id="asst-model" value="${escapeHtml(config.model || '')}" placeholder="例如 gpt-4o-mini"></label>
+      <div class="asst-actions">
+        <button type="button" id="asst-save">保存</button>
+        <button type="button" id="asst-test">测试连接</button>
+        <button type="button" id="asst-probe">测试工具能力</button>
+        <button type="button" id="asst-open-ai">打开 AI 设置</button>
+      </div>
+      <p class="muted small" id="asst-test-result" role="status">${escapeHtml(config.testResult || '')}</p>`;
+    // 轮询可能更新 snapshot，授权提交仍须使用眼前这份表单显示的地址。
+    el('asst-save').onclick = () => saveSetup(baseUrl);
+    el('asst-test').onclick = () => test(false);
+    el('asst-probe').onclick = () => test(true);
+    el('asst-open-ai').onclick = () => { setupRequested = false; go('vision-ai'); };
+  }
+
+  /* ---------- 交互 ---------- */
+
+  function saveSetup(baseUrl) {
+    const model = el('asst-model').value.trim();
+    const result = JSON.parse(bridge.saveAssistant(JSON.stringify({
+      enabled: el('asst-enabled').checked,
+      chatConsent: el('asst-consent').checked,
+      summaryConsent: el('asst-summary-consent').checked,
+      model,
+      baseUrl,
+    })));
+    if (result.ok === false) {
+      if (result.addressChanged) {
+        readSnapshot();
+        setupRequested = true;
+        drawComposer();
+        drawSetup(true);
+        el('asst-model').value = model;
+      }
+      el('asst-test-result').textContent = result.error || '保存失败';
+      return;
+    }
+    setupRequested = false;
+    readSnapshot();
+    draw();
+  }
+
+  function test(withTools) {
+    el('asst-test-result').textContent = '测试中…';
+    bridge.testAssistant(withTools);
+    setTimeout(() => {
+      readSnapshot();
+      if (el('asst-test-result')) el('asst-test-result').textContent = snapshot?.testResult || '测试中…';
+    }, 1200);
+    setTimeout(() => {
+      readSnapshot();
+      if (el('asst-test-result')) el('asst-test-result').textContent = snapshot?.testResult || '';
+    }, 4000);
+  }
+
+  function send(question) {
+    const text = (question ?? el('asst-question').value).trim();
+    if (!text) return;
+    if (!currentId) ensureSession();
+    const result = JSON.parse(bridge.assistantAsk(currentId, text));
+    if (result.ok === false) {
+      el('asst-question').value = '';
+      notify(result.error || '发送失败');
+      return;
+    }
+    el('asst-question').value = '';
+    busy = true;
+    session = readSession(currentId);
+    drawLog();
+    drawComposer();
+    scrollBottom();
+    // 轮询最多持续 90 秒（超过助手的 60 秒总预算），避免长回答还没写完就停止刷新。
+    pollDeadline = Date.now() + 90_000;
+    startPolling();
+  }
+
+  /** 澄清选择：原问句加选定条件重跑，页面按普通一轮继续轮询。 */
+  function choose(field, value) {
+    if (busy || !currentId) return;
+    const result = JSON.parse(bridge.assistantChoose(currentId, field, value));
+    if (result.ok === false) {
+      notify(result.error || '选择失败');
+      return;
+    }
+    busy = true;
+    session = readSession(currentId);
+    drawLog();
+    drawComposer();
+    scrollBottom();
+    pollDeadline = Date.now() + 90_000;
+    startPolling();
+  }
+
+  function stop() {
+    bridge.assistantCancel();
+    busy = false;
+    readSnapshot();
+    session = currentId ? readSession(currentId) : null;
+    drawLog();
+    drawComposer();
+  }
+
+  function newSession() {
+    const created = JSON.parse(bridge.assistantNew());
+    if (!created.ok) return;
+    currentId = created.session.id;
+    renderedTurns = 0;
+    session = created.session;
+    readSnapshot();
+    draw();
+    closeHistory();
+  }
+
+  /** 给当前会话改名；自动标题只取首句，长对话后很难认，允许用户自己起名。 */
+  function renameSession() {
+    if (!currentId) return;
+    const current = (snapshot.sessions || []).find((item) => item.id === currentId);
+    const title = String(current?.title || '').slice(0, 24);
+    showSheet('重命名对话', `<input id="asst-rename-input" class="month-input" type="text" maxlength="24"
+        value="${escapeHtml(title)}" placeholder="给这段对话起个名字" />
+      <div class="sheet-actions">
+        <button type="button" onclick="closeSheet()">取消</button>
+        <button type="button" class="primary" id="asst-rename-confirm">保存</button>
+      </div>`);
+    const input = el('asst-rename-input');
+    input.focus();
+    input.select();
+    const save = () => {
+      const value = input.value.trim();
+      if (!value) {
+        notify('请输入标题');
+        return;
+      }
+      const result = JSON.parse(bridge.assistantRename(currentId, value));
+      if (result.ok === false) {
+        notify(result.error || '改名失败');
+        return;
+      }
+      closeSheet();
+      readSnapshot();
+      drawList();
+      notify('已重命名');
+    };
+    el('asst-rename-confirm').onclick = save;
+    input.onkeydown = (event) => {
+      // 中文输入法回车用于选词，不能当成提交。
+      if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault();
+        save();
+      }
+    };
+  }
+
+  function removeSession() {
+    if (!currentId) return;
+    // WebView 默认不弹 confirm()，直接返回 false 会让删除永远不执行，改用应用内确认层。
+    showSheet('删除这个会话？', `<p class="sheet-copy">历史卡片会一起删除。</p>
+      <div class="sheet-actions">
+        <button type="button" onclick="closeSheet()">取消</button>
+        <button type="button" class="primary" id="asst-remove-confirm">删除</button>
+      </div>`);
+    el('asst-remove-confirm').onclick = () => {
+      closeSheet();
+      bridge.assistantDelete(currentId);
+      currentId = null;
+      readSnapshot();
+      ensureSession();
+      session = currentId ? readSession(currentId) : null;
+      draw();
+      closeHistory();
+    };
+  }
+
+  /** 跳转统计页并按卡片实际区间重算，方便核对来源记录。 */
+  function openDetail(detail) {
+    if (!detail || !detail.from || !detail.through) return;
+    if (typeof statsType !== 'undefined' && detail.direction) {
+      statsType = detail.direction === 'INCOME' ? 'income' : 'expense';
+    }
+    go('stats');
+    StatisticsPeriod.setCustom(detail.from, detail.through);
+  }
+
+  /** 抽屉打开前重读一次列表，避免显示过期会话。 */
+  function openHistory() {
+    readSnapshot();
+    drawList();
+    const dialog = el('asst-history');
+    if (dialog && !dialog.open) dialog.showModal();
+  }
+
+  function closeHistory() {
+    const dialog = el('asst-history');
+    if (dialog && dialog.open) dialog.close();
+  }
+
+  function bind() {
+    el('asst-send').onclick = () => send();
+    el('asst-stop').onclick = stop;
+    el('asst-new').onclick = newSession;
+    el('asst-rename').onclick = renameSession;
+    el('asst-remove').onclick = removeSession;
+    el('asst-history-open').onclick = openHistory;
+    el('asst-history-close').onclick = closeHistory;
+    // 点遮罩关抽屉：dialog 自身是唯一的 backdrop 命中目标。
+    el('asst-history').addEventListener('click', (event) => {
+      if (event.target === event.currentTarget) closeHistory();
+    });
+    el('asst-question').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        send();
+      }
+    });
+  }
+
+  function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+
+  return { open, close, bind };
+})();

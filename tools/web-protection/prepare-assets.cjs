@@ -27,7 +27,8 @@ if (mode === 'release') {
     path.join(output, 'web', 'vendor', 'javascript-obfuscator-LICENSE.txt'));
   // Top-level functions and property names are a public API: inline onclick, WebView
   // evaluateJavascript and the Java bridge all depend on their exact names.
-  for (const file of ['app.js', 'permission.js', 'fluid-motion.js', 'viewport-fit.js']) {
+  // viewport-fit.js 在合入 zxbdzh 基线时随 web 资产重置一起移除，index.html 不再引用它。
+  for (const file of ['app.js', 'permission.js', 'fluid-motion.js']) {
     const target = path.join(output, 'web', file);
     const original = fs.readFileSync(target, 'utf8');
     const transformed = JavaScriptObfuscator.obfuscate(original, {

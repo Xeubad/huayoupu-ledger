@@ -1,19 +1,24 @@
 import java.security.MessageDigest
 
-plugins { id("com.android.library"); kotlin("android") }
+plugins { id("com.android.library") }
+
+// AGP 9 内置 Kotlin：Kotlin 编译选项与源码目录都改由 android 扩展声明。
+kotlin {
+    compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21 }
+}
 
 val ledgerAbi = providers.gradleProperty("ledgerAbi").getOrElse("arm64-v8a")
 require(ledgerAbi in listOf("arm64-v8a", "x86_64")) { "Unsupported ledger ABI" }
 
 android {
     namespace = "com.paddle.ocr"
-    compileSdk = 36
+    compileSdk = 37
     defaultConfig { minSdk = 30 }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
-    kotlinOptions { jvmTarget = "21" }
+    // jvmTarget 已在顶部 kotlin.compilerOptions 设置，默认跟随 targetCompatibility。
 }
 
 // Keep pinned originals intact; disable retained scratch arenas in a generated copy.
@@ -49,11 +54,16 @@ val generateMemoryAdapter = tasks.register("generateLedgerOrtMemoryAdapter") {
         """.trimIndent() + "\n")
     }
 }
-android.sourceSets.getByName("main").java.setSrcDirs(listOf(generated))
-kotlin.sourceSets.getByName("main").kotlin.setSrcDirs(listOf(generated))
-android.sourceSets.getByName("main").assets.srcDir(generatedAssets)
+// AGP 9 内置 Kotlin 会同时扫描 java 与 kotlin 两个目录集，必须整体替换而不是追加，
+// 否则 src/main/java 的原文件与生成目录里的副本会重复声明。原脚本只有 java 目录承载源码。
+val mainSourceSet: com.android.build.api.dsl.AndroidSourceSet = android.sourceSets.getByName("main")
+mainSourceSet.java.setSrcDirs(emptyList<String>())
+mainSourceSet.kotlin.setSrcDirs(listOf(generated.get().asFile.absolutePath))
+mainSourceSet.assets.directories.add(generatedAssets.get().asFile.absolutePath)
 tasks.matching { it.name.startsWith("compile") && it.name.endsWith("Kotlin") }.configureEach { dependsOn(generateMemoryAdapter) }
 tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.configureEach { dependsOn(generateMemoryAdapter) }
+// Gradle 9 会严格校验隐式依赖：注解抽取任务同样读取生成目录，必须显式声明顺序。
+tasks.matching { it.name.startsWith("extract") && it.name.endsWith("Annotations") }.configureEach { dependsOn(generateMemoryAdapter) }
 
 dependencies {
     for (runtime in listOf("onnxruntime-reduced", "opencv-minimal")) {

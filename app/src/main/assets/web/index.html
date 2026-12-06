@@ -15,6 +15,8 @@
   <link href="monthly-budget.css" rel="stylesheet"/>
   <link href="bill-labels.css" rel="stylesheet"/>
   <link href="bill-report.css" rel="stylesheet"/>
+  <link href="statistics.css" rel="stylesheet"/>
+  <link rel="stylesheet" href="assistant.css"/>
   <link href="ui-pickers.css" rel="stylesheet"/>
   <link href="ui-scroll.css" rel="stylesheet"/>
   <link href="account-experience.css" rel="stylesheet"/>
@@ -41,12 +43,11 @@
      <form class="search-box" id="ledger-search-form" role="search" hidden>
       <div class="search-field">
        <i aria-hidden="true" class="fa-solid fa-magnifying-glass"></i>
-       <input aria-label="搜索账单" id="ledger-search" placeholder="搜索商户、分类、备注或金额" type="search" maxlength="200" enterkeyhint="search" autocomplete="off"/>
+       <input aria-label="搜索账单" id="ledger-search" placeholder="搜索商户、分类或备注" type="search" maxlength="200" enterkeyhint="search" autocomplete="off"/>
        <button id="search-clear" aria-label="清空搜索" type="button" hidden><i aria-hidden="true" class="fa-solid fa-xmark"></i></button>
       </div>
       <button id="search-cancel" type="button">取消</button>
      </form>
-
     </header>
     <div class="home-month">
      <button aria-label="选择账本月份" class="month" id="month">
@@ -157,6 +158,9 @@
     </header>
     <p class="subtitle">
      主动选择支付截图，交给 AI 识别后本地记账
+    </p>
+    <p class="share-hint">
+     在其他应用里分享账单图片，选择「花有谱识别」，也能直接开始识别
     </p>
     <section id="capture-gallery" class="capture-gallery" aria-label="原始截图" hidden=""></section>
     <div aria-label="选择支付截图" class="scanner" onclick="viewOrPickImage()" role="button" tabindex="0">
@@ -269,7 +273,7 @@
      <div><h1>我的</h1><div class="subtitle">花有谱 · 少点手动，收支有谱</div></div>
      <button id="settings-help" onclick="settingsHelp()" aria-label="查看记账使用说明"><i class="fa-regular fa-circle-question" aria-hidden="true"></i></button>
     </header>
-    <section class="card payment-settings"><h2>支付自动识别</h2><p>支付成功后，自动记录支出</p><div class="payment-apps"><div class="payment-app"><span class="payment-logo wechat"><svg viewBox="0 0 32 32" aria-hidden="true"><ellipse cx="13" cy="13" rx="10" ry="8" fill="white"></ellipse><path d="M6 18L5 23L11 20" fill="white"></path><ellipse cx="22" cy="21" rx="8" ry="6.5" fill="#c8f5d0"></ellipse><path d="M25 25L29 28L28 23" fill="#c8f5d0"></path><circle cx="9" cy="11" r="1" fill="#28ab50"></circle><circle cx="16" cy="11" r="1" fill="#28ab50"></circle><circle cx="19" cy="20" r="1" fill="#28ab50"></circle><circle cx="25" cy="20" r="1" fill="#28ab50"></circle></svg></span><span>微信</span><button class="switch off" role="switch" aria-checked="false" aria-label="微信支付自动识别" data-payment-app="com.tencent.mm"></button></div><div class="payment-app"><span class="payment-logo payment-alipay">支</span><span>支付宝</span><button class="switch off" role="switch" aria-checked="false" aria-label="支付宝支付自动识别" data-payment-app="com.eg.android.AlipayGphone"></button></div></div><p class="payment-note" id="automatic-status-label" role="status">ⓘ 首次开启，将引导设置模型与权限</p></section>
+    <section class="card payment-settings"><h2>支付自动识别</h2><p>支付成功后，自动记录支出</p><div class="payment-apps"><div class="payment-app"><span class="payment-logo wechat"><svg viewBox="0 0 32 32" aria-hidden="true"><ellipse cx="13" cy="13" rx="10" ry="8" fill="white"></ellipse><path d="M6 18L5 23L11 20" fill="white"></path><ellipse cx="22" cy="21" rx="8" ry="6.5" fill="#c8f5d0"></ellipse><path d="M25 25L29 28L28 23" fill="#c8f5d0"></path><circle cx="9" cy="11" r="1" fill="#28ab50"></circle><circle cx="16" cy="11" r="1" fill="#28ab50"></circle><circle cx="19" cy="20" r="1" fill="#28ab50"></circle><circle cx="25" cy="20" r="1" fill="#28ab50"></circle></svg></span><span>微信</span><button class="switch off" role="switch" aria-checked="false" aria-label="微信支付自动识别" data-payment-app="com.tencent.mm"></button></div><div class="payment-app"><span class="payment-logo payment-alipay">支</span><span>支付宝</span><button class="switch off" role="switch" aria-checked="false" aria-label="支付宝支付自动识别" data-payment-app="com.eg.android.AlipayGphone"></button></div></div><div class="payment-defaults"><label class="payment-default-category">微信默认类别<select data-payment-default-category="com.tencent.mm"><option value="">不设置</option></select></label><label class="payment-default-category">支付宝默认类别<select data-payment-default-category="com.eg.android.AlipayGphone"><option value="">不设置</option></select></label></div><p class="payment-category-note">仅在未识别出具体类别时使用。</p><p class="payment-note" id="automatic-status-label" role="status">ⓘ 首次开启，将引导设置模型与权限</p></section>
     <section class="shake">
      <svg aria-label="摇动手机识别消费" class="shake-illustration" fill="none" role="img" viewbox="0 0 150 125">
       <path d="M94 10C119 12 133 31 132 54" stroke="#dce8ff" stroke-linecap="round" stroke-width="5">
@@ -335,10 +339,20 @@
     </section>
     <section class="card account-preferences" aria-label="账户与偏好">
      <button id="bill-report-entry" type="button" onclick="BillReportUI.open()"><i aria-hidden="true" class="fa-solid fa-receipt"></i><b>账单汇总</b><span class="chevron">›</span></button>
+     <button id="category-management-entry" type="button"><i aria-hidden="true" class="fa-solid fa-tags"></i><b>分类管理</b><span class="chevron">›</span></button>
+     <button id="vision-ai-entry" type="button"><i aria-hidden="true" class="fa-solid fa-wand-magic-sparkles"></i><b>AI</b><span id="vision-ai-entry-state" class="entry-state">未开启</span><span class="chevron">›</span></button>
+     <button id="merchant-profiles-entry" type="button"><i aria-hidden="true" class="fa-solid fa-book-open"></i><b>商户知识库</b><span id="merchant-profiles-entry-state" class="entry-state"></span><span class="chevron">›</span></button>
      <button id="backup"><i aria-hidden="true" class="fa-solid fa-folder-open"></i><b>账单与备份</b><span class="chevron">›</span></button>
-     <button id="update-entry" type="button"><i aria-hidden="true" class="fa-solid fa-arrows-rotate"></i><span class="setting-copy"><b>版本与更新</b><small id="update-entry-version"></small></span><span class="chevron">›</span></button>
      <button class="privacy-banner" onclick="privacy()"><i aria-hidden="true" class="fa-solid fa-shield-halved"></i><b>数据与隐私</b><span class="chevron">›</span></button>
     </section>
+    <div class="setting-row update-auto-row" id="update-auto-row" hidden>
+     <span class="circle"><i aria-hidden="true" class="fa-solid fa-arrows-rotate"></i></span>
+     <span class="setting-copy">
+      <b class="setting-title">自动检查更新</b>
+      <small class="setting-description">每天最多一次，只读取发布页的版本号</small>
+     </span>
+     <button aria-checked="false" aria-label="自动检查更新" class="switch" id="update-auto" role="switch" type="button"></button>
+    </div>
     <button class="about-app" onclick="about()">关于花有谱</button>
     <nav aria-label="主导航" class="bottom-nav">
      <button aria-label="首页" class="nav-item" onclick="go('ledger')">
@@ -377,6 +391,46 @@
      </button>
     </nav>
    </section>
+   <section aria-label="AI 设置" class="screen app screen-vision-ai" id="vision-ai">
+    <header class="vision-ai-header">
+     <button id="vision-ai-back" type="button" aria-label="返回我的"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i><span>我的</span></button>
+     <h1>AI 设置</h1>
+    </header>
+    <section class="card vision-ai-settings">
+     <h2>启用 AI <button aria-checked="false" aria-label="启用 AI" class="switch" id="vision-ai-toggle" role="switch"></button></h2>
+     <p>配置你自己的模型服务。手动导入或分享的截图会交给它处理；自动记账在本地没有该商户的分类记录时，也会上传截图补充分类。</p>
+     <div class="vision-ai-fields">
+      <label>服务商<select id="vision-ai-provider"></select></label>
+      <label>API 地址<input autocomplete="off" id="vision-ai-base-url" inputmode="url" placeholder="https://api.openai.com/v1" type="url"/></label>
+      <label>模型<input autocomplete="off" id="vision-ai-model" placeholder="gpt-4o" type="text"/></label>
+      <label>API Key<input autocomplete="off" id="vision-ai-api-key" placeholder="请填写 API Key" type="password"/></label>
+      <label>重试次数<select id="vision-ai-retries"></select></label>
+     </div>
+     <label class="vision-ai-consent"><input id="vision-ai-consent" type="checkbox"/> 我了解启用后截图会上传到我配置的服务商</label>
+     <div class="vision-ai-capabilities">
+      <div class="vision-ai-capability">
+       <div class="vision-ai-capability-copy"><b>AI 视觉识别</b><span>识别截图中的金额、商户和时间</span></div>
+       <button aria-checked="true" aria-label="AI 视觉识别" class="switch" id="vision-ai-capability" role="switch"></button>
+      </div>
+     </div>
+     <p class="vision-ai-note" id="vision-ai-note" role="status"></p>
+     <div class="vision-ai-actions">
+      <button id="vision-ai-test" type="button">测试连接</button>
+      <button id="vision-ai-save" type="button">保存</button>
+     </div>
+    </section>
+   </section>
+   <section aria-label="商户知识库" class="screen app screen-merchant-profiles" id="merchant-profiles">
+    <header class="vision-ai-header">
+     <button id="merchant-profiles-back" type="button" aria-label="返回我的"><i aria-hidden="true" class="fa-solid fa-chevron-left"></i><span>我的</span></button>
+     <h1>商户知识库</h1>
+    </header>
+    <section class="card merchant-profiles-card">
+     <p>你确认或修改过的商户分类会记在这里，识别时优先沿用。删除只影响以后的识别，不改动已有账单。</p>
+     <div class="merchant-profiles-list" id="merchant-profiles-list"></div>
+     <p class="vision-ai-note" id="merchant-profiles-note" role="status"></p>
+    </section>
+   </section>
    <section aria-label="手动记账" class="screen app screen-manual" id="manual">
     <div class="entry-top">
      <button aria-label="返回" class="back" onclick="go('ledger')">
@@ -396,25 +450,9 @@
       </i>
      </button>
     </div>
-        <div class="manual-stage">
-<p class="manual-stage-hint" id="manual-stage-hint">
-     选择分类后输入金额
-    </p>
-    <div class="entry-categories category-grid" id="category-grid">
-    </div>
-   
-     <div aria-label="记账" class="manual-amount-sheet" id="manual-amount-sheet" role="dialog">
-      <div class="manual-amount-head">
-       <span id="manual-sheet-category">
-        餐饮
-       </span>
-       <button aria-label="返回分类" id="manual-sheet-close" type="button">
-        <i aria-hidden="true" class="fa-solid fa-xmark">
-        </i>
-       </button>
-      </div>
-      <form class="manual-body" id="manual-form">
-
+    <p class="manual-stage-hint" id="manual-stage-hint">选择分类后输入金额</p>
+    <form class="manual-body" id="manual-form">
+     <button class="manual-stage-cat" id="manual-stage-cat" type="button" aria-label="更换分类"></button>
      <section class="entry-amount manual-amount">
       <div class="entry-number">
        <span>
@@ -425,8 +463,14 @@
         ×
        </button>
       </div>
+      <label class="entry-note manual-note">
+       <input aria-label="备注" id="manual-note" maxlength="500" placeholder="添加备注（可选）"/>
+       <span id="manual-note-count">
+        0/500
+       </span>
+      </label>
      </section>
-     <section class="entry-import" hidden>
+     <section class="entry-import">
       <button aria-label="导入支付截图" onclick="newDraft();go('import');pickImage()" type="button">
        <i aria-hidden="true" class="fa-solid fa-image">
        </i>
@@ -443,73 +487,55 @@
        ›
       </span>
      </section>
-     <div aria-label="记账辅助" class="manual-tools" role="group">
-      <button aria-expanded="false" id="manual-note-toggle" type="button">
-       备注
+     <div class="entry-categories category-grid" id="category-grid">
+     </div>
+     <div aria-label="金额数字键盘" class="entry-keyboard">
+      <button aria-label="1" class="" onclick="manualKey('1')" type="button">
+       1
       </button>
-      <button id="manual-import-chip" type="button">
-       <i aria-hidden="true" class="fa-regular fa-image">
+      <button aria-label="2" class="" onclick="manualKey('2')" type="button">
+       2
+      </button>
+      <button aria-label="3" class="" onclick="manualKey('3')" type="button">
+       3
+      </button>
+      <button aria-label="删除一位" class="" onclick="manualKey('backspace')" type="button">
+       <i aria-hidden="true" class="fa-solid fa-delete-left">
        </i>
-       截图
+      </button>
+      <button aria-label="4" class="" onclick="manualKey('4')" type="button">
+       4
+      </button>
+      <button aria-label="5" class="" onclick="manualKey('5')" type="button">
+       5
+      </button>
+      <button aria-label="6" class="" onclick="manualKey('6')" type="button">
+       6
+      </button>
+      <button aria-label="." class="" onclick="manualKey('.')" type="button">
+       .
+      </button>
+      <button aria-label="7" class="" onclick="manualKey('7')" type="button">
+       7
+      </button>
+      <button aria-label="8" class="" onclick="manualKey('8')" type="button">
+       8
+      </button>
+      <button aria-label="9" class="" onclick="manualKey('9')" type="button">
+       9
+      </button>
+      <button aria-label="保存" class="entry-save save-button" type="submit">
+       保存
+      </button>
+      <button aria-label="0" class="entry-zero" onclick="manualKey('0')" type="button">
+       0
+      </button>
+      <button aria-label="00" class="entry-zero" onclick="manualKey('00')" type="button">
+       00
       </button>
      </div>
-      <label class="entry-note manual-note" hidden id="manual-note-row">
-       <input aria-label="备注" id="manual-note" maxlength="500" placeholder="添加备注（可选）"/>
-       <span id="manual-note-count">
-        0/500
-       </span>
-      </label>
-     
-      </form>
-   <div aria-label="金额数字键盘" class="entry-keyboard">
-    <button aria-label="1" class="" onclick="manualKey('1')" type="button">
-     1
-    </button>
-    <button aria-label="2" class="" onclick="manualKey('2')" type="button">
-     2
-    </button>
-    <button aria-label="3" class="" onclick="manualKey('3')" type="button">
-     3
-    </button>
-    <button aria-label="删除一位" class="" onclick="manualKey('backspace')" type="button">
-     <i aria-hidden="true" class="fa-solid fa-delete-left">
-     </i>
-    </button>
-    <button aria-label="4" class="" onclick="manualKey('4')" type="button">
-     4
-    </button>
-    <button aria-label="5" class="" onclick="manualKey('5')" type="button">
-     5
-    </button>
-    <button aria-label="6" class="" onclick="manualKey('6')" type="button">
-     6
-    </button>
-    <button aria-label="." class="" onclick="manualKey('.')" type="button">
-     .
-    </button>
-    <button aria-label="7" class="" onclick="manualKey('7')" type="button">
-     7
-    </button>
-    <button aria-label="8" class="" onclick="manualKey('8')" type="button">
-     8
-    </button>
-    <button aria-label="9" class="" onclick="manualKey('9')" type="button">
-     9
-    </button>
-    <button aria-label="保存" class="entry-save save-button" type="submit" form="manual-form">
-     保存
-    </button>
-    <button aria-label="0" class="entry-zero" onclick="manualKey('0')" type="button">
-     0
-    </button>
-    <button aria-label="00" class="entry-zero" onclick="manualKey('00')" type="button">
-     00
-    </button>
-   </div>
-     </div>
-    </div>
-   
-</section>
+    </form>
+   </section>
    <section aria-label="统计" class="screen app screen-stats" id="stats">
     <header class="v21-header">
      <div>
@@ -520,27 +546,28 @@
        用数据看见更好的自己
       </div>
      </div>
-     <div class="header-actions">
-      <button aria-label="选择统计月份" class="month" onclick="chooseStatsMonth()">
-       <span id="stats-month">
-       </span>
-       <i aria-hidden="true" class="fa-solid fa-chevron-down">
-       </i>
-      </button>
-     </div>
     </header>
-    <div class="stats-controls"><div class="segmented" id="stats-type">
-     <button class="active" data-type="expense">
-      支出
-     </button>
-     <button data-type="income">
-      收入
-     </button>
-     <button data-type="all">
-      全部
-     </button>
+    <button type="button" class="assistant-entry" onclick="go('assistant')">
+     <i aria-hidden="true" class="fa-solid fa-wand-magic-sparkles"></i>
+     账本助手
+    </button>
+    <div class="segmented stats-period" id="stats-period" role="group" aria-label="统计周期">
+     <button type="button" data-period="week">周</button>
+     <button type="button" data-period="month" class="active" aria-pressed="true">月</button>
+     <button type="button" data-period="year">年</button>
+     <button type="button" data-period="custom">自定义</button>
     </div>
-    <details id="stats-reimbursement" class="stats-reimbursement"><summary aria-label="统计报销筛选"><span id="stats-reimbursement-value">报销：全部</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary><div class="stats-reimbursement-options" role="group" aria-label="统计报销筛选"><button type="button" data-reimbursement="" aria-pressed="true">全部账单<i class="fa-solid fa-check" aria-hidden="true"></i></button><button type="button" data-reimbursement="required" aria-pressed="false">需要报销<i class="fa-solid fa-check" aria-hidden="true"></i></button><button type="button" data-reimbursement="notRequired" aria-pressed="false">不需要报销<i class="fa-solid fa-check" aria-hidden="true"></i></button></div></details></div>
+    <div class="stats-range-controls">
+     <button type="button" id="stats-prev" aria-label="上一周期"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></button>
+     <button type="button" id="stats-range" aria-label="选择统计日期"><span id="stats-month"></span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></button>
+     <button type="button" id="stats-next" aria-label="下一周期"><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>
+    </div>
+    <div class="stats-controls"><details id="stats-reimbursement" class="stats-reimbursement"><summary aria-label="统计报销筛选"><span id="stats-reimbursement-value">报销：全部</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary><div class="stats-reimbursement-options" role="group" aria-label="统计报销筛选"><button type="button" data-reimbursement="" aria-pressed="true">全部账单<i class="fa-solid fa-check" aria-hidden="true"></i></button><button type="button" data-reimbursement="required" aria-pressed="false">需要报销<i class="fa-solid fa-check" aria-hidden="true"></i></button><button type="button" data-reimbursement="notRequired" aria-pressed="false">不需要报销<i class="fa-solid fa-check" aria-hidden="true"></i></button></div></details></div>
+    <div class="segmented" id="stats-type" role="group" aria-label="统计指标">
+     <button type="button" class="active" data-type="expense">支出<strong id="stats-expense">—</strong></button>
+     <button type="button" data-type="income">收入<strong id="stats-income">—</strong></button>
+     <button type="button" data-type="balance">结余<strong id="stats-balance">—</strong></button>
+    </div>
     <section class="card analysis-card">
      <div class="muted" id="analysis-label">
       本月支出总计
@@ -550,39 +577,47 @@
      </div>
      <div class="change" id="stats-change">
      </div>
+     <p class="muted small" id="stats-compare-range" hidden></p>
      <div class="chart-area stats-chart">
-      <div class="donut" id="donut">
-       <div class="donut-center">
-        <span id="stats-label">
-         总支出
-        </span>
-        <strong id="stats-total">
-         ¥ 0.00
-        </strong>
-        <small id="stats-count">
-         共 0 笔
-        </small>
+      <div class="stats-donut-stage">
+       <div class="donut" id="donut">
+        <div class="donut-center">
+         <span id="stats-label">
+          总支出
+         </span>
+         <strong id="stats-total">
+          ¥ 0.00
+         </strong>
+         <small id="stats-count">
+          共 0 笔
+         </small>
+        </div>
        </div>
+       <svg id="donut-labels" viewBox="0 0 360 200" aria-hidden="true" focusable="false"></svg>
       </div>
       <div class="legend" id="chart-labels">
       </div>
      </div>
     </section>
-    <div class="category-heading ranking-heading">
-     <span>
-      分类明细
-     </span>
-     <div class="segmented" id="ranking-type">
-      <button class="active" data-type="expense">
-       支出
-      </button>
-      <button data-type="income">
-       收入
-      </button>
-     </div>
-    </div>
+    <div class="category-heading ranking-heading" id="stats-ranking-heading">分类明细</div>
     <div class="card categories ranking" id="ranking">
     </div>
+    <div class="category-heading" id="stats-top-heading">单笔排行</div>
+    <div class="card stats-top" id="stats-top">
+    </div>
+    <section class="card stats-trend" id="stats-trend" aria-label="金额趋势">
+     <div class="stats-trend-header">
+      <h2 id="stats-trend-title">支出趋势</h2>
+      <div class="stats-trend-types" role="group" aria-label="趋势指标">
+       <button type="button" data-trend-type="expense" aria-pressed="true">支出</button>
+       <button type="button" data-trend-type="income" aria-pressed="false">收入</button>
+       <button type="button" data-trend-type="balance" aria-pressed="false">结余</button>
+      </div>
+     </div>
+     <div id="stats-trend-content"></div>
+    </section>
+    <div class="category-heading" id="stats-summary-heading">账单汇总</div>
+    <section class="card stats-summary" id="stats-summary" aria-label="账单汇总"></section>
     <nav aria-label="主导航" class="bottom-nav">
      <button aria-label="首页" class="nav-item" onclick="go('ledger')">
       <i aria-hidden="true" class="fa-solid fa-house">
@@ -620,6 +655,41 @@
      </button>
     </nav>
    </section>
+   <section aria-label="账本助手" class="screen app screen-assistant" id="assistant">
+    <header class="v21-header">
+     <div>
+      <h1>
+       账本助手
+      </h1>
+      <div class="subtitle">
+       用一句话查账，结果在本地展示
+      </div>
+     </div>
+     <div class="asst-header-actions">
+      <button type="button" id="asst-history-open" aria-label="查看对话列表">历史</button>
+      <button type="button" id="asst-new" aria-label="新建对话">新建</button>
+     </div>
+    </header>
+    <div class="asst-setup" id="asst-setup" hidden></div>
+    <div class="asst-log" id="asst-log"></div>
+    <div class="asst-composer" id="asst-composer">
+     <textarea id="asst-question" rows="1" placeholder="问一句…"></textarea>
+     <button type="button" class="primary" id="asst-send">发送</button>
+     <button type="button" id="asst-stop" hidden>停止</button>
+    </div>
+   </section>
+   <!-- 对话历史放抽屉里，页面上只留当前会话，避免会话一多就横向挤成一条。 -->
+   <dialog id="asst-history">
+    <div class="asst-history-head">
+     <h2>对话</h2>
+     <div class="asst-history-actions">
+      <button type="button" id="asst-rename" aria-label="重命名当前对话">重命名</button>
+      <button type="button" id="asst-remove" aria-label="删除当前对话">删除当前</button>
+      <button type="button" id="asst-history-close" aria-label="关闭对话列表">×</button>
+     </div>
+    </div>
+    <div class="asst-sessions" id="asst-sessions"></div>
+   </dialog>
    <section aria-label="资产" class="screen app screen-assets" id="assets">
     <header class="v21-header">
      <div>
@@ -732,13 +802,17 @@
   <script src="panel-focus.js"></script>
   <script src="monthly-budget.js"></script>
    <script src="bill-labels.js"></script>
-   <script src="bill-report.js"></script>
-   <script src="ui-scroll.js"></script>
+  <script src="bill-report.js"></script>
+  <script src="ledger-export.js"></script>
+  <script src="ui-scroll.js"></script>
    <script src="account-experience.js"></script>
    <script src="record-experience.js"></script>
-   <script src="viewport-fit.js"></script>
-  <script src="app.js">
+   <script src="statistics.js"></script>
+   <script src="assistant.js"></script>
+   <script src="app.js">
   </script>
   <script src="permission.js"></script>
+  <!-- const 声明不会挂到 window 上，只能用 typeof 判断，否则 bind 永远不执行。 -->
+  <script>if(typeof AssistantScreen!=='undefined')AssistantScreen.bind();</script>
  </body>
 </html>

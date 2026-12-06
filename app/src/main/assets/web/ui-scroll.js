@@ -8,9 +8,8 @@ const UiScroll=(()=>{
   const thumb=document.createElement('span');thumb.className='ui-scroll-thumb';track.append(thumb);frame.append(track);
   function update(){
    if(!frame.isConnected)return;
-   // Height comes from the content, never from one row's own box. A single-row
-   // list (the empty-state hint) used to collapse the viewport to that row's
-   // height while the row itself sat 13px lower, so its text was sliced in half.
+   // 行数不足 maxRows 时不能只用「最后一行的盒子」推高度：只有一行时那个差值等于
+   // 行自身高度，而这一行在视口里还带内边距偏移，容器就会矮一截、把提示文案切成半行。
    const rows=[...viewport.children];
    const content=viewport.scrollHeight;
    const limit=rows.length>maxRows&&rows[maxRows]?rows[maxRows].offsetTop-rows[0].offsetTop:content;

@@ -21,6 +21,7 @@ internal class PermissionSetupController(private val activity:MainActivity,
     private var enableAfter=true
     private var automatic=false
     private var pendingPackage:String?=null
+    private var pendingCategory:String?=null
     private var focusStep:String?=null
     private val backgroundKeys=listOf("battery","autostart","task_lock")
     val active get()=channel!=null
@@ -36,7 +37,7 @@ internal class PermissionSetupController(private val activity:MainActivity,
     }
     private fun begin(auto:Boolean,enable:Boolean,pkg:String?) {
         channel=ChannelSettings.Channel.OCR;enableAfter=enable;coreOpened=false;message=""
-        automatic=auto;pendingPackage=pkg;focusStep=null
+        automatic=auto;pendingPackage=pkg;pendingCategory=pkg?.let(app.channels::defaultCategory);focusStep=null
         nextFeature()
     }
     fun openShake(enable:Boolean)=begin(false,enable,null)
@@ -46,7 +47,7 @@ internal class PermissionSetupController(private val activity:MainActivity,
     }
     fun saveState():JSONObject? = if(active)JSONObject().put("channel",channel!!.key).put("kind",kind)
         .put("coreOpened",coreOpened).put("enableAfter",enableAfter).put("message",message).put("automatic",automatic)
-        .put("pendingPackage",pendingPackage).put("focusStep",focusStep) else null
+        .put("pendingPackage",pendingPackage).put("pendingCategory",pendingCategory).put("focusStep",focusStep) else null
     fun restoreState(state:JSONObject) {
         val restored=ChannelSettings.Channel.entries.firstOrNull { it.key==state.optString("channel") }?:return
         if(restored!=ChannelSettings.Channel.OCR)return
@@ -56,9 +57,15 @@ internal class PermissionSetupController(private val activity:MainActivity,
         enableAfter=state.optBoolean("enableAfter",true);message=state.optString("message")
         automatic=state.optBoolean("automatic",false)
         pendingPackage=state.optString("pendingPackage").takeIf { pkg->net.ankio.ledger.core.PaymentApps.entries.any { it.packageName==pkg } }
+        pendingCategory=state.optString("pendingCategory").takeIf { it.isNotBlank() && pendingPackage!=null }
         focusStep=state.optString("focusStep").takeIf { it in backgroundKeys }
     }
-    fun cancel() { channel=null;kind="";message="";pendingPackage=null;focusStep=null;activity.showSetup(JSONObject().put("kind","closed")) }
+    fun selectCategory(category:String) {
+        if (!active || !automatic || pendingPackage==null || kind=="done") return
+        if (category.isEmpty() || category in app.store.topLevelCategoryNames(net.ankio.ledger.core.Direction.EXPENSE))
+            pendingCategory=category.ifEmpty { null }
+    }
+    fun cancel() { channel=null;kind="";message="";pendingPackage=null;pendingCategory=null;focusStep=null;activity.showSetup(JSONObject().put("kind","closed")) }
     fun resume() { if(active)render() }
     private fun addressed(key:String)=(if(key=="battery")batteryExempt() else background.getBoolean(key,false)) || background.getBoolean(key+"_skipped",false)
     fun backgroundNeedsReview()=backgroundKeys.any { !addressed(it) }
@@ -91,6 +98,9 @@ internal class PermissionSetupController(private val activity:MainActivity,
             .put("rows",rows).put("next",next?:JSONObject.NULL).put("focusStep",focusStep?.takeIf { stage=="background" }?:next?:JSONObject.NULL)
             .put("message",message.ifBlank { if(next=="connection")"已授权，服务连接中，请稍候" else "" }).put("enableAfter",enableAfter).put("automatic",automatic)
             .put("target",if(automatic)target?.plus("自动记账")?:"支付自动识别" else "摇一摇识别")
+            .put("categoryOptions",if(automatic && pendingPackage!=null && stage=="review")
+                JSONArray(app.store.topLevelCategoryNames(net.ankio.ledger.core.Direction.EXPENSE)) else JSONObject.NULL)
+            .put("defaultCategory",pendingCategory?:JSONObject.NULL)
             .put("permitted",app.channels.permitted(ChannelSettings.Channel.OCR))
             .put("batteryExempt",batteryExempt()))
     }
@@ -107,6 +117,10 @@ internal class PermissionSetupController(private val activity:MainActivity,
             catch(_:Exception) {
                 net.ankio.ledger.core.PaymentApps.entries.forEach { app.channels.setAutoPackage(it.packageName,it.packageName in before) }
                 app.channels.setAutomaticEnabled(wasEnabled);message="无法启动自动识别，请返回应用重试";app.changed();render();return
+            }
+            // 完成授权和启动后才保存选择，取消引导不改已有设置。
+            pendingPackage?.let { pkg ->
+                app.channels.setDefaultCategory(pkg,pendingCategory?.takeIf { it in app.store.topLevelCategoryNames(net.ankio.ledger.core.Direction.EXPENSE) })
             }
             net.ankio.ledger.capture.ScreenCaptureService.current?.checkPaymentPages()
         } else if(enableAfter) activity.setupEnableChannel(ChannelSettings.Channel.OCR)

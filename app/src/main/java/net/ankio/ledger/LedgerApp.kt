@@ -7,13 +7,20 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import net.ankio.ledger.capture.ChannelSettings
 import net.ankio.ledger.ocr.RecognitionSession
 import net.ankio.ledger.ocr.OcrClient
+import net.ankio.ledger.ocr.CategoryHint
+import net.ankio.ledger.ocr.CategoryMemory
+import net.ankio.ledger.ocr.VisionAiClient
+import net.ankio.ledger.ocr.VisionAiSettings
 import net.ankio.ledger.capture.ImageImporter
+import androidx.core.content.pm.ShortcutManagerCompat
 import net.ankio.ledger.data.*
 
 class LedgerApp : Application() {
     override fun onCreate() {
         super.onCreate()
         recognitionSession
+        // 清理 0.5.119/0.5.120 发布过的分享快捷方式，避免撤掉入口后仍留在分享面板
+        runCatching { ShortcutManagerCompat.removeAllDynamicShortcuts(this) }
         getSystemService(android.app.NotificationManager::class.java).apply {
             // Remove the previous version's runtime/result channels during upgrade.
             listOf("shake_ledger","capture_repair","capture_feedback").forEach(::deleteNotificationChannel)
@@ -42,6 +49,8 @@ class LedgerApp : Application() {
                     result.bill?.let { store.repairMerchantLabel(record.id,it,result.merchantIcon) }
                 }
             }
+            // 上次进程在运行中被终止：把未完成的助手轮次标记为已中断。
+            runCatching { assistant.sessions.recoverInterrupted() }
             store.discardRejectedDrafts().forEach { (id,message) -> tasks.skipRefundReceipt(id,message) }
             store.discardStandaloneRefundReceipts().forEach { tasks.skipRefundReceipt(it) }
             store.reconcilePendingRefunds().forEach { (from,to) -> tasks.reassignRecord(from,to) }
@@ -65,7 +74,43 @@ class LedgerApp : Application() {
     val shakeRuntime by lazy { net.ankio.ledger.capture.ShakeRuntime(this) }
     val captureHealth by lazy { net.ankio.ledger.capture.CaptureHealth(this) }
     val recognitionSession by lazy { RecognitionSession(this) }
-    val recognizer by lazy { OcrClient(this) }
+    val visionSettings by lazy { VisionAiSettings(this) }
+    val assistant by lazy { net.ankio.ledger.assistant.AssistantController(this) }
+    val visionClient by lazy { VisionAiClient() }
+    // 云备份：配置、服务与设置页状态；文件列表和测试结果只保留在内存。
+    val cloudBackupSettings by lazy { net.ankio.ledger.backup.CloudBackupSettings(this) }
+    val cloudBackup by lazy {
+        net.ankio.ledger.backup.CloudBackupService(cloudBackupSettings, store, channels, cacheDir)
+    }
+    @Volatile var cloudBackupBusy = false
+    @Volatile var cloudBackupMessage = ""
+    @Volatile var cloudBackupTesting = false
+    @Volatile var cloudBackupTestResult = ""
+    @Volatile var cloudBackupFiles: List<net.ankio.ledger.backup.CloudFile> = emptyList()
+    // 设置页的连通性测试结果；只在内存中保留，重启后清空。
+    @Volatile var visionTesting = false
+    @Volatile var visionTestResult = ""
+    // 助手连接测试与工具探针结果；只在内存中保留。
+    @Volatile var assistantTesting = false
+    @Volatile var assistantTestResult = ""
+    // 识别阶段只读分类建议：商户档案 > 历史统计，合法值由账本下发（含自定义分类）。
+    val recognizer by lazy {
+        OcrClient(this, categoryMemory = CategoryMemory { merchant, direction ->
+            val name = merchant.trim().takeIf { it.isNotEmpty() }
+            val key = name?.let(MerchantNames::key)
+            val current = key?.let { store.merchantProfile(it, direction) }
+            // 当前商户档案优先，其余按最近更新，最多 5 条；只取名称和分类。
+            val hints = (listOfNotNull(current) + store.recentProfiles(direction))
+                .distinctBy { it.merchantKey }.take(MerchantProfiles.RECENT_LIMIT)
+                .map { CategoryHint(it.merchantName, it.category) }
+            CategoryMemory.Suggestion(
+                memory = current?.category,
+                history = name?.let { store.categoryHistory(it, direction) }.orEmpty(),
+                categories = store.categoryNames(direction),
+                profiles = hints,
+            )
+        })
+    }
     val importer by lazy { ImageImporter(this) }
     val coordinator by lazy { CaptureCoordinator(this) }
     fun changed() { revision.value = System.nanoTime() }

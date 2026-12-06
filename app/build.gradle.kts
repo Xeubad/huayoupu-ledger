@@ -1,17 +1,22 @@
-import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.tasks.PathSensitivity
 
-plugins { id("com.android.application"); kotlin("android") }
+plugins { id("com.android.application") }
 
-// 官方版号可以不带后缀；自定义版号必须是 xeu-V数字.数字.数字。
+kotlin {
+    compilerOptions {
+        // AGP 9 内置 Kotlin 用 compilerOptions 取代 android.kotlinOptions。
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21
+    }
+}
+
+val forkRelease = providers.gradleProperty("ledgerFork").orNull == "true"
+
+// 官方版号 + 自定义版号（xeu-V...）合成 versionName；versionCode 由两段推导，
+// 每次发版自动单调递增，不用手工改数字。
 val officialVersion = "0.5.114"
 val xeuVersion = "xeu-V1.0.1"
 require(Regex("""xeu-V\d+\.\d+\.\d+""").matches(xeuVersion)) { "自定义版号格式无效：$xeuVersion" }
 val appVersion = "$officialVersion-$xeuVersion"
-
-// versionCode 必须随每次发版单调递增，否则线上永远收不到更新，而且不会有任何报错。
-// 这里从两个版号推导：官方 patch 每 +1 记一万，自定义号占末三位（V1.2.3 → 123），
-// 不用手工改数字，也就不会忘。114 → 1140000，下一个官方补丁 115 → 1150000。
 val versionCodeValue = run {
     val official = officialVersion.split('.').mapNotNull(String::toIntOrNull)
     val custom = xeuVersion.removePrefix("xeu-V").split('.').mapNotNull(String::toIntOrNull)
@@ -21,22 +26,41 @@ val versionCodeValue = run {
     official[1] * 1_000_000 + official[2] * 1_000 + custom[0] * 100 + custom[1] * 10 + custom[2]
 }
 
-// 联网检查更新默认关闭：花有谱的定位是"不联网也能记账"，所以默认清单不带 INTERNET。
-// 需要应用内检查更新时用 -PledgerOnlineUpdate=true 构建，会换成带 INTERNET 的清单，
-// 并在 BuildConfig.ONLINE_UPDATE 里打开对应的界面入口。
-val onlineUpdate = providers.gradleProperty("ledgerOnlineUpdate").getOrElse("false").toBoolean()
+// 应用内检查更新：fork 发行版默认开启，本机构建要显式 -PledgerOnlineUpdate=true。
+val onlineUpdate = providers.gradleProperty("ledgerOnlineUpdate").getOrElse(forkRelease.toString()).toBoolean()
 val updateFeed = providers.gradleProperty("ledgerUpdateFeed")
-    .getOrElse("https://github.com/Xeubad/huayoupu-ledger/releases/latest/download/update.json")
+    .getOrElse("https://github.com/zxbdzh/huayoupu-ledger/releases/latest/download/update.json")
 require(updateFeed.startsWith("https://")) { "更新地址必须是 https：$updateFeed" }
-// 可选镜像：逗号分隔的完整 URL，主地址失败时按顺序尝试。默认留空，
-// 发布时不带任何第三方地址；需要时用 -PledgerUpdateMirrors=https://…,https://… 传入。
 val updateMirrors = providers.gradleProperty("ledgerUpdateMirrors").getOrElse("")
-
 val ledgerAbi = providers.gradleProperty("ledgerAbi").getOrElse("arm64-v8a")
 require(ledgerAbi in listOf("arm64-v8a", "x86_64")) { "Unsupported ledger ABI" }
 
+// 关于页的更新日志与发布脚本共用 .github/FORK_RELEASE_NOTES.md，只取当前版本小节。
+// 用 fileContents 声明文件输入，配置缓存能正确跟踪发行说明的变化。
+val releaseNotesText = providers.fileContents(
+    rootProject.layout.projectDirectory.file(".github/FORK_RELEASE_NOTES.md")
+).asText
+
+fun releaseNotesLiteral(version: String): String {
+    val lines = releaseNotesText.orNull?.lines() ?: return "\"\""
+    val start = lines.indexOfFirst { it.trim() == "## 花有谱 $version" }
+    if (start < 0) return "\"\""
+    // 标题和条目之间通常空一行，从第一条列表项开始，遇到空行结束。
+    val section = lines.drop(start + 1)
+    val first = section.indexOfFirst { it.startsWith("- ") }
+    if (first < 0) return "\"\""
+    val notes = section.drop(first).takeWhile { it.startsWith("- ") }
+        .map { it.removePrefix("- ").replace("**", "").replace(Regex("\\s+"), " ").trim() }
+        .filter { it.isNotEmpty() }
+        .take(6)
+        .map { it.take(120) }
+    // 条目用 Java 的 \u001F 转义连接，运行时再切开；引号和反斜杠需转义才能成为合法字面量。
+    val body = notes.joinToString("\\u001F") { it.replace("\\", "\\\\").replace("\"", "\\\"") }
+    return "\"$body\""
+}
+
 val webProtectionDirectory = rootProject.layout.projectDirectory.dir("tools/web-protection")
-val installReleaseWebTools by tasks.registering(Exec::class) {
+val installReleaseWebTools = tasks.register<Exec>("installReleaseWebTools") {
     description = "Installs the locked, build-time-only JavaScript protection tool."
     inputs.files(webProtectionDirectory.file("package.json"), webProtectionDirectory.file("package-lock.json"))
     outputs.dir(webProtectionDirectory.dir("node_modules"))
@@ -48,78 +72,30 @@ val installReleaseWebTools by tasks.registering(Exec::class) {
     }
 }
 
-abstract class PrepareLedgerAssets : DefaultTask() {
-    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val sourceAssets: DirectoryProperty
-    @get:Internal
-    abstract val protectionTools: DirectoryProperty
-    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val protectionSources: ConfigurableFileCollection
-    @get:Input abstract val protectJavaScript: Property<Boolean>
-    @get:Input abstract val targetAbi: Property<String>
-    @get:Input abstract val runtimeCoordinates: ListProperty<String>
-    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val v6Inputs: ConfigurableFileCollection
-    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
-
-    @TaskAction fun prepare() {
-        project.exec {
-            commandLine("node", protectionTools.file("prepare-assets.cjs").get().asFile.absolutePath,
-                sourceAssets.get().asFile.absolutePath, outputDirectory.get().asFile.absolutePath,
-                if (protectJavaScript.get()) "release" else "debug")
-        }
-        run {
-            val coordinates = temporaryDir.resolve("coordinates.txt")
-            coordinates.writeText(runtimeCoordinates.get().joinToString("\n"))
-            project.exec {
-                commandLine(project.providers.gradleProperty("ledgerPython").getOrElse("python"),
-                    project.rootProject.file("scripts/prepare-ledger-v6-assets.py"),
-                    "--output", outputDirectory.get().asFile, "--abi", targetAbi.get(), "--coordinates", coordinates)
-            }
-        }
-    }
-}
-abstract class PrepareReleaseNotes : DefaultTask() {
-    @get:InputFile abstract val notes: RegularFileProperty
-    @get:Input abstract val expectedVersion: Property<String>
-    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
-
-    @TaskAction fun prepare() {
-        val text = notes.get().asFile.readText()
-        val heading = text.lineSequence().firstOrNull { it.matches(Regex("""#{1,3}\s+.*""")) }
-            ?: error(".github/RELEASE_NOTES.md 缺少版本标题")
-        require(heading.contains(expectedVersion.get())) {
-            "发布说明标题 ${expectedVersion.get()} 与应用版本不一致：$heading"
-        }
-        val version = expectedVersion.get()
-        if (version.contains('-')) {
-            val suffix = version.substringAfter('-')
-            require(Regex("""xeu-V\d+\.\d+\.\d+""").matches(suffix)) { "自定义版号格式无效：$suffix" }
-        }
-        outputDirectory.get().asFile.apply {
-            mkdirs()
-            resolve("release-notes.md").writeText(text)
-        }
-    }
-}
-
+// PrepareLedgerAssets 已迁到 buildSrc：Gradle 9 不允许实例化脚本内定义的任务类。
 android {
     namespace = "net.ankio.ledger"
-    compileSdk = 36
+    compileSdk = 37
     // Keep the fixed Chinese interface available even when installed on an English device.
     bundle { language { enableSplit = false } }
     defaultConfig {
         applicationId = "net.ankio.ledger"
         minSdk = 30
         targetSdk = 36
+        // Fork 发行版带自定义版号，官方版只留上游号。
+        val versionNameValue = if (forkRelease) appVersion else officialVersion
         versionCode = versionCodeValue
-        versionName = appVersion
+        versionName = versionNameValue
+        // 更新源随发行渠道固定，避免 fork 包误拉取官方签名的安装包。
+        buildConfigField("String", "UPDATE_REPOSITORY", if (forkRelease) "\"zxbdzh/huayoupu-ledger\"" else "\"\"")
+        // 关于页展示当前版本更新日志；与发布脚本读同一份发行说明，缺失时留空即可。
+        buildConfigField("String", "RELEASE_NOTES", releaseNotesLiteral(versionNameValue))
         buildConfigField("String", "LOCAL_OCR_ENGINE", "\"paddle-v6-tiny\"")
         buildConfigField("String", "LOCAL_OCR_LABEL", "\"PaddleOCR V6 Tiny\"")
         buildConfigField("boolean", "ONLINE_UPDATE", onlineUpdate.toString())
         buildConfigField("String", "UPDATE_FEED", "\"$updateFeed\"")
         buildConfigField("String", "UPDATE_MIRRORS", "\"$updateMirrors\"")
-        buildConfigField("String", "UPDATE_PAGE", "\"https://github.com/Xeubad/huayoupu-ledger/releases\"")
+        buildConfigField("String", "UPDATE_PAGE", "\"https://github.com/zxbdzh/huayoupu-ledger/releases\"")
         testInstrumentationRunner = providers.gradleProperty("ledgerTestRunner").getOrElse("androidx.test.runner.AndroidJUnitRunner")
         ndk { abiFilters += ledgerAbi }
     }
@@ -127,19 +103,32 @@ android {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
-    kotlinOptions { jvmTarget = "21" }
+    // jvmTarget 已在顶部 kotlin.compilerOptions 设置，默认跟随 targetCompatibility。
     buildFeatures { buildConfig = true }
+    // ADK 经 google-auth-library 带入多个 jar，各自带 META-INF/INDEX.LIST 等非运行时元数据，
+    // 打包时会因路径重复而失败；这些文件对 APK 运行无意义，统一排除。
+    packaging {
+        resources {
+            excludes += setOf("META-INF/INDEX.LIST", "META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/*.kotlin_module")
+        }
+    }
     // Every variant consumes one generated copy: no duplicate asset overlays and no source rewriting.
-    sourceSets.getByName("main").assets.setSrcDirs(emptyList<String>())
-    // 两份清单只差一层权限；默认产物保持"无网络"，联网更新需要显式打开构建开关。
-    sourceSets.getByName("main").manifest.srcFile(
-        if (onlineUpdate) "src/main/AndroidManifest-online.xml" else "src/main/AndroidManifest.xml")
+    sourceSets.getByName("main").assets.directories.clear()
+    if (forkRelease) {
+        // 只有 fork 发行渠道需要联网检查和调用系统安装器。
+        listOf("debug", "release").forEach { sourceSets.getByName(it).manifest.srcFile("src/fork/AndroidManifest.xml") }
+    }
     buildTypes {
+        debug {
+            // 调试包允许明文 HTTP，便于连接本机或局域网服务；发布包保持系统默认禁止。
+            manifestPlaceholders["cleartextTraffic"] = "true"
+        }
         release {
             isDebuggable = false
             isJniDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
+            manifestPlaceholders["cleartextTraffic"] = "false"
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
@@ -171,12 +160,6 @@ androidComponents {
             if (protected) dependsOn(installReleaseWebTools)
         }
         variant.sources.assets?.addGeneratedSourceDirectory(assetsTask, PrepareLedgerAssets::outputDirectory)
-        val notesTask = tasks.register<PrepareReleaseNotes>("prepare${variant.name.replaceFirstChar { it.uppercase() }}ReleaseNotes") {
-            notes.set(rootProject.file(".github/RELEASE_NOTES.md"))
-            expectedVersion.set(appVersion)
-            outputDirectory.set(layout.buildDirectory.dir("generated/releaseNotes/${variant.name}"))
-        }
-        variant.sources.assets?.addGeneratedSourceDirectory(notesTask, PrepareReleaseNotes::outputDirectory)
     }
 }
 dependencies {
@@ -184,7 +167,19 @@ dependencies {
     implementation(project(":paddle-ocr-sdk"))
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    // WebDAV 需要 PROPFIND 等 HttpURLConnection 不支持的请求方法；版本与 ADK 传递依赖保持一致。
+    implementation("com.squareup.okhttp3:okhttp:5.3.2")
+    // 评估用：ADK Kotlin Android 核心与 OpenAI 兼容接入，验证依赖树能否在 AGP 9 下解析。
+    implementation("com.google.adk:google-adk-kotlin-core-android:1.7.0") {
+        // kxml2 与 Android 平台内置的 org.xmlpull.v1 / KXmlParser 重复，R8 会报 library/program class 冲突。
+        exclude(group = "net.sf.kxml", module = "kxml2")
+    }
+    implementation("com.google.adk:google-adk-kotlin-integrations-openai-android:1.7.0") {
+        exclude(group = "net.sf.kxml", module = "kxml2")
+    }
     testImplementation("junit:junit:4.13.2")
+    // Android 单元测试里的 org.json 是桩实现，视觉 AI 解析测试需要真实 JSON。
+    testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
