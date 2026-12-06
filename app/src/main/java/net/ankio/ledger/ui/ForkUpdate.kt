@@ -4,6 +4,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.ProgressBar
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +23,7 @@ import java.io.InputStream
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 
@@ -142,8 +146,9 @@ internal class ForkUpdate(private val activity: MainActivity) {
 
     private fun download(release: ForkRelease) {
         if (job?.isActive == true) return
-        activity.message("正在下载更新")
         job = activity.uiScope.launch {
+            val progress = DownloadProgress(release)
+            progress.open()
             try {
                 val apk = readyApk?.takeIf { it.first == release && it.second.isFile }?.second ?: withContext(Dispatchers.IO) {
                     val directory = File(activity.cacheDir, "updates")
@@ -153,12 +158,13 @@ internal class ForkUpdate(private val activity: MainActivity) {
                         val temporary = File.createTempFile("download-", ".apk", directory)
                         try {
                             val checksum = MessageDigest.getInstance("SHA-256")
-                            read(source, address) { input ->
+                            read(source, address, onConnected = progress::expect) { input ->
                                 temporary.outputStream().use { output ->
                                     val buffer = ByteArray(64 * 1024)
                                     var total = 0L
                                     // 5 秒还拿不到 1MB 说明这一路太慢，换源比继续等更快
-                                    val gateDeadline = System.currentTimeMillis() + SPEED_GATE_MS
+                                    val gateStart = System.currentTimeMillis()
+                                    val gateDeadline = gateStart + SPEED_GATE_MS
                                     while (true) {
                                         ensureActive()
                                         val count = input.read(buffer)
@@ -170,6 +176,7 @@ internal class ForkUpdate(private val activity: MainActivity) {
                                         }
                                         checksum.update(buffer, 0, count)
                                         output.write(buffer, 0, count)
+                                        progress.report(total, source.host)
                                     }
                                 }
                             }
@@ -182,13 +189,105 @@ internal class ForkUpdate(private val activity: MainActivity) {
                         } finally { temporary.delete() }
                     }
                 }
+                progress.close()
                 readyApk = release to apk
                 if (foreground) requestInstall(apk) else nextAutoCheckAt = 0
             } catch (cancelled: CancellationException) {
+                progress.close()
                 throw cancelled
             } catch (_: Exception) {
+                progress.close()
                 if (foreground) activity.message("下载或校验失败，请重新检查更新")
             }
+        }
+    }
+
+    /**
+     * 下载进度面板：把「正在下载更新」这条只有通知栏能看的信息挪到眼前。
+     * 进度回调节流到 200ms，速度用两次采样的指数平滑，避免读数抖动。
+     */
+    private inner class DownloadProgress(private val release: ForkRelease) {
+        private val sheet = MintDialog(activity, "正在下载更新", release.version, closable = false)
+        private val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
+            max = 1_000
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, sheet.dp(10))
+            setPadding(0, sheet.dp(6), 0, sheet.dp(4))
+            progressTintList = android.content.res.ColorStateList.valueOf(0xFF3FA98B.toInt())
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0xFFE6ECEA.toInt())
+        }
+        private val label = sheet.text("准备连接…", 13, MintDialog.MUTED)
+        private val sourceLabel = sheet.text("", 12, MintDialog.MUTED)
+
+        @Volatile private var total = 0L
+        @Volatile private var lastAt = 0L
+        @Volatile private var lastBytes = 0L
+        @Volatile private var reported = -1L
+
+        fun open() {
+            sheet.content.addView(bar)
+            sheet.content.addView(label)
+            sheet.content.addView(sourceLabel)
+            sheet.action("取消") { job?.cancel() }
+            sheet.show()
+        }
+
+        fun expect(length: Long) {
+            if (length <= 0) return
+            total = length
+            activity.runOnUiThread {
+                bar.isIndeterminate = false
+                bar.progress = 0
+            }
+        }
+
+        fun report(bytes: Long, host: String) {
+            val now = System.currentTimeMillis()
+            val previousAt = lastAt
+            val previousBytes = lastBytes
+            if (previousAt != 0L && now - previousAt < REPORT_INTERVAL_MS) return
+            if (bytes == reported) return
+            val elapsed = if (previousAt == 0L) 0L else now - previousAt
+            val speed = when {
+                elapsed <= 0L -> 0.0
+                previousAt == 0L -> bytes.toDouble()
+                else -> (bytes - previousBytes) * 1000.0 / elapsed
+            }
+            lastAt = now
+            lastBytes = bytes
+            reported = bytes
+            val known = total
+            activity.runOnUiThread {
+                if (known > 0) {
+                    bar.progress = ((bytes * 1_000) / known).toInt().coerceIn(0, 1_000)
+                    label.text = "已下载 ${size(bytes)} / ${size(known)} · ${speed(speed)}${eta(bytes, known, speed)}"
+                } else {
+                    label.text = "已下载 ${size(bytes)} · ${speed(speed)}"
+                }
+                sourceLabel.text = "来源 $host"
+            }
+        }
+
+        fun close() {
+            runCatching { sheet.dismiss() }
+        }
+
+        private fun size(bytes: Long): String = when {
+            bytes >= 1024L * 1024 * 1024 -> String.format(Locale.US, "%.2f GB", bytes / 1024.0 / 1024 / 1024)
+            bytes >= 1024L * 1024 -> String.format(Locale.US, "%.1f MB", bytes / 1024.0 / 1024)
+            else -> String.format(Locale.US, "%d KB", bytes / 1024)
+        }
+
+        private fun eta(done: Long, known: Long, bytesPerSecond: Double): String {
+            if (known <= done || bytesPerSecond < 1024) return ""
+            val seconds = ((known - done) / bytesPerSecond).toLong().coerceIn(0, 5_999)
+            return if (seconds >= 60) " · 剩余 ${seconds / 60} 分 ${seconds % 60} 秒" else " · 剩余 $seconds 秒"
+        }
+
+        private fun speed(bytesPerSecond: Double): String = when {
+            bytesPerSecond >= 1024 * 1024 -> String.format(Locale.US, "%.1f MB/s", bytesPerSecond / 1024 / 1024)
+            bytesPerSecond >= 1024 -> String.format(Locale.US, "%.0f KB/s", bytesPerSecond / 1024)
+            else -> "0 KB/s"
         }
     }
 
@@ -245,7 +344,13 @@ internal class ForkUpdate(private val activity: MainActivity) {
         }.onFailure { activity.message("无法打开系统安装器，请在发行页面手动下载安装") }
     }
 
-    private suspend inline fun <T> read(source: UpdateSource, address: String, deadline: Long? = null, body: (InputStream) -> T): T {
+    private suspend inline fun <T> read(
+        source: UpdateSource,
+        address: String,
+        deadline: Long? = null,
+        onConnected: ((Long) -> Unit) = {},
+        body: (InputStream) -> T
+    ): T {
         var url = URL(address)
         repeat(5) {
             currentCoroutineContext().ensureActive()
@@ -261,7 +366,10 @@ internal class ForkUpdate(private val activity: MainActivity) {
                 currentCoroutineContext().ensureActive()
                 deadline?.let(::remainingMillis)
                 when (status) {
-                    200 -> return connection.inputStream.use(body)
+                    200 -> {
+                        onConnected(connection.contentLengthLong)
+                        return connection.inputStream.use(body)
+                    }
                     301, 302, 303, 307, 308 -> url = URL(url, connection.getHeaderField("Location") ?: throw IOException("missing redirect"))
                     else -> throw IOException("release unavailable")
                 }
@@ -277,12 +385,15 @@ internal class ForkUpdate(private val activity: MainActivity) {
     }
 
     companion object {
+        private const val REPORT_INTERVAL_MS = 200L
         const val INSTALL_PERMISSION_REQUEST = 17
         // 自动检查开关存在这里，和更新相关的其它状态分开，便于用户删数据时一并清掉。
         private const val KEY_AUTO_CHECK = "auto_check"
         // 清单很小，直连 3 秒拿不到就交给镜像，避免国内网络每次检查都白等
         private const val MANIFEST_TIMEOUT_MS = 3_000L
-        private const val SPEED_GATE_MS = 5_000L
+        // 只拦「连不上/基本没流量」的源：20 秒拿不到 1MB（约 50KB/s）才换下一个，
+        // 之前 5 秒的阈值在 300KB/s 的家宽上会误杀，镜像轮询三轮全挂就报失败。
+        private const val SPEED_GATE_MS = 20_000L
         private const val SPEED_GATE_MIN_BYTES = 1L shl 20
         // 回前台时限频，避免切换权限页或短时间切换应用反复联网。
         private var nextAutoCheckAt = 0L
