@@ -15,27 +15,33 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
     const ledgerView=(items,remaining)=>({hasMore:remaining,summary:{totals:{expense:675000,income:0,expenseCount:450,incomeCount:0},previous:{},categories:[],days:[]},nextCursor:remaining?{occurredAt:items.at(-1).occurredAt,id:items.at(-1).id}:null});
     const base=()=>({ok:true,channels:{ocr:{enabled:true,permitted:true}},accounts:[],bankOptions:[],recognitionTasks:[],automatic:{enabled:false,applications:[]},captureHealth:{ready:true,shakeReady:true,shakeStatus:'ready',shakeMessage:'摇一摇运行中',lastSuccessfulAt:at},automationRunning:true});
     window.LedgerNative={
-     snapshotFirst(month,query,direction,known){calls.snapshot++;const key=JSON.stringify([month,query,direction,fixtureRevision,fixtureTick]);if(known===key)return JSON.stringify({ok:true,unchanged:true});const all=rows(month,query,direction),head=all.slice(0,200);return JSON.stringify({...base(),records:head,viewKey:key,dataRevision:fixtureRevision,ledgerView:ledgerView(head,all.length>200)})},
-     recordPage(month,query,direction,beforeAt,beforeId,revision){calls.page++;if(revision!==fixtureRevision)return JSON.stringify({ok:true,reset:true});const all=rows(month,query,direction).filter(r=>r.occurredAt<beforeAt||r.occurredAt===beforeAt&&r.id<beforeId),next=all.slice(0,200);return JSON.stringify({ok:true,records:next,dataRevision:fixtureRevision,ledgerView:ledgerView(next,all.length>200)})},
+     snapshotFirst(month,query,direction,known){calls.snapshot++;const key=JSON.stringify([month,query,direction,fixtureRevision,fixtureTick]);if(known===key)return JSON.stringify({ok:true,unchanged:true});const all=rows(month,query,direction),head=all.slice(0,60);return JSON.stringify({...base(),records:head,viewKey:key,dataRevision:fixtureRevision,ledgerView:ledgerView(head,all.length>60)})},
+     recordPage(month,query,direction,beforeAt,beforeId,revision){calls.page++;if(revision!==fixtureRevision)return JSON.stringify({ok:true,reset:true});const all=rows(month,query,direction).filter(r=>r.occurredAt<beforeAt||r.occurredAt===beforeAt&&r.id<beforeId),next=all.slice(0,60);return JSON.stringify({ok:true,records:next,dataRevision:fixtureRevision,ledgerView:ledgerView(next,all.length>60)})},
      recordDetails(id){calls.details++;return JSON.stringify({ok:true,record:fixtureRows.find(r=>r.id===id),rawText:'',history:[]})},remember(){},
      save(json){const values=JSON.parse(json),row=fixtureRows.find(r=>r.id===values.id);Object.assign(row,values,{amountCents:Math.round(Number(values.amount)*100)});fixtureRevision=String(Number(fixtureRevision)+1);return JSON.stringify({ok:true})},
     };
    });
    const webRoot=process.env.LEDGER_WEB_ROOT||path.resolve(__dirname,'../app/src/main/assets/web');
    await page.goto(pathToFileURL(path.join(webRoot,'index.html')).href);
-   assert.equal(await page.locator('[data-record]').count(),200,`Initial list failed: ${JSON.stringify(errors)}`);
+   assert.equal(await page.locator('[data-record]').count(),60,`Initial list failed: ${JSON.stringify(errors)}`);
    const refresh=await page.evaluate(()=>{let renders=0;const original=render;render=()=>{renders++;return original()};const start=performance.now();for(let i=0;i<20;i++)window.LedgerUI.event('refresh');render=original;return {renders,ms:performance.now()-start}});
    assert.equal(refresh.renders,0,'An unchanged native snapshot must not rebuild the list');
-   await page.locator('#load-more-records').click();assert.equal(await page.locator('[data-record]').count(),400);
-   await page.locator('#load-more-records').click();assert.equal(await page.locator('[data-record]').count(),450);
-   assert.equal(await page.evaluate(()=>new Set(records.map(r=>r.id)).size),450,'Equal timestamps must not repeat rows');
+   await page.locator('#load-more-records').click();assert.equal(await page.locator('[data-record]').count(),120);
+   await page.locator('#load-more-records').click();assert.equal(await page.locator('[data-record]').count(),180);
+   assert.equal(await page.evaluate(()=>new Set(records.map(r=>r.id)).size),180,'Equal timestamps must not repeat rows');
    assert.equal(await page.evaluate(()=>calls.snapshot),21,'Appending must not reload earlier pages');
    await page.evaluate(()=>{fixtureTick++;window.LedgerUI.event('refresh')});
-   assert.equal(await page.locator('[data-record]').count(),450,'A status-only snapshot keeps loaded history');
+   assert.equal(await page.locator('[data-record]').count(),180,'A status-only snapshot keeps loaded history');
+   // A revision bump now reconciles the tail instead of throwing loaded history away:
+   // dropping back to one page mid-scroll was the "list looks truncated" defect.
+   const pagesBefore=await page.evaluate(()=>calls.page);
    await page.evaluate(()=>{viewKey='';fixtureRevision='2';refresh()});
-   assert.equal(await page.locator('[data-record]').count(),200);
+   await page.waitForFunction(()=>!reconciling);
+   assert.equal(await page.locator('[data-record]').count(),180,'A revision bump keeps loaded history while the tail reconciles');
+   assert(await page.evaluate(before=>calls.page>before,pagesBefore),'The tail must be re-read from the native page cursor');
    await page.evaluate(()=>fixtureRevision='3');await page.locator('#load-more-records').click();
-   assert.equal(await page.locator('[data-record]').count(),200,'A changed revision restarts pagination');
+   assert.equal(await page.locator('[data-record]').count(),180,'A stale cursor resets into a refresh instead of dropping loaded history');
+   assert.equal(await page.evaluate(()=>new Set(records.map(r=>r.id)).size),180,'A reset refresh must not duplicate rows');
    const before=await page.evaluate(()=>calls.snapshot);
    await page.locator('[data-record="450"]').click();
    await page.waitForFunction(()=>!document.querySelector('#record-panel')._morph);

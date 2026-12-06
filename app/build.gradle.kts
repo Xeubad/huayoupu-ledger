@@ -10,6 +10,28 @@ kotlin {
 }
 
 val forkRelease = providers.gradleProperty("ledgerFork").orNull == "true"
+
+// 官方版号 + 自定义版号（xeu-V...）合成 versionName；versionCode 由两段推导，
+// 每次发版自动单调递增，不用手工改数字。
+val officialVersion = "0.5.114"
+val xeuVersion = "xeu-V1.0.1"
+require(Regex("""xeu-V\d+\.\d+\.\d+""").matches(xeuVersion)) { "自定义版号格式无效：$xeuVersion" }
+val appVersion = "$officialVersion-$xeuVersion"
+val versionCodeValue = run {
+    val official = officialVersion.split('.').mapNotNull(String::toIntOrNull)
+    val custom = xeuVersion.removePrefix("xeu-V").split('.').mapNotNull(String::toIntOrNull)
+    require(official.size == 3 && custom.size == 3) { "版号必须是三段数字：$appVersion" }
+    require(official[1] in 0..999 && official[2] in 0..999) { "官方版号超出 versionCode 推导范围：$officialVersion" }
+    require(custom.all { it in 0..9 }) { "自定义版号每段只能是一位数字：$xeuVersion" }
+    official[1] * 1_000_000 + official[2] * 1_000 + custom[0] * 100 + custom[1] * 10 + custom[2]
+}
+
+// 应用内检查更新：fork 发行版默认开启，本机构建要显式 -PledgerOnlineUpdate=true。
+val onlineUpdate = providers.gradleProperty("ledgerOnlineUpdate").getOrElse(forkRelease.toString()).toBoolean()
+val updateFeed = providers.gradleProperty("ledgerUpdateFeed")
+    .getOrElse("https://github.com/zxbdzh/huayoupu-ledger/releases/latest/download/update.json")
+require(updateFeed.startsWith("https://")) { "更新地址必须是 https：$updateFeed" }
+val updateMirrors = providers.gradleProperty("ledgerUpdateMirrors").getOrElse("")
 val ledgerAbi = providers.gradleProperty("ledgerAbi").getOrElse("arm64-v8a")
 require(ledgerAbi in listOf("arm64-v8a", "x86_64")) { "Unsupported ledger ABI" }
 
@@ -60,9 +82,9 @@ android {
         applicationId = "net.ankio.ledger"
         minSdk = 30
         targetSdk = 36
-        // Fork 与官方共用同一套版本号格式，只有更新渠道不同。
-        val versionNameValue = if (forkRelease) "0.5.142" else "0.5.114"
-        versionCode = if (forkRelease) 149 else 120
+        // Fork 发行版带自定义版号，官方版只留上游号。
+        val versionNameValue = if (forkRelease) appVersion else officialVersion
+        versionCode = versionCodeValue
         versionName = versionNameValue
         // 更新源随发行渠道固定，避免 fork 包误拉取官方签名的安装包。
         buildConfigField("String", "UPDATE_REPOSITORY", if (forkRelease) "\"zxbdzh/huayoupu-ledger\"" else "\"\"")
@@ -70,6 +92,10 @@ android {
         buildConfigField("String", "RELEASE_NOTES", releaseNotesLiteral(versionNameValue))
         buildConfigField("String", "LOCAL_OCR_ENGINE", "\"paddle-v6-tiny\"")
         buildConfigField("String", "LOCAL_OCR_LABEL", "\"PaddleOCR V6 Tiny\"")
+        buildConfigField("boolean", "ONLINE_UPDATE", onlineUpdate.toString())
+        buildConfigField("String", "UPDATE_FEED", "\"$updateFeed\"")
+        buildConfigField("String", "UPDATE_MIRRORS", "\"$updateMirrors\"")
+        buildConfigField("String", "UPDATE_PAGE", "\"https://github.com/zxbdzh/huayoupu-ledger/releases\"")
         testInstrumentationRunner = providers.gradleProperty("ledgerTestRunner").getOrElse("androidx.test.runner.AndroidJUnitRunner")
         ndk { abiFilters += ledgerAbi }
     }

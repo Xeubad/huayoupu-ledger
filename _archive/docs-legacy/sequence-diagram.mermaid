@@ -1,0 +1,111 @@
+%% Ledger 第六轮 —— 关键调用时序图
+
+%% ── 5.1 伙食记一笔（两账本口径分离：book=living 一律归伙食）──
+sequenceDiagram
+  autonumber
+  actor U as 用户
+  participant LP as /living (RSC)
+  participant TF as TransactionForm(mode=food)
+  participant SA as createTransaction
+  participant DB as SQLite
+  U->>LP: 打开伙食页
+  LP->>DB: getExpenseCategories / getLivingMonthly / getLivingMonthTotals
+  LP-->>TF: categories + fixedCategoryId(餐饮)
+  U->>TF: 选类别(默认餐饮)+金额/日期/备注 → 提交
+  Note over TF: 隐藏域 book="living", type="expense"
+  TF->>SA: FormData{book:living, categoryId, amount, date, note}
+  SA->>SA: book==="living" → poolTag="living"
+  SA->>DB: INSERT transactions(pool_tag=living)
+  SA->>SA: safeRevalidate("/","/record","/living","/bills","/stats")
+  SA-->>TF: {ok:true, message:"已记一笔（伙食）", savedAt}
+
+
+%% ── 5.2 新增分类 ──
+sequenceDiagram
+  autonumber
+  actor U as 用户
+  participant RP as /record (RSC)
+  participant CM as CategoryManager(<details>)
+  participant CF as CategoryForm(client)
+  participant SA as createCategory
+  participant DB as SQLite
+  U->>RP: 打开记账页 → 展开「管理分类」
+  RP-->>CM: categories(含归档)
+  U->>CF: kind=expense + 名称 → 提交
+  CF->>SA: FormData{name, kind}
+  SA->>DB: SELECT max(sort_order)+1 (同 kind)
+  SA->>DB: INSERT categories(active=true)
+  SA->>SA: safeRevalidate("/record","/living","/bills","/stats")
+  SA-->>CF: {ok:true,message}
+  U->>CM: 某分类点「归档」
+  CM->>SA: setCategoryActive(id,false) [form action]
+  SA->>DB: UPDATE categories SET active=0
+
+
+%% ── 5.3 电信记账（独立台账，不写 transactions）──
+sequenceDiagram
+  autonumber
+  actor U as 用户
+  participant BP as /bills (RSC)
+  participant TC as TelecomForm(client)
+  participant SA as addTelecomRecord
+  participant DB as SQLite
+  U->>BP: 打开房租电信页
+  BP->>DB: getTelecomRecords / getActiveBillTypes("rent")
+  U->>TC: 充值日/金额/充值后余额/备注 → 提交
+  TC->>SA: FormData{date, amount, balanceAfter, note}
+  SA->>DB: INSERT telecom_records
+  SA->>SA: safeRevalidate("/bills")
+  SA-->>TC: {ok:true}
+  Note over BP: 电信卡刷新台账+统计；transactions 无写入
+
+
+%% ── 5.4 总览月份切换（资产存量 + 同口径环比）──
+sequenceDiagram
+  autonumber
+  actor U as 用户
+  participant OV as /?month=YYYY-MM (RSC)
+  participant MS as MonthSelect(client,GET)
+  participant Q as queries
+  participant DB as SQLite
+  U->>OV: 打开总览
+  OV->>Q: getSnapshotPeriods / getNetWorthSeries
+  OV-->>MS: months + 当前所选
+  U->>MS: 选历史月份 → 提交
+  MS->>OV: GET /?month=2026-03
+  OV->>Q: getNetWorthWithChange("2026-03") 指纹找同口径基准
+  OV->>Q: getBalancesByPeriod("2026-03")
+  Q->>DB: SELECT balance_snapshots JOIN accounts WHERE period=?
+  Q-->>OV: 总资产/环比/账户明细
+  OV-->>U: 总资产卡 + SVG 变化图 + 账户余额明细
+
+
+%% ── 5.5 房租记一次缴费（去账期/无额度）──
+sequenceDiagram
+  autonumber
+  actor U as 用户
+  participant RF as RentForm(client)
+  participant SA as createRentRecord
+  participant DB as SQLite
+  U->>RF: 缴费日 + 各类型金额 + 优惠 → 提交
+  RF->>SA: FormData{paidAt, discount, amount_<typeId>…}
+  SA->>DB: 读取 active bill_types("rent")
+  SA->>SA: components=非零类型 + 优惠负项; settled=Σ
+  SA->>DB: INSERT bill_records(paid_at, settled_amount, components)
+  SA->>SA: safeRevalidate("/bills")
+  SA-->>RF: {ok:true, message:"已保存房租：合计 ¥…"}
+
+
+%% ── 5.6 幂等数据迁移（脚本）──
+sequenceDiagram
+  autonumber
+  participant SC as migrate-round6.ts
+  participant DB as SQLite
+  SC->>DB: CREATE TABLE IF NOT EXISTS bill_types / telecom_records
+  SC->>DB: pragma table_info(bill_records)
+  alt 仍含 period / cap_remainder
+    SC->>DB: 重建 bill_records（拷行，去掉两列）
+  end
+  SC->>DB: DELETE transactions WHERE id IN (4 笔电信)
+  SC->>DB: bill_types 为空则插入 6 个 rent 类型
+  SC-->>SC: 打印行数/删除数/类型数（可重复执行）

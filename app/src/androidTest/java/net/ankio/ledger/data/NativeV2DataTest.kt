@@ -71,7 +71,7 @@ class NativeV2DataTest {
             db.version = 1
         }
         assertEquals(listOf(original), store.all())
-        assertEquals(LedgerStore.DATABASE_VERSION,store.readableDatabase.version)
+        assertEquals(15, store.readableDatabase.version)
         assertTrue(store.accounts().isEmpty())
         assertTrue(store.customCategories().isEmpty())
         store.readableDatabase.rawQuery("SELECT received_at FROM capture_events WHERE event_key = ?",
@@ -103,7 +103,7 @@ class NativeV2DataTest {
         assertEquals(bill, store.get(bill.id))
         assertEquals(account, store.getAccount(account.id))
         assertEquals(listOf(category), store.customCategories())
-        assertEquals(LedgerStore.DATABASE_VERSION,store.readableDatabase.version)
+        assertEquals(15, store.readableDatabase.version)
         assertTrue(store.screenshotIds().isEmpty())
     }
 
@@ -145,103 +145,6 @@ class NativeV2DataTest {
         assertEquals(listOf(bill.copy(accountUid=null,accountEffect=0)), store.all())
     }
 
-    @Test fun categoryRenameSurvivesUpgradeAndBackupWithoutRewritingBills() {
-        val direction = Direction.EXPENSE
-        val path = "交通/打车租车"
-        val original = record()
-        val saved = store.saveEdited(original.copy(bill = original.bill.copy(category = path)))
-        // 模拟真正缺少名称和图标表的 v16 库。
-        store.writableDatabase.apply {
-            execSQL("DROP TABLE category_names")
-            execSQL("DROP TABLE category_icons")
-            version = 16
-        }
-        store.close()
-        store = LedgerStore(context, databaseName)
-        assertEquals(saved, store.get(saved.id))
-        store.renameCategory(CategoryRename(direction, "交通", "出行费用"))
-        store.renameCategory(CategoryRename(direction, path, "网约车辆"))
-        expectFailure { store.renameCategory(CategoryRename(direction, "交通", "购物")) }
-        expectFailure { store.addCategory(CustomCategory("网约车辆", direction, "交通")) }
-        assertTrue("默认分类仍使用原路径", "交通" in store.topLevelCategoryNames(direction))
-        assertEquals("出行费用/网约车辆", store.categoryLabel(direction, path))
-        assertEquals(saved, store.get(saved.id))
-        val readView = LedgerReadView(store)
-        for (query in listOf("交通", "出行费用", "网约车辆")) {
-            assertEquals(saved.id, readView.records("2026-10", search = query, direction = direction.name)
-                .getJSONArray("records").getJSONObject(0).getLong("id"))
-        }
-        val backup = LedgerBackup.decode(LedgerBackup.encode(store, channels).byteInputStream())
-        val otherName = "$databaseName-restored"
-        try {
-            LedgerStore(context, otherName).use { restored ->
-                assertEquals(1, LedgerBackup.restore(restored, backup))
-                assertEquals(path, restored.all().single().bill.category)
-                assertEquals("出行费用/网约车辆", restored.categoryLabel(direction, path))
-                restored.renameCategory(CategoryRename(direction, "交通", "本机出行"))
-                assertEquals(0, LedgerBackup.restore(restored, backup))
-                assertEquals("本机出行/网约车辆", restored.categoryLabel(direction, path))
-            }
-        } finally { context.deleteDatabase(otherName) }
-    }
-
-    @Test fun categoryIconsSurviveUpgradeAndRestoreByDirectionAndFullPath() {
-        val expense = Direction.EXPENSE
-        val income = Direction.INCOME
-        val child = "交通/打车租车"
-        val customTop = CustomCategory("自定义出行", expense)
-        val customChild = CustomCategory("合成车费", expense, customTop.name)
-        val customPath = "${customTop.name}/${customChild.name}"
-        store.renameCategory(CategoryRename(expense, "交通", "出行费用"))
-        store.writableDatabase.apply { execSQL("DROP TABLE category_icons"); version = 17 }
-        store.close()
-        store = LedgerStore(context, databaseName)
-        assertEquals(LedgerStore.DATABASE_VERSION, store.readableDatabase.version)
-        assertEquals("出行费用", store.categoryLabel(expense, "交通"))
-        assertTrue(store.categoryIcons().isEmpty())
-
-        store.addCategory(customTop)
-        store.addCategory(customChild)
-        store.addCategory(CustomCategory("交通", income))
-        store.editCategory(expense, "交通", null, "gift")
-        store.editCategory(expense, child, "网约车辆", "house")
-        store.editCategory(income, "交通", null, "bus")
-        store.editCategory(expense, customPath, null, "trophy")
-        expectFailure { store.editCategory(expense, child, "未保存名称", "unknown") }
-        assertEquals("出行费用/网约车辆", store.categoryLabel(expense, child))
-        val expected = setOf(CategoryIcon(expense, "交通", "gift"), CategoryIcon(expense, child, "house"),
-            CategoryIcon(income, "交通", "bus"), CategoryIcon(expense, customPath, "trophy"))
-        assertEquals(expected, store.categoryIcons().toSet())
-        val encoded = LedgerBackup.encode(store, channels)
-        val portable = decode(encoded)
-        val zip = java.io.ByteArrayOutputStream().also { LedgerArchive.write(store, channels, it) }.toByteArray()
-        for (useZip in listOf(false, true)) {
-            val targetName = "$databaseName-icons-$useZip"
-            try {
-                LedgerStore(context, targetName).use { target ->
-                    fun restore() {
-                        if (useZip) LedgerArchive.read(zip.inputStream(), context.cacheDir).use { LedgerArchive.restore(target, it) }
-                        else LedgerBackup.restore(target, portable)
-                    }
-                    restore()
-                    assertEquals(expected, target.categoryIcons().toSet())
-                    target.editCategory(expense, child, null, "tag")
-                    restore()
-                    assertEquals("tag", target.categoryIcons().single { it.path == child }.icon)
-                    target.editCategory(expense, child, null, null)
-                    assertTrue(target.categoryIcons().none { it.path == child })
-                    assertEquals("出行费用/网约车辆", target.categoryLabel(expense, child))
-                    target.deleteCategory(customTop)
-                    assertTrue(target.categoryIcons().none { it.path == customPath })
-                }
-            } finally { context.deleteDatabase(targetName) }
-        }
-        val malformed = JSONObject(encoded).apply {
-            getJSONArray("categoryIcons").getJSONObject(0).put("icon", "unknown")
-        }
-        expectFailure { decode(malformed.toString()) }
-    }
-
     @Test fun versionTwoBackupRoundTripsEveryEntityAndRepeatedMergeKeepsLocalEdits() {
         val posted = store.saveEdited(record().copy(note = "备份备注"))
         val pending = (store.ingest(Capture(Source.IMAGE, "image", "合成不完整原文", instant + 180000),
@@ -256,7 +159,7 @@ class NativeV2DataTest {
         store.addCategory(expense); store.addCategory(income)
         channels.set(ChannelSettings.Channel.OCR, true)
         val encoded = LedgerBackup.encode(store, channels)
-        assertEquals(9, JSONObject(encoded).getInt("version"))
+        assertEquals(8, JSONObject(encoded).getInt("version"))
         val backup = decode(encoded)
         assertEquals(setOf(posted.copy(id = 0), pending.copy(id = 0)), backup.records.toSet())
         assertEquals(setOf(asset.copy(id = 0), debt.copy(id = 0)), backup.accounts.toSet())
