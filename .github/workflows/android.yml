@@ -177,7 +177,7 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
           unsigned=(ci-artifacts/*-unsigned.apk)
           apk="${unsigned[0]%-unsigned.apk}.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -P 16 -f 4 "${unsigned[0]}" "$RUNNER_TEMP/huiming-aligned.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -P 16 -f 4 "${unsigned[0]}" "$RUNNER_TEMP/huayoupu-aligned.apk"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$keystore" --ks-key-alias huayoupu-ledger --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEYSTORE_PASSWORD --out "$apk" "$RUNNER_TEMP/huayoupu-aligned.apk"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk" | tee ci-artifacts/signature.txt
           rm "${unsigned[0]}"
