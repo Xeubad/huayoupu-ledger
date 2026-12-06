@@ -72,7 +72,7 @@ class MerchantKnowledgeRealProbe {
             // 档案名取合并后的商户名（本地 OCR 在合成页面上只读到「微信支付」这类应用名）。
             fun mergedMerchant(name: String) = cold.getValue(name).bill?.merchant.orEmpty()
             seed(mergedMerchant("kb-pushu.png"), "餐饮/日常用餐")
-            seed(mergedMerchant("kb-manner.png"), "购物/生活用品")
+            seed(mergedMerchant("kb-manner.png"), "购物/日常")
             seed(mergedMerchant("kb-didi.png"), "交通/打车租车")
             line("SEEDED count=${createdKeys.size}")
 

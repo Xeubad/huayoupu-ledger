@@ -52,7 +52,7 @@ class MerchantEnrichmentTest {
         assertEquals(old.id,result.record.id);assertEquals("合成商贸",result.record.bill.merchant)
         assertEquals("合成商贸",store.get(old.id)!!.bill.merchant)
         // 旧名“日用购物”入库时归一化为新分类树的值。
-        assertEquals("用户备注",result.record.note);assertEquals("购物/生活用品",result.record.bill.category)
+        assertEquals("用户备注",result.record.note);assertEquals("购物/日常",result.record.bill.category)
         assertEquals(old.bill.amountCents,result.record.bill.amountCents);assertEquals(old.bill.occurredAt,result.record.bill.occurredAt)
         assertEquals(old.uid,result.record.uid);assertEquals(1,store.all().size)
         assertArrayEquals(byteArrayOf(9),store.merchantIcon(old.id));assertEquals(2,store.captureHistory(old.id).size)
