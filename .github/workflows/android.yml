@@ -81,6 +81,9 @@ jobs:
           path: .tools/ocr-ab
           key: v6-public-inputs-${{ runner.os }}-${{ hashFiles('third_party/ocr-runtime/config/upstream-lock.json', 'third_party/ocr-runtime/config/paddle-sdk.gradle.kts', 'scripts/prepare-paddle-sdk.py') }}
       - name: Prepare and verify pinned V6 build inputs
+        env:
+          # api.github.com 对匿名请求按出口 IP 限流，CI 常撞 403；带上 token 才稳。
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python scripts/prepare-ledger-build.py
       - name: Install SDK
         run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
@@ -140,6 +143,7 @@ jobs:
       - name: Build optimized ARM64 release
         env:
           LEDGER_FORK: ${{ github.repository == 'zxbdzh/huayoupu-ledger' }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python scripts/prepare-ledger-build.py
           sdkmanager 'platforms;android-36' 'build-tools;35.0.0'

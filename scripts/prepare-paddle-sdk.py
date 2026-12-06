@@ -9,6 +9,7 @@ import base64
 import hashlib
 import io
 import json
+import os
 import shutil
 import tarfile
 import time
@@ -28,12 +29,22 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def auth_headers():
+    # api.github.com 对未认证请求按出口 IP 限流（60 次/小时），CI 的共享机器很容易
+    # 撞到 403 rate limit。有 token 就带上，没有就退回匿名。
+    headers = {'User-Agent': 'Huiming-Ledger-Build'}
+    token = os.environ.get('GITHUB_TOKEN') or os.environ.get('GH_TOKEN')
+    if token:
+        headers['Authorization'] = f'Bearer {token}'
+    return headers
+
+
 def get(url):
     if args.offline:
         raise RuntimeError(f'Pinned input unavailable in offline cache: {url}')
     for attempt in range(3):
         try:
-            request = urllib.request.Request(url, headers={'User-Agent': 'Huiming-Ledger-Build'})
+            request = urllib.request.Request(url, headers=auth_headers())
             with urllib.request.urlopen(request, timeout=90) as response:
                 return response.read()
         except Exception:
