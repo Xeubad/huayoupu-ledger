@@ -5,7 +5,7 @@ const native=window.LedgerNative;
 const gapProbe=document.createElement('div');gapProbe.style.cssText='display:flex;flex-direction:column;row-gap:1px;position:absolute;visibility:hidden';gapProbe.innerHTML='<div style="height:1px"></div><div style="height:1px"></div>';document.body.append(gapProbe);document.body.classList.toggle('no-flex-gap',gapProbe.scrollHeight!==3);gapProbe.remove();
 let query='',searching=false;
 let ledgerView=null,viewKey='',viewLimit=200,searchTimer,undoTimer;
-let dataRevision='',loadedScope='',loadingPage=false,editorBaseline=null,recordReturnControl=null;
+let dataRevision='',loadedScope='',loadingPage=false,reconciling=false,editorBaseline=null,recordReturnControl=null;
 const listScope=()=>JSON.stringify([month,query,filter]);
 let recognitionTasks=[],recordPanelOpen=false,recordPanelClosing=false,recordAnchor=null,recordHome=null,recordReturnAction=null;
 let ledgerTouchActive=false,ledgerRenderPending=false;
@@ -282,12 +282,20 @@ function refresh(){
   const result=JSON.parse(native.snapshotFirst?native.snapshotFirst(month,query,filter==='income'?'INCOME':'EXPENSE',viewKey):native.snapshotView?native.snapshotView(month,query,viewLimit,filter==='income'?'INCOME':'EXPENSE',viewKey):native.snapshot());
   if(result.error||result.ok===false)throw Error(result.error);
   if(result.unchanged)return false;
-  const retainTail=!!native.snapshotFirst&&loadedScope===scope&&dataRevision===result.dataRevision&&records.length>(result.records||[]).length;
-  const previousView=ledgerView;
-  records=retainTail?[...result.records,...records.slice(result.records.length)]:result.records;
+  // 已加载的历史不能因为一次无关的写入被丢掉：原实现要求 revision 一字不差，
+  // 而 revision 是全局计数器（截一张图、切一次渠道都会变），于是随便一个事件
+  // 就把 800 行打回 200 行，用户看到的就是「列表少了一截」。这里改成保留尾部，
+  // revision 真变了再异步补页把它对齐。
+  const fresh=result.records||[];
+  const previousView=ledgerView,previousRevision=dataRevision;
+  const keepTail=!!native.snapshotFirst&&loadedScope===scope&&fresh.length>0&&records.length>fresh.length;
+  records=keepTail?[...fresh,...records.slice(fresh.length)]:fresh;
   viewKey=result.viewKey||'';dataRevision=result.dataRevision||'';loadedScope=scope;
   ledgerView=result.ledgerView||null;
-  if(retainTail&&ledgerView){ledgerView.hasMore=previousView.hasMore;ledgerView.nextCursor=previousView.nextCursor}
+  if(keepTail&&ledgerView){
+   ledgerView.hasMore=previousView.hasMore;ledgerView.nextCursor=previousView.nextCursor;
+   if(previousRevision&&previousRevision!==dataRevision)reconcileTail(records.length);
+  }
   clearPending();
   recognitionTasks=result.recognitionTasks||[];channels=result.channels;accounts=result.accounts||[];bankOptions=result.bankOptions||[];customCategories=result.customCategories||{expense:[],income:[]};categoryTree=result.categoryTree||{expense:[],income:[]};categoryDisabled={expense:new Set((result.categoryDisabled||{}).expense||[]),income:new Set((result.categoryDisabled||{}).income||[])};categoryNames=result.categoryNames||{expense:{},income:{}};if(result.categoryMigration&&!categoryMigrationNotified){categoryMigrationNotified=true;notify(`分类已升级，共调整 ${result.categoryMigration.changed} 笔账单`)};automationRunning=!!result.automationRunning;automatic=result.automatic||{enabled:false,applications:[]};visionAi=result.visionAi||{};cloudBackup=result.cloudBackup||{};merchantProfiles=result.merchantProfiles||[];screenshotStorage=result.screenshotStorage||{};captureHealth=result.captureHealth||{enabled:false,ready:false};
   categoryIcons=result.categoryIcons||{expense:{},income:{}};categoryIconChoices=result.categoryIconChoices||[];
@@ -331,8 +339,29 @@ function appendTimeline(added){
 }
 function timelineFragment(markup){const template=document.createElement('template');template.innerHTML=markup;return template.content}
 
+// 补页对账：长度不变（所以滚动位置不跳），但别处删掉的账目会消失。
+// 每次只读一页，requestAnimationFrame 让出主线程，上限 24 页防止无限追。
+function reconcileTail(target){
+ if(reconciling||!native?.recordPage)return;
+ const cursor=ledgerView?.nextCursor;if(!cursor)return;
+ reconciling=true;
+ const cap=Math.max(0,Math.min(target,5000));
+ let guard=0,out=records.slice(0,Math.min(records.length,cap)),at={occurredAt:cursor.occurredAt,id:cursor.id};
+ const seen=new Set(out.map(r=>r.id));
+ const finish=()=>{reconciling=false;const same=out.length===records.length&&out.every((r,i)=>r.id===records[i].id);records=out;if(!same)render()};
+ const step=()=>{
+  if(guard++>24)return finish();
+  let result;try{result=JSON.parse(native.recordPage(month,query,filter==='income'?'INCOME':'EXPENSE',at.occurredAt,at.id,dataRevision))}catch(_){return finish()}
+  if(!result.ok||result.reset)return finish();
+  for(const row of result.records||[]){if(out.length>=cap)break;if(seen.has(row.id))continue;seen.add(row.id);out.push(row)}
+  const next=result.ledgerView?.nextCursor;
+  if(out.length>=cap||!result.ledgerView?.hasMore||!next)return finish();
+  at=next;requestAnimationFrame(step);
+ };
+ step();
+}
 function loadMoreRecords(){
- if(loadingPage)return;
+ if(loadingPage||reconciling)return;
  if(!native?.recordPage){viewLimit+=200;refresh();return}
  const cursor=ledgerView?.nextCursor;if(!cursor)return;
  loadingPage=true;

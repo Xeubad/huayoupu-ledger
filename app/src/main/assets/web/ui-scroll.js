@@ -8,8 +8,11 @@ const UiScroll=(()=>{
   const thumb=document.createElement('span');thumb.className='ui-scroll-thumb';track.append(thumb);frame.append(track);
   function update(){
    if(!frame.isConnected)return;
-   const rows=[...viewport.children],last=rows[Math.min(maxRows,rows.length)-1];
-   const limit=last?last.offsetTop+last.offsetHeight-rows[0].offsetTop:0;
+   // 行数不足 maxRows 时不能只用「最后一行的盒子」推高度：只有一行时那个差值等于
+   // 行自身高度，而这一行在视口里还带内边距偏移，容器就会矮一截、把提示文案切成半行。
+   const rows=[...viewport.children];
+   const content=viewport.scrollHeight;
+   const limit=rows.length>maxRows&&rows[maxRows]?rows[maxRows].offsetTop-rows[0].offsetTop:content;
    frame.style.height=Math.min(limit,innerHeight*.55)+'px';
    const range=Math.max(0,viewport.scrollHeight-viewport.clientHeight);track.hidden=range<1;const height=track.clientHeight;
    track.setAttribute('aria-valuemin','0');track.setAttribute('aria-valuemax',String(range));track.setAttribute('aria-valuenow',String(Math.round(viewport.scrollTop)));
