@@ -21,7 +21,12 @@ internal fun ResultColors.categoryPictogram(context: Context, category: String, 
         "通讯" -> R.drawable.category_phone
         "人情", "礼物" -> R.drawable.category_gift
         "其他", "其他收入" -> R.drawable.category_ellipsis
-        "工资" -> R.drawable.category_briefcase
+        "工资", "薪资" -> R.drawable.category_briefcase
+        "公积金" -> R.drawable.category_briefcase
+        "奖金" -> R.drawable.category_trophy
+        "基金股票" -> R.drawable.category_chart_line
+        "利息" -> R.drawable.category_chart_line
+        "其他收益" -> R.drawable.category_ellipsis
         "奖金" -> R.drawable.category_trophy
         "退款" -> R.drawable.category_rotate_left
         "理财收益" -> R.drawable.category_chart_line

@@ -94,7 +94,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..19 && newVersion==20) { "Unsupported database migration $oldVersion → $newVersion" }
+        check(oldVersion in 1..20 && newVersion==21) { "Unsupported database migration $oldVersion → $newVersion" }
         if(oldVersion<13)upgradeLegacy(db,oldVersion,13)
         if(oldVersion<14) {
             AccountPostings.create(db)
@@ -107,6 +107,8 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         CategoryIcons.create(db)
         // v20：商户分类记忆升级为商户档案，旧表数据迁移后删除。
         if(oldVersion<20) MerchantProfiles.migrateFromCategories(db)
+        // v21：分类封存表，内置与自定义共用一套「隐藏了哪些」的记录。
+        if(oldVersion<21) CategoryState.create(db)
     }
 
     /**
@@ -367,6 +369,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE,
             name TEXT NOT NULL, description TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount >= 0),
             kind TEXT NOT NULL, type TEXT NOT NULL CHECK(type IN ('ASSET', 'LIABILITY')))""")
+        CategoryState.create(db)
         db.execSQL("""CREATE TABLE custom_categories (
             name TEXT NOT NULL, direction TEXT NOT NULL CHECK(direction IN ('EXPENSE', 'INCOME')),
             parent TEXT,
@@ -1245,7 +1248,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         return ids
     }
 
-    companion object { const val DATABASE_VERSION = 20
+    companion object { const val DATABASE_VERSION = 21
         const val UNDO_WINDOW_MS=6_000L
         private const val PREFS_CATEGORY_MIGRATION = "ledger_category_migration"
         private const val KEY_CATEGORY_MIGRATION_CHANGED = "changed"
@@ -1368,13 +1371,15 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         // 自定义一级存自身名称，自定义二级存“一级/二级”，与 records.category 的约定一致。
         val custom = customCategories().filter { it.direction == direction }
             .map { if (it.parent == null) it.name else "${it.parent}/${it.name}" }
-        return (builtIn + custom).distinct()
+        // 封存的分类不再作为合法候选：识别器、AI 提示词、自动入账都拿不到它。
+        return CategoryCatalog.usable((builtIn + custom).distinct(), direction, CategoryState.disabled(readableDatabase, direction))
     }
 
     /** 只含一级，用于自动入账默认类别等不应落到二级的配置。 */
     fun topLevelCategoryNames(direction: Direction): List<String> =
-        (CategoryCatalog.topLevelNames(direction) +
-            customCategories().filter { it.direction == direction && it.parent == null }.map { it.name }).distinct()
+        CategoryCatalog.usable((CategoryCatalog.topLevelNames(direction) +
+            customCategories().filter { it.direction == direction && it.parent == null }.map { it.name }).distinct(),
+            direction, CategoryState.disabled(readableDatabase, direction))
 
     private fun withAutomaticCategory(bill: ParsedBill, defaultCategory: String?): ParsedBill {
         // 默认类别只补齐自动入账中的「其他」；删掉的自定义类别也不再使用。
@@ -1448,6 +1453,52 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             if (cursor.isNull(parentIndex)) null else cursor.getString(parentIndex)))
     } }
 
+    /** 每个收支方向被隐藏（封存）的分类路径；一级是名字，二级是「父/子」。 */
+    fun disabledCategories(): Map<Direction, Set<String>> = Direction.entries.associateWith { direction ->
+        CategoryState.disabled(readableDatabase, direction)
+    }
+
+    /** 一级分类的自定义顺序；没有记录的按内置顺序跟在后头。 */
+    fun categoryOrder(direction: Direction): List<String> = CategoryState.order(readableDatabase, direction)
+
+    /**
+     * 把某个一级分类上移/下移一格。只在「可视一级」范围内交换，写回完整位次表。
+     * 二级顺序由 CategoryCatalog 决定，不参与排序。
+     */
+    @Synchronized
+    fun moveCategory(direction: Direction, path: String, delta: Int): Boolean {
+        val tops = topLevelCategoryNames(direction)
+        val index = tops.indexOf(path)
+        if (index < 0) return false
+        val target = index + delta
+        if (target !in tops.indices) return false
+        val reordered = tops.toMutableList().apply { add(target, removeAt(index)) }
+        CategoryState.saveOrder(writableDatabase, direction, reordered)
+        return true
+    }
+
+    /** 清掉自定义位次，回到 CategoryCatalog 的默认顺序。 */
+    @Synchronized
+    fun resetCategoryOrder(direction: Direction) {
+        CategoryState.saveOrder(writableDatabase, direction, emptyList())
+    }
+
+    /**
+     * 封存 / 恢复一个分类。内置分类只记录路径，自定义分类仍留在 custom_categories 里——
+     * 封存只影响选择器，历史账单里的分类文本永远不改。
+     */
+    @Synchronized
+    fun setCategoryDisabled(direction: Direction, path: String, disabled: Boolean) {
+        require(path.isNotBlank() && path.length <= 120) { "分类路径无效" }
+        val custom = customCategories().any { it.direction == direction && categoryPath(it) == path }
+        val builtIn = CategoryCatalog.exists(direction, path)
+        require(custom || builtIn) { "分类不存在" }
+        CategoryState.set(writableDatabase, direction, path, disabled)
+    }
+
+    private fun categoryPath(category: CustomCategory): String =
+        category.parent?.let { "$it/${category.name}" } ?: category.name
+
     @Synchronized
     fun addCategory(category: CustomCategory): Boolean {
         category.validate()
@@ -1464,8 +1515,11 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         require(category.name !in siblings && categoryRenames().none {
             it.direction == category.direction && it.path.substringBeforeLast('/', "") == category.parent.orEmpty() && it.name == category.name
         }) { "同级分类已使用这个名称" }
-        return writableDatabase.insertWithOnConflict("custom_categories", null, categoryValues(category),
+        val inserted = writableDatabase.insertWithOnConflict("custom_categories", null, categoryValues(category),
             SQLiteDatabase.CONFLICT_IGNORE) != -1L
+        // 重新加回一个曾被封存的同名分类时，顺手恢复显示，避免「加了却看不到」。
+        if (inserted) CategoryState.set(writableDatabase, category.direction, categoryPath(category), false)
+        return inserted
     }
 
     @Synchronized fun deleteCategory(category: CustomCategory) {

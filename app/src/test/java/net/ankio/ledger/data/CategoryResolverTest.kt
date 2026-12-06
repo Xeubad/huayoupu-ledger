@@ -8,7 +8,7 @@ import org.junit.Test
 class CategoryResolverTest {
     private val valid = setOf(
         "餐饮", "餐饮/日常用餐", "餐饮/奶茶", "购物", "交通", "其他支出",
-        "工资", "其他收入",
+        "工资", "其他收益",
     )
 
     private fun resolve(
@@ -57,7 +57,7 @@ class CategoryResolverTest {
     @Test
     fun incomeFallsBackToIncomeCategory() {
         val decision = resolve(direction = Direction.INCOME)
-        assertEquals("其他收入", decision.category)
+        assertEquals("其他收益", decision.category)
     }
 
     @Test

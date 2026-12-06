@@ -26,20 +26,21 @@ class CategoryCatalogTest {
         assertTrue(CategoryCatalog.isTopLevel(Direction.EXPENSE, "餐饮"))
         assertFalse(CategoryCatalog.isTopLevel(Direction.EXPENSE, "餐饮/咖啡"))
         assertFalse(CategoryCatalog.isTopLevel(Direction.EXPENSE, "工资"))
-        assertTrue(CategoryCatalog.isTopLevel(Direction.INCOME, "工作收入"))
+        assertTrue(CategoryCatalog.isTopLevel(Direction.INCOME, "职业收入"))
+        assertFalse(CategoryCatalog.isTopLevel(Direction.INCOME, "薪资"))
     }
 
     @Test
     fun `legacy values migrate to the new tree`() {
-        assertEquals("购物/服饰鞋包", CategoryCatalog.migrationTarget(Direction.EXPENSE, "服饰"))
-        assertEquals("购物/生活用品", CategoryCatalog.migrationTarget(Direction.EXPENSE, "日用"))
-        assertEquals("居住/话费网费", CategoryCatalog.migrationTarget(Direction.EXPENSE, "通讯"))
-        assertEquals("休闲娱乐", CategoryCatalog.migrationTarget(Direction.EXPENSE, "娱乐"))
+        assertEquals("购物/日常", CategoryCatalog.migrationTarget(Direction.EXPENSE, "服饰"))
+        assertEquals("购物/日常", CategoryCatalog.migrationTarget(Direction.EXPENSE, "日用"))
+        assertEquals("会员/通讯/话费", CategoryCatalog.migrationTarget(Direction.EXPENSE, "通讯"))
+        assertEquals("娱乐", CategoryCatalog.migrationTarget(Direction.EXPENSE, "娱乐"))
         assertEquals("其他支出", CategoryCatalog.migrationTarget(Direction.EXPENSE, "其他"))
-        assertEquals("工作收入/副业兼职", CategoryCatalog.migrationTarget(Direction.INCOME, "兼职外快"))
-        assertEquals("工作收入/工资", CategoryCatalog.migrationTarget(Direction.INCOME, "工资"))
-        assertEquals("人情收入/礼金", CategoryCatalog.migrationTarget(Direction.INCOME, "礼物"))
-        assertEquals("其他收入/报销到账", CategoryCatalog.migrationTarget(Direction.INCOME, "报销入账"))
+        assertEquals("职业收入/薪资", CategoryCatalog.migrationTarget(Direction.INCOME, "兼职外快"))
+        assertEquals("职业收入/薪资", CategoryCatalog.migrationTarget(Direction.INCOME, "工资"))
+        assertEquals("其他收益", CategoryCatalog.migrationTarget(Direction.INCOME, "礼物"))
+        assertEquals("其他收益", CategoryCatalog.migrationTarget(Direction.INCOME, "报销入账"))
     }
 
     @Test
@@ -54,7 +55,7 @@ class CategoryCatalogTest {
     fun `recognizer aliases normalize to top levels`() {
         assertEquals("餐饮", CategoryCatalog.normalizeLegacy(Direction.EXPENSE, "餐饮美食"))
         assertEquals("交通", CategoryCatalog.normalizeLegacy(Direction.EXPENSE, "交通出行"))
-        assertEquals("购物/生活用品", CategoryCatalog.normalizeLegacy(Direction.EXPENSE, "日用购物"))
+        assertEquals("购物/日常", CategoryCatalog.normalizeLegacy(Direction.EXPENSE, "日用购物"))
         assertEquals("购物", CategoryCatalog.normalizeLegacy(Direction.EXPENSE, "购物消费"))
         assertEquals("其他支出", CategoryCatalog.normalizeLegacy(Direction.EXPENSE, "其他"))
     }
@@ -70,5 +71,57 @@ class CategoryCatalogTest {
     fun `matches sql keeps three placeholders`() {
         val sql = CategoryCatalog.matchesSql()
         assertEquals(3, Regex("\\?").findAll(sql).count())
+    }
+
+    @Test
+    fun `disabled groups drop the whole group or just one child`() {
+        val expense = CategoryCatalog.groups(Direction.EXPENSE, setOf("餐饮", "购物/数码"))
+        assertTrue(expense.none { it.name == "餐饮" })
+        assertEquals(listOf("日常", "包包", "美妆"), expense.first { it.name == "购物" }.children)
+        // 封存一级时，它的二级不会以“孤儿”形式留下。
+        assertEquals(CategoryCatalog.groups(Direction.EXPENSE).size - 1, expense.size)
+
+        val income = CategoryCatalog.groups(Direction.INCOME, setOf("投资回报/利息"))
+        assertEquals(listOf("基金股票"), income.first { it.name == "投资回报" }.children)
+    }
+
+    @Test
+    fun `category paths resolve for top level and children`() {
+        assertTrue(CategoryCatalog.exists(Direction.EXPENSE, "餐饮"))
+        assertTrue(CategoryCatalog.exists(Direction.EXPENSE, "会员/通讯/话费"))
+        assertFalse(CategoryCatalog.exists(Direction.EXPENSE, "餐饮/螺蛳粉"))
+        assertFalse(CategoryCatalog.exists(Direction.INCOME, "餐饮"))
+    }
+
+    @Test
+    fun `fallback categories stay locked`() {
+        assertTrue("其他支出" in net.ankio.ledger.data.CategoryState.lockedPaths)
+        assertTrue("其他收益" in net.ankio.ledger.data.CategoryState.lockedPaths)
+    }
+
+    @Test
+    fun `disabled categories leave recognizer candidates`() {
+        val names = CategoryCatalog.builtInNames(Direction.EXPENSE)
+        val usable = CategoryCatalog.usable(names, Direction.EXPENSE, setOf("旅行", "餐饮/零食"))
+        assertTrue("旅行" !in usable)
+        // 封存一级时，它的二级也不能作为候选留下。
+        assertTrue(usable.none { it.startsWith("旅行/") })
+        assertTrue("餐饮/零食" !in usable)
+        assertTrue("餐饮/三餐" in usable)
+        // 全部封存时兜底分类仍然合法，识别结果有地方落。
+        val onlyFallback = CategoryCatalog.usable(names, Direction.EXPENSE, (names - "其他支出").toSet())
+        assertEquals(listOf("其他支出"), onlyFallback)
+    }
+
+    @Test
+    fun `resolver falls back when the remembered category is disabled`() {
+        val candidates = CategoryCatalog.usable(
+            CategoryCatalog.builtInNames(Direction.EXPENSE), Direction.EXPENSE, setOf("餐饮"),
+        ).toSet()
+        val decision = CategoryResolver.resolve(
+            Direction.EXPENSE, memory = "餐饮/三餐", history = mapOf("餐饮" to 9), aiSuggestion = "餐饮",
+            localCategory = "餐饮", validCategories = candidates,
+        )
+        assertEquals("其他支出", decision.category)
     }
 }

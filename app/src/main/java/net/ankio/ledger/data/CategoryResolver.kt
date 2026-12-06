@@ -47,7 +47,7 @@ object CategoryResolver {
     }
 
     private fun fallback(direction: Direction, validCategories: Set<String>): String {
-        val preferred = if (direction == Direction.INCOME) "其他收入" else "其他支出"
+        val preferred = if (direction == Direction.INCOME) "其他收益" else "其他支出"
         return preferred.takeIf { it in validCategories } ?: "其他"
     }
 }
