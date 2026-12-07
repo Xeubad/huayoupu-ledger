@@ -121,9 +121,15 @@ jobs:
           set -euo pipefail
           # 应用内的「检查更新」读 release 旁的 update.json；以前只发 build-info.json，
           # 老客户端（0.5.114-xeu-V1.0.1 及更早）拿不到清单就会报「发布页还没有 update.json」。
+          # 0.5.114-xeu-V1.0.1 及更早的客户端把清单里的 url 直接交给 DownloadManager，
+          # github.com 会 302 到 release-assets.githubusercontent.com（302 响应 content-length 为 0），
+          # 国内网络常卡在这里。清单指向 gh-proxy 镜像：直连 200，带完整 content-length。
+          apk_name=$(python3 -c "import json,pathlib;print(json.loads(pathlib.Path('release/build-info.json').read_text())['filename'])")
+          mirror="https://gh-proxy.com/https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/${apk_name}"
           python3 scripts/release-manifest.py \
             --build-info release/build-info.json \
             --tag "$RELEASE_TAG" \
+            --apk-url "$mirror" \
             --notes .github/RELEASE_NOTES.md \
             --out release/update.json
           python3 scripts/release-manifest.py --check release/update.json

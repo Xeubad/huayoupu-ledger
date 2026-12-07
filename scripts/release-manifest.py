@@ -63,7 +63,7 @@ def parse_notes(text, limit=20, max_chars=120):
 
 def build_manifest(*, version_name, version_code, tag, apk_name, apk_size, apk_sha256,
                    notes, repo=DEFAULT_REPO, channel='stable', min_sdk=30,
-                   published_at=None, package='net.ankio.ledger'):
+                   published_at=None, package='net.ankio.ledger', apk_url=None):
     version_code = int(version_code)
     if version_code <= 0:
         raise ValueError(f'versionCode 必须为正整数：{version_code}')
@@ -73,7 +73,10 @@ def build_manifest(*, version_name, version_code, tag, apk_name, apk_size, apk_s
         raise ValueError('安装包大小必须为正数')
     if not tag.startswith('v'):
         raise ValueError(f'tag 必须以 v 开头：{tag}')
-    url = f'https://github.com/{repo}/releases/download/{tag}/{apk_name}'
+    # 0.5.114-xeu-V1.0.1 及更早的客户端直接用这份 url 交给 DownloadManager，
+    # 国内网络直连 github.com 后 302 到 release-assets.githubusercontent.com 常被卡死，
+    # 所以允许发布方把它换成可用的镜像前缀（镜像必须是 https 且返回同一份字节）。
+    url = apk_url or f'https://github.com/{repo}/releases/download/{tag}/{apk_name}'
     return {
         'schema': SCHEMA,
         'channel': channel,
@@ -108,7 +111,8 @@ def validate_manifest(document):
     return document
 
 
-def manifest_from_build_info(build_info_path, notes_path, *, repo=DEFAULT_REPO, channel='stable', min_sdk=30):
+def manifest_from_build_info(build_info_path, notes_path, *, repo=DEFAULT_REPO, channel='stable', min_sdk=30,
+                             apk_url=None):
     build_info_path = pathlib.Path(build_info_path)
     info = json.loads(build_info_path.read_text(encoding='utf-8'))
     apk = build_info_path.parent / info['filename']
@@ -130,6 +134,7 @@ def manifest_from_build_info(build_info_path, notes_path, *, repo=DEFAULT_REPO, 
         channel=channel,
         min_sdk=min_sdk,
         package=info.get('package', 'net.ankio.ledger'),
+        apk_url=apk_url,
     ))
 
 
@@ -145,6 +150,7 @@ def main(argv=None):
     parser.add_argument('--channel', default='stable')
     parser.add_argument('--min-sdk', type=int, default=30)
     parser.add_argument('--out', help='输出路径；省略则打印到标准输出')
+    parser.add_argument('--apk-url', help='覆盖清单里的 APK 地址（给国内镜像用，必须 https + .apk）')
     parser.add_argument('--check', help='只校验已有的 update.json')
     args = parser.parse_args(argv)
 
@@ -156,7 +162,8 @@ def main(argv=None):
 
     if args.build_info:
         document = manifest_from_build_info(args.build_info, args.notes, repo=args.repo,
-                                           channel=args.channel, min_sdk=args.min_sdk)
+                                           channel=args.channel, min_sdk=args.min_sdk,
+                                           apk_url=args.apk_url)
     else:
         if not (args.apk and args.version_name and args.version_code):
             parser.error('需要 --build-info，或者同时给出 --apk/--version-name/--version-code')
