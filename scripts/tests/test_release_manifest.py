@@ -24,7 +24,12 @@ class ParseNotesTest(unittest.TestCase):
         note = '- ' + 'x' * 400
         parsed = MODULE.parse_notes('\n'.join([note] * 40))
         self.assertEqual(20, len(parsed))
-        self.assertEqual(200, len(parsed[0]))
+        self.assertEqual(120, len(parsed[0]))
+        self.assertTrue(parsed[0].endswith('…'))
+
+    def test_strips_inline_markdown_for_the_dialog(self):
+        text = '- **下载有进度了**：显示 `sha256` 与大小\n'
+        self.assertEqual(['下载有进度了：显示 sha256 与大小'], MODULE.parse_notes(text))
 
 
 class BuildManifestTest(unittest.TestCase):

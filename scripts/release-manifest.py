@@ -30,26 +30,35 @@ def sha256_of(path):
     return digest.hexdigest()
 
 
-def parse_notes(text, limit=20, max_chars=200):
+def clean_note(text):
+    """去掉 markdown 标记并压成一行：弹窗里是纯文本，`**加粗**` 只会变成星号。"""
+    text = re.sub(r'[*`_]{1,3}', '', text)
+    text = ' '.join(text.split())
+    return text.strip(' -—·')
+
+
+def parse_notes(text, limit=20, max_chars=120):
     """把 RELEASE_NOTES.md 压成一条条要点。
 
     优先取列表项（`- ` / `* `），因为那是发布说明里真正的变更条目；没有列表时
-    退化成正文段落。两边都去掉 markdown 标记，避免在弹窗里出现一堆星号。
+    退化成正文段落。两边都去掉 markdown 标记，超长截断加省略号。
     """
-    bullets = []
+    notes = []
     for line in text.splitlines():
         stripped = line.strip()
         if stripped.startswith(('- ', '* ')):
-            bullet = stripped[2:].strip()
-            if bullet:
-                bullets.append(bullet[:max_chars])
-    if not bullets:
+            note = clean_note(stripped[2:])
+            if note:
+                notes.append(note if len(note) <= max_chars else note[:max_chars - 1] + '…')
+    if not notes:
         for line in text.splitlines():
             stripped = line.strip()
             if not stripped or stripped.startswith('#'):
                 continue
-            bullets.append(stripped[:max_chars])
-    return bullets[:limit]
+            note = clean_note(stripped)
+            if note:
+                notes.append(note if len(note) <= max_chars else note[:max_chars - 1] + '…')
+    return notes[:limit]
 
 
 def build_manifest(*, version_name, version_code, tag, apk_name, apk_size, apk_sha256,
