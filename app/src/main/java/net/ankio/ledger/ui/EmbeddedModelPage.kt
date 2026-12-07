@@ -99,6 +99,8 @@ internal class EmbeddedModelPage(
         }
     }
 
+    /** 顶部横杠上拖把面板放大到近满屏，松手吸附；下拖回到内容高度。 */
+
     private fun applyIme(insets:WindowInsets,fallbackAnimation:Boolean=false) {
         val bottom=(insets.getInsets(WindowInsets.Type.ime()).bottom-host.paddingBottom).coerceAtLeast(0)
         if(bottom==imeTarget && (imeAnimator?.isRunning==true || stage.paddingBottom==bottom))return
@@ -113,6 +115,10 @@ internal class EmbeddedModelPage(
             }
         } else if(stage.paddingBottom!=bottom)stage.setPadding(0,0,0,bottom)
     }
+
+
+    /** 当前可见高度（像素）。 */
+    fun visibleHeight():Int=page.height
 
     fun back() {
         if(closing)return
@@ -173,7 +179,7 @@ internal class EmbeddedModelPage(
                 val bottom=(current.bottom-page.top).toInt().coerceIn(top,page.height)
                 page.clipBounds=Rect(left,top,right,bottom)
                 page.invalidateOutline()
-            }
+                }
             addListener(object:AnimatorListenerAdapter() {
                 private var cancelled=false
                 override fun onAnimationCancel(animation:Animator) { cancelled=true }

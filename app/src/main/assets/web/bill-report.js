@@ -19,7 +19,7 @@ const BillReportUI=(()=>{
    matchAll:element('report-match').value==='all',direction:element('report-direction').value,category:element('report-category').value,reimbursement:element('report-reimbursement').value};
  }
  function shell(html,full=false){
-  closePicker(false);showSheet('账单汇总',`<div id="report-root" class="bill-report-root${full?' report-fullscreen':''}">${html}</div>`);
+  closePicker(false);showSheet('账单汇总',`<div id="report-root" class="bill-report-root${full?' report-fullscreen':''}">${html}</div>`,{panel:true,subtitle:'按月汇总收支，可导出图片、表格与 PDF'});
   element('sheet').classList.add('bill-report-sheet');element('sheet').classList.toggle('bill-receipt-screen',full);
   if(full)FluidMotion.stop(element('sheet'));
  }

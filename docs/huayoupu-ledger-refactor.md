@@ -132,3 +132,27 @@ bash ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug
 - 开关的中间态：`setChannel(true)` 实际是 `permissionSetup.start()`，关闭支付应用会弹 `MintDialog` 确认，都不是本地布尔翻面。所以点下去只 `markPending()` 把该行标成 `aria-busy` 并显示「正在打开系统设置…」，下一次快照回来再由真实状态收尾；12 秒兜底清标记，避免用户中途放弃时一直转圈。通道文案由 `channelCopy(key,state)` 统一产出，开关、状态胶囊和 `aria-label` 共用一份。
 
 验收：停在我的页连点两个开关，全量快照计数不增加；返回首页时账单刷新一次；拒绝授权或取消确认后开关回到真实状态。
+
+## 我的六个功能页的统一外壳（2026-12-07）
+
+`账单汇总 / 分类管理 / AI / 商户知识库 / 账单与备份` 原来三套呈现（整屏页、旧 web sheet、无壳卡片），统一到「数据与隐私」那一套：白底、30px 顶角、薄荷色横杠、21px 标题 + 13px 副标题、无右上角关闭、底部等宽动作。
+
+- web 侧：`#sheet` 增加 `.panel-mode`；`showSheet(title, html, {panel, subtitle})`；`openSettingsPanel()` 把 `#vision-ai` / `#merchant-profiles` 的 `.card` 搬进面板（`.vision-ai-actions` 搬进 `#sheet-footer` 吸底），关闭时搬回原 section。`settings-v30.css` 里 `#vision-ai ` / `#merchant-profiles ` 改成 `:is(#vision-ai,#sheet-content) `，否则卡片搬进面板后表单样式全丢。
+- 横杠：`#sheet-handle` 支持 pointer 拖动改内联高度，>55% 吸附 `100dvh`，再点一次回落。
+- 原生侧：`MintDialog(... closable=false)` 让 `privacy()` / `showAbout()` 不再有「关闭」；`showEmbedded` 的横杠包进 16dp 触摸区。
+- 已知缺口：原生「数据与隐私」页的横杠目前只有外观，拖拽手势未接（页是贴底 wrap 高度，`EmbeddedModelPage` 里的拖拽实现已移除，避免留下死代码）。要做的话得改成「顶部 36dp 区域拦截 touch，直接改 `page.layoutParams.height`」，web 侧同款逻辑可复用。
+
+## 搜索框的金额语法（2026-12-07）
+
+搜索框同时吃关键字和金额，金额部分由 `LedgerReadView.amountClause`（SQL）和 `app.js` 的 `amountMatches`（客户端二次过滤）共用一套规则，两边必须同步改，否则原生放行、前端又筛掉：
+
+| 输入 | 含义 |
+| --- | --- |
+| `15` | 15.00–15.99 这一元区间 |
+| `15.5` | 精确 15.50 |
+| `>15` `>=15` `<15` `<=15` `=15` | 比较（整数按元，带小数按分） |
+| `10-16` `10~16` `10至16` | 闭区间 |
+| `-15` `−15` | 按绝对值，和列表里支出的负号显示无关 |
+| `¥15.50` `1,500` | 符号与千分位忽略 |
+
+回归：`AmountSearchSyntaxTest`（instrumented，13 条）、`scripts/check-ledger-search.cjs`（浏览器，金额命中/改金额重绘/比较/区间/负号）。

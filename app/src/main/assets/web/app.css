@@ -304,3 +304,30 @@ input[inputmode="decimal"]:focus,.entry-number input:focus{outline:none;box-shad
 /* 自动检查更新只剩一行标题：按两行留的上下留白会把这一行撑得比邻居高，收紧到单行节奏。 */
 #update-auto-row{padding:14px 0 13px}
 #update-auto-row .setting-copy{display:flex;align-items:center}
+
+/* 我的六个功能页统一成「数据与隐私」那一套：白底、顶部横杠、标题+副标题、无右上角关闭。
+   横杠上拖把面板从 86% 放到整屏，松手吸附到两档之一。 */
+.sheet-handle{display:none;width:30px;height:4px;padding:12px 0;box-sizing:content-box;background:#64c9b0;background-clip:content-box;border-radius:2px;margin:0 auto;flex:none;cursor:grab;touch-action:none;transition:none;visibility:visible}
+.sheet-handle.dragging{cursor:grabbing;background:#9dc7b8}
+.sheet-subtitle{display:none;transition:none;visibility:visible;font-size:13px;line-height:1.6;color:#69768b;padding:0 22px;margin:2px 0 10px}
+#sheet.panel-mode{background:#fff;border-radius:30px 30px 0 0;max-height:min(92dvh,var(--vvh,100dvh));padding:0}
+#sheet.panel-mode .sheet-handle{display:block;visibility:visible}
+#sheet.panel-mode .sheet-heading{padding:4px 22px 0;background:#fff}
+#sheet.panel-mode .sheet-heading h2{font-size:21px;font-weight:700;letter-spacing:.2px}
+#sheet.panel-mode .sheet-heading>button{display:none}
+#sheet.panel-mode .sheet-subtitle{display:block;visibility:visible}
+#sheet.panel-mode #sheet-content{padding:0 22px max(20px,env(safe-area-inset-bottom))}
+#sheet.panel-mode .sheet-copy{font-size:14px;color:#2f3a4c;line-height:1.85}
+#sheet.panel-mode.sheet-expanded{height:100dvh;max-height:100dvh;border-radius:0}
+#sheet.panel-mode.sheet-expanded .sheet-handle{margin-top:12px}
+
+/* 整屏页搬进面板后，卡片外壳（背景/阴影/内边距）去掉，只留里面的行，视觉与隐私页一致。 */
+#sheet-content .card.in-panel{background:transparent;box-shadow:none;border-radius:0;padding:0;margin:0}
+#sheet-content .card.in-panel>h2{font-size:16px;margin:0 0 6px}
+#sheet-content .card.in-panel .vision-ai-fields label{font-size:13px}
+#sheet-content .card.in-panel input,#sheet-content .card.in-panel select{background:#f5f8fa;border-color:#e3eaef}
+.sheet-footer{display:none;flex:none;gap:10px;padding:10px 22px calc(14px + env(safe-area-inset-bottom));background:#fff;border-top:1px solid #eef2f4}
+#sheet.panel-mode .sheet-footer:not([hidden]){display:flex}
+.sheet-footer>*{flex:1 1 auto;display:flex;gap:10px;min-width:0}
+.sheet-footer button{flex:1 1 0;min-height:46px;border-radius:14px;border:1px solid #dbe5eb;background:#f1f7fa;font-size:14px;color:#2f4858}
+.sheet-footer button#vision-ai-save{background:#21a38a;border-color:#21a38a;color:#fff}

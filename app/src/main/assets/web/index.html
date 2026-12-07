@@ -43,7 +43,7 @@
      <form class="search-box" id="ledger-search-form" role="search" hidden>
       <div class="search-field">
        <i aria-hidden="true" class="fa-solid fa-magnifying-glass"></i>
-       <input aria-label="搜索账单" id="ledger-search" placeholder="搜索商户、分类或备注" type="search" maxlength="200" enterkeyhint="search" autocomplete="off"/>
+       <input aria-label="搜索账单" id="ledger-search" placeholder="搜索商户、分类、备注或金额（>15、10-20）" type="search" maxlength="200" enterkeyhint="search" autocomplete="off"/>
        <button id="search-clear" aria-label="清空搜索" type="button" hidden><i aria-hidden="true" class="fa-solid fa-xmark"></i></button>
       </div>
       <button id="search-cancel" type="button">取消</button>
@@ -782,6 +782,7 @@
    </div>
   </section>
   <dialog id="sheet">
+   <div class="sheet-handle" id="sheet-handle" role="button" tabindex="0" aria-label="向上拖动放大面板"></div>
    <div class="sheet-heading">
     <h2 id="sheet-title">
     </h2>
@@ -789,8 +790,10 @@
      ×
     </button>
    </div>
+   <p class="sheet-subtitle" id="sheet-subtitle" hidden></p>
    <div id="sheet-content">
    </div>
+   <div class="sheet-footer" id="sheet-footer" hidden></div>
   </dialog>
   <dialog id="detailDialog" aria-labelledby="setup-title"><div id="detailContent"></div></dialog>
   <div class="toast" role="status">

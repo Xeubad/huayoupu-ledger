@@ -1,6 +1,7 @@
 package net.ankio.ledger
 
 import android.app.Notification
+import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
@@ -19,6 +20,20 @@ class ExecutionLogTest {
         val name="execution-test-${UUID.randomUUID()}.db";var clock=1_800_000_000_000L
         val log=ExecutionLog(app,name) { clock }
         try { body(log) { clock+=it } } finally { log.close();app.deleteDatabase(name) }
+    }
+    /** 识别失败事件由 CaptureProcessor 在协程里落盘，慢机器上可能晚于 processPrepared 返回；
+     *  直接读一次快照会偶发漏读（CI 上红过一次），这里给 3 秒余量再断言。 */
+    private fun awaitEvent(timeoutMs:Long=3_000,predicate:(JSONObject)->Boolean):JSONObject? {
+        val deadline=SystemClock.elapsedRealtime()+timeoutMs
+        while(true) {
+            val events=app.executionLog.snapshot().getJSONArray("events")
+            for(index in 0 until events.length()) {
+                val event=events.getJSONObject(index)
+                if(predicate(event))return event
+            }
+            if(SystemClock.elapsedRealtime()>=deadline)return null
+            Thread.sleep(50)
+        }
     }
     @Test fun automaticWechatDiagnosticsNeverInterruptPaymentCapture()=logTest { log,_ ->
         log.start()
@@ -39,11 +54,10 @@ class ExecutionLogTest {
             assertSame("Diagnostics must preserve the original recognition error",failure,actual)
             assertEquals("FAILED",app.tasks.status(id))
             assertEquals(failure.userMessage,app.tasks.message(id))
-            val events=app.executionLog.snapshot().getJSONArray("events")
-            assertTrue((0 until events.length()).any { index ->
-                val event=events.getJSONObject(index)
-                event.getString("channel")=="model" && event.getString("stage")=="local" && event.getString("outcome")=="failed"
-            })
+            assertNotNull("Diagnostics must record the failed local model stage",
+                awaitEvent { event ->
+                    event.getString("channel")=="model" && event.getString("stage")=="local" && event.getString("outcome")=="failed"
+                })
         } finally { app.tasks.delete(id);app.executionLog.clear() }
     }
     @Test fun loggingIsOptInExpiresAfter15MinutesAndCanBeCleared()=logTest { log,advance ->

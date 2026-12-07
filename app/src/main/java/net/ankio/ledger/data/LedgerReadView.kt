@@ -20,16 +20,61 @@ class LedgerReadView(private val store:LedgerStore) {
      * 只有整串都是金额时才返回条件：12 → 1200..1299 分（输整数通常想找「12 块多」那一档），
      * 12.5 → 精确 1250 分。带字母、负数、超过两位小数都交回文本匹配。
      */
+    /**
+     * 搜索框里的金额语法，和 web 侧 `amountMatches` 保持同一套规则：
+     * `15` 命中 15.00–15.99 这一元区间，`15.5` 精确命中 15.50，`>15`/`<=15.5` 比较，
+     * `10-20` / `10~20` 是闭区间，前面带 `-` 或 `−` 按绝对值处理（列表里的支出本来就是负号显示）。
+     */
     private fun amountClause(value:String):Pair<String,List<String>>? {
-        val match=AMOUNT_INPUT.matchEntire(value.trim().removePrefix("¥").removePrefix("￥"))?:return null
-        val yuan=match.groupValues[1].toLongOrNull()?:return null
+        val raw=value.trim().replace("¥","").replace("￥","").replace(",","").replace("，","").replace(" ","").replace('−','-').replace('—','-')
+        if(raw.isEmpty())return null
+        fun exact(text:String):Long? {
+            val m=AMOUNT_INPUT.matchEntire(text)?:return null
+            val yuan=m.groupValues[1].toLongOrNull()?:return null
+            val fraction=m.groupValues[2]
+            return if(fraction.isEmpty())null else yuan*100+fraction.padEnd(2,'0').toLong()
+        }
+        fun yuan(text:String):Long? {
+            val m=AMOUNT_INPUT.matchEntire(text)?:return null
+            return if(m.groupValues[2].isEmpty())m.groupValues[1].toLongOrNull() else null
+        }
+        Regex("^(>=|<=|>|<|=)(.+)$").matchEntire(raw)?.let { cmp ->
+            val op=cmp.groupValues[1]
+            val body=cmp.groupValues[2].removePrefix("-")
+            val fraction=exact(body)
+            if(fraction!=null) return when(op) {
+                ">="->"r.amount>=?" to listOf(fraction.toString()); ">"->"r.amount>?" to listOf(fraction.toString())
+                "<="->"r.amount<=?" to listOf(fraction.toString()); "<"->"r.amount<?" to listOf(fraction.toString())
+                else->"r.amount=?" to listOf(fraction.toString())
+            }
+            val unit=yuan(body)?:return null
+            val base=unit*100
+            return when(op) {
+                ">="->"r.amount>=?" to listOf(base.toString())
+                ">"->"r.amount>=?" to listOf((base+100).toString())
+                "<="->"r.amount<?" to listOf((base+100).toString())
+                "<"->"r.amount<?" to listOf(base.toString())
+                else->"r.amount>=? AND r.amount<?" to listOf(base.toString(),(base+100).toString())
+            }
+        }
+        Regex("^([0-9]{1,7}(?:\\.[0-9]{1,2})?)[-~至到]([0-9]{1,7}(?:\\.[0-9]{1,2})?)$").matchEntire(raw)?.let { range ->
+            fun bound(text:String):Long {
+                val fraction=exact(text)
+                return fraction ?: (yuan(text)!!*100)
+            }
+            val low=bound(range.groupValues[1]);val high=bound(range.groupValues[2])
+            val from=minOf(low,high);val to=maxOf(low,high)
+            return "r.amount>=? AND r.amount<=?" to listOf(from.toString(),to.toString())
+        }
+        val body=raw.removePrefix("-")
+        val match=AMOUNT_INPUT.matchEntire(body)?:return null
+        val unit=match.groupValues[1].toLongOrNull()?:return null
         val fraction=match.groupValues[2]
-        if(fraction.isEmpty()){
-            val base=yuan*100
+        if(fraction.isEmpty()) {
+            val base=unit*100
             return "r.amount>=? AND r.amount<?" to listOf(base.toString(),(base+100).toString())
         }
-        val cents=yuan*100+fraction.padEnd(2,'0').toLong()
-        return "r.amount=?" to listOf(cents.toString())
+        return "r.amount=?" to listOf((unit*100+fraction.padEnd(2,'0').toLong()).toString())
     }
 
     private fun reimbursementWhere(value:String):String=when(value) {
