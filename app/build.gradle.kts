@@ -14,7 +14,7 @@ val forkRelease = providers.gradleProperty("ledgerFork").orNull == "true"
 // 官方版号 + 自定义版号（xeu-V...）合成 versionName；versionCode 由两段推导，
 // 每次发版自动单调递增，不用手工改数字。
 val officialVersion = "0.5.114"
-val xeuVersion = "xeu-V1.0.6"
+val xeuVersion = "xeu-V1.0.7"
 require(Regex("""xeu-V\d+\.\d+\.\d+""").matches(xeuVersion)) { "自定义版号格式无效：$xeuVersion" }
 val appVersion = "$officialVersion-$xeuVersion"
 val versionCodeValue = run {

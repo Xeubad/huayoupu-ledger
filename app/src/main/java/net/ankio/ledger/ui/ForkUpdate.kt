@@ -350,13 +350,27 @@ internal class ForkUpdate(private val activity: MainActivity) {
     }
 
     private fun install(apk: File) {
-        runCatching {
-            val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.updates", apk)
-            activity.startActivity(Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
+        val uri = runCatching { FileProvider.getUriForFile(activity, "${activity.packageName}.updates", apk) }
+            .getOrElse { error ->
+                android.util.Log.w("ForkUpdate", "update uri failed", error)
+                activity.message("更新包路径不可用，请在发行页面手动下载安装")
+                return
+            }
+        val mime = "application/vnd.android.package-archive"
+        // 先按标准意图拉安装器；部分 ROM 只认老的 ACTION_INSTALL_PACKAGE，再兜一次。
+        val viewers = listOf(Intent.ACTION_VIEW, Intent.ACTION_INSTALL_PACKAGE)
+        viewers.forEachIndexed { index, action ->
+            val intent = Intent(action).apply {
+                setDataAndType(uri, mime)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            })
-        }.onFailure { activity.message("无法打开系统安装器，请在发行页面手动下载安装") }
+            }
+            val handled = runCatching { activity.startActivity(intent) }
+            if (handled.isSuccess) return
+            android.util.Log.w("ForkUpdate", "install intent $action failed", handled.exceptionOrNull())
+            if (index == viewers.lastIndex) {
+                activity.message("系统安装器没有响应，请在发行页面手动下载安装")
+            }
+        }
     }
 
     private suspend inline fun <T> read(
