@@ -54,7 +54,8 @@ function listStamp(shown,attempts){
  let h=2166136261;
  const mix=text=>{const v=String(text);for(let i=0;i<v.length;i++){h^=v.charCodeAt(i);h=Math.imul(h,16777619)>>>0}};
  mix(shown.length);mix(attempts.length);mix(filter);mix(ledgerView?.hasMore);mix(String(month)+'|'+String(query)+'|'+new Date().toDateString());
- for(const r of shown){mix(r.id);mix(r.amount);mix(r.occurredAt);mix(r.reimbursementReceivedCents);mix(r.hasScreenshot);mix(r.tags?.length);mix(r.state);mix(r.merchant);mix(r.category);mix(r.note);mix(r.source)}
+ // 快照里的金额字段叫 amountCents（没有 amount），漏掉它会让「改金额」产生相同指纹，列表停在旧金额。
+ for(const r of shown){mix(r.id);mix(r.amountCents);mix(r.statisticalAmountCents);mix(r.direction);mix(r.occurredAt);mix(r.reimbursementReceivedCents);mix(r.hasScreenshot);mix(r.tags?.length);mix(r.state);mix(r.merchant);mix(r.category);mix(r.note);mix(r.source)}
  for(const t of attempts){mix(t.id);mix(t.status);mix(t.message)}
  return h.toString(36);
 }
@@ -104,7 +105,7 @@ function render(){
  const search=query.toLowerCase();
  const shown=records.filter(r=>(r.state==='POSTED'||r.state==='REVIEW')&&(query||localMonth(r.occurredAt)===month)
   &&(filter==='income'?r.direction==='INCOME':r.direction!=='INCOME')
-  &&(!query||amountMatches(r.amount,query)||[r.merchant,r.category,categoryLabel(r.category,r.direction),r.note,r.transactionId,sourceNames[r.source]].some(v=>String(v||'').toLowerCase().includes(search))));
+  &&(!query||amountMatches(r.amountCents,query)||[r.merchant,r.category,categoryLabel(r.category,r.direction),r.note,r.transactionId,sourceNames[r.source]].some(v=>String(v||'').toLowerCase().includes(search))));
  const attempts=recognitionTasks.filter(t=>!t.recordId&&!['SKIPPED','DUPLICATE'].includes(t.status)&&localMonth(t.createdAt)===month&&(!query||[captureName(t),taskNames[t.status],t.message].some(v=>String(v||'').toLowerCase().includes(search))));
  const stamp=listStamp(shown,attempts);
  if(stamp===listStampValue&&$('entries')._timelineMarkup){drawSettings();return}
