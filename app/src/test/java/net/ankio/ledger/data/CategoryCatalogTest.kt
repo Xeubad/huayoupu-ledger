@@ -124,4 +124,14 @@ class CategoryCatalogTest {
         )
         assertEquals("其他支出", decision.category)
     }
+
+    @Test
+    fun `stored child order leads and unknown children keep built-in order`() {
+        val builtIn = CategoryCatalog.groups(Direction.EXPENSE).first { it.name == "餐饮" }.children
+        assertEquals(listOf("三餐", "柴米油盐", "食材", "零食", "奶茶咖啡"), builtIn)
+        assertEquals(builtIn, CategoryCatalog.orderedChildren(builtIn, emptyList()))
+        assertEquals(listOf("柴米油盐", "三餐"), CategoryCatalog.orderedChildren(listOf("三餐", "柴米油盐"), listOf("柴米油盐", "三餐")))
+        // 存了已封存/改名的名字也不该丢内容：陌生项放后面，内置项照旧。
+        assertEquals(listOf("零食", "三餐"), CategoryCatalog.orderedChildren(listOf("三餐", "零食"), listOf("零食", "已封存")))
+    }
 }

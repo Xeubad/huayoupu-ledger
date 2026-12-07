@@ -21,6 +21,7 @@ import androidx.core.text.htmlEncode
 import kotlinx.coroutines.*
 import net.ankio.ledger.ocr.MerchantIconEncoding
 import net.ankio.ledger.BuildConfig
+import net.ankio.ledger.LedgerApp
 import net.ankio.ledger.R
 import net.ankio.ledger.capture.ChannelSettings
 import net.ankio.ledger.capture.ImageImportState
@@ -173,6 +174,15 @@ class MainActivity : Activity() {
         requestFeedbackPermission()
         webView.loadUrl("$localOrigin/web/index.html")
         uiScope.launch { ledger.revision.collect { refresh() } }
+        // 无障碍服务在 :a11y 进程，那边的 changed() 用应用内广播通知这里刷新。
+        val stateReceiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
+                ledger.refreshFromOtherProcess()
+            }
+        }
+        androidx.core.content.ContextCompat.registerReceiver(this, stateReceiver,
+            android.content.IntentFilter(LedgerApp.ACTION_CHANGED),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         uiScope.launch {
             ledger.importer.state.collect { state -> renderImportState(state) }
         }

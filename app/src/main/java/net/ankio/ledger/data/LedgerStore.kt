@@ -1407,6 +1407,11 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     fun merchantCategory(merchantKey: String, direction: Direction): String? =
         MerchantProfiles.get(readableDatabase, merchantKey, direction)?.category
 
+    /** 从备份恢复商户档案：本地已有记录保持不动，只补缺失的。 */
+    @Synchronized
+    fun mergeMerchantProfiles(profiles: List<MerchantProfile>): Int =
+        if (profiles.isEmpty()) 0 else MerchantProfiles.mergeMissing(writableDatabase, profiles)
+
     fun merchantProfile(merchantKey: String, direction: Direction): MerchantProfile? =
         MerchantProfiles.get(readableDatabase, merchantKey, direction)
 
@@ -1461,12 +1466,32 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     /** 一级分类的自定义顺序；没有记录的按内置顺序跟在后头。 */
     fun categoryOrder(direction: Direction): List<String> = CategoryState.order(readableDatabase, direction)
 
+    /** 二级分类的顺序（同一父级内）。 */
+    fun childOrder(direction: Direction, parent: String): List<String> =
+        CategoryState.childOrder(readableDatabase, direction, parent)
+
     /**
-     * 把某个一级分类上移/下移一格。只在「可视一级」范围内交换，写回完整位次表。
-     * 二级顺序由 CategoryCatalog 决定，不参与排序。
+     * 上移/下移一格。
+     * - 一级：只在「可视一级」范围内换位，封存的分类不参与，避免点了没反应；
+     * - 二级：同一父级内换位，顺序单独落表，内置父级与自定义父级一致。
+     * 到头返回 false，前端据此提示「已经在最前/最后」。
      */
     @Synchronized
     fun moveCategory(direction: Direction, path: String, delta: Int): Boolean {
+        if (delta == 0) return false
+        val parent = path.substringBefore('/', "")
+        if (parent.isNotEmpty()) {
+            val stored = CategoryState.childOrder(readableDatabase, direction, parent)
+            val visible = categoryNames(direction).filter { it.startsWith("$parent/") }.map { it.substringAfter('/') }
+            if (path.substringAfter('/') !in visible) return false
+            val arranged = CategoryCatalog.orderedChildren(visible, stored)
+            val index = arranged.indexOf(path.substringAfter('/'))
+            val target = index + delta
+            if (index < 0 || target !in arranged.indices) return false
+            val reordered = arranged.toMutableList().apply { add(target, removeAt(index)) }
+            CategoryState.saveChildOrder(writableDatabase, direction, parent, reordered)
+            return true
+        }
         val tops = topLevelCategoryNames(direction)
         val index = tops.indexOf(path)
         if (index < 0) return false
@@ -1518,8 +1543,31 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         val inserted = writableDatabase.insertWithOnConflict("custom_categories", null, categoryValues(category),
             SQLiteDatabase.CONFLICT_IGNORE) != -1L
         // 重新加回一个曾被封存的同名分类时，顺手恢复显示，避免「加了却看不到」。
-        if (inserted) CategoryState.set(writableDatabase, category.direction, categoryPath(category), false)
+        if (inserted) {
+            CategoryState.set(writableDatabase, category.direction, categoryPath(category), false)
+            appendToOrder(category)
+        }
         return inserted
+    }
+
+    /**
+     * 新分类插到「自定义顺序」的末尾。
+     * 只在用户已经排过序时才写：没排过序时保持默认顺序，新分类自然落在内置分类之后。
+     */
+    private fun appendToOrder(category: CustomCategory) {
+        val direction = category.direction
+        val parent = category.parent
+        if (parent == null) {
+            val current = CategoryState.order(readableDatabase, direction)
+            if (current.isNotEmpty() && category.name !in current) {
+                CategoryState.saveOrder(writableDatabase, direction, current + category.name)
+            }
+        } else {
+            val current = CategoryState.childOrder(readableDatabase, direction, parent)
+            if (current.isNotEmpty() && category.name !in current) {
+                CategoryState.saveChildOrder(writableDatabase, direction, parent, current + category.name)
+            }
+        }
     }
 
     @Synchronized fun deleteCategory(category: CustomCategory) {

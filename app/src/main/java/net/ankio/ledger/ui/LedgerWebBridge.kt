@@ -373,8 +373,10 @@ class LedgerWebBridge(private val activity: MainActivity) {
         Direction.entries.forEach { direction ->
             categoryTree.put(if (direction == Direction.EXPENSE) "expense" else "income", JSONArray().apply {
                 CategoryCatalog.ordered(CategoryCatalog.groups(direction), app.store.categoryOrder(direction)).forEach { group ->
+                    val stored = app.store.childOrder(direction, group.name)
                     put(JSONObject().put("name", group.name).put("icon", group.icon)
-                        .put("children", JSONArray(group.children)))
+                        .put("children", JSONArray(CategoryCatalog.orderedChildren(group.children, stored)))
+                        .put("childOrder", JSONArray(stored)))
                 }
             })
         }
@@ -789,12 +791,13 @@ class LedgerWebBridge(private val activity: MainActivity) {
         failure("账户删除失败，请稍后重试").toString()
     }
 
-    /** 一级分类上移/下移一格。 */
+    /** 分类上移/下移一格；一级与二级都支持，到头时 moved=false。 */
     @JavascriptInterface
     fun moveCategory(direction: String, path: String, delta: Int): String = try {
         val moved = app.store.moveCategory(Direction.valueOf(direction.uppercase()), path, delta)
         if (moved) app.changed()
-        JSONObject().put("ok", true).put("moved", moved).toString()
+        JSONObject().put("ok", true).put("moved", moved)
+            .put("edge", !moved).toString()
     } catch (error: Exception) {
         JSONObject().put("ok", false).put("error", error.message ?: "排序保存失败").toString()
     }

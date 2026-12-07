@@ -50,6 +50,13 @@ object CategoryCatalog {
         }
 
     /** 按自定义位次重排一级：位次表里有的按表排，其余保持内置顺序跟在后面。 */
+    /** 二级按存下来的顺序排；没有记录的子分类保持内置顺序跟在后头。 */
+    fun orderedChildren(children: List<String>, order: List<String>): List<String> {
+        if (order.isEmpty()) return children
+        val head = order.filter { it in children }
+        return head + children.filterNot { it in order }
+    }
+
     fun ordered(groups: List<Group>, order: List<String>): List<Group> {
         if (order.isEmpty()) return groups
         val byName = groups.associateBy { it.name }

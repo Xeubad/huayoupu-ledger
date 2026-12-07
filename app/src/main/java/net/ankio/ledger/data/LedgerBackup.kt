@@ -15,7 +15,8 @@ data class ValidatedBackup(val records: List<LedgerRecord>, val channels: Map<Ch
     val channelDefaultAccounts:Map<String,String> = emptyMap(),
     val transfers:List<AccountTransfer> = emptyList(),
     val categoryRenames: List<CategoryRename> = emptyList(),
-    val categoryIcons: List<CategoryIcon> = emptyList())
+    val categoryIcons: List<CategoryIcon> = emptyList(),
+    val merchantProfiles: List<MerchantProfile> = emptyList())
 
 object LedgerBackup {
     const val MAX_BYTES = 16 * 1024 * 1024
@@ -76,6 +77,17 @@ object LedgerBackup {
         val reimbursement=ReimbursementStore(store.reimbursementContext,store).backupMetadata()
         require(reimbursement.getJSONArray("attachments").length()==0) { "报销原件请使用完整 ZIP 备份" }
         root.put("reimbursement",reimbursement)
+        // 商户知识库也随备份走：换机或重装后不必重新训练一遍。
+        root.put("merchantProfiles",JSONArray().apply {
+            Direction.entries.forEach { direction ->
+                store.recentProfiles(direction, limit = 500).forEach { profile ->
+                    put(JSONObject().put("key", profile.merchantKey).put("direction", direction.name)
+                        .put("name", profile.merchantName).put("category", profile.category)
+                        .put("tags", JSONArray(profile.tags)).put("note", profile.note)
+                        .put("source", profile.source).put("updatedAt", profile.updatedAt))
+                }
+            }
+        })
         root.toString().also { require(it.toByteArray(Charsets.UTF_8).size<=MAX_BYTES) { "备份及截图超过 16 MB" } }
     }
 
@@ -93,6 +105,7 @@ object LedgerBackup {
         try {
             val count=store.mergeRestored(backup.records,backup.accounts,backup.categories,backup.transfers)
             store.mergeCategoryRenames(backup.categoryRenames)
+            store.mergeMerchantProfiles(backup.merchantProfiles)
             store.mergeCategoryIcons(backup.categoryIcons)
             if(!hadAccounts) {
                 if(backup.defaultAccountUid!=null)store.setDefaultAccount(backup.defaultAccountUid)
@@ -393,6 +406,31 @@ object LedgerBackup {
                 }
             }
         }
-        return ValidatedBackup(records, channels, accounts, categories,histories,reimbursement,defaultAccountUid,channelDefaultAccounts,transfers,renames,icons)
+        // 老备份没有这一节：缺省为空，不回退也不报错。
+        val profiles = (root.optJSONArray("merchantProfiles") ?: JSONArray()).let { arr ->
+            require(arr.length() <= 5_000) { "商户档案过多" }
+            (0 until arr.length()).mapNotNull { index ->
+                val obj = arr.optJSONObject(index) ?: return@mapNotNull null
+                val key = obj.optString("key").takeIf { it.isNotBlank() && it.length <= 128 } ?: return@mapNotNull null
+                val direction = runCatching { Direction.valueOf(obj.optString("direction")) }.getOrNull()
+                    ?: return@mapNotNull null
+                val category = obj.optString("category").takeIf { it.isNotBlank() && it.length <= 120 }
+                    ?: return@mapNotNull null
+                val tags = (obj.optJSONArray("tags") ?: JSONArray()).let { list ->
+                    (0 until minOf(list.length(), 20)).mapNotNull { i -> list.optString(i).takeIf { it.isNotBlank() && it.length <= 40 } }
+                }
+                MerchantProfile(
+                    merchantKey = key,
+                    direction = direction,
+                    merchantName = obj.optString("name").take(120),
+                    category = category,
+                    tags = tags,
+                    note = obj.optString("note").take(500),
+                    source = obj.optString("source").ifBlank { MerchantProfiles.SOURCE_USER },
+                    updatedAt = obj.optLong("updatedAt", 0L),
+                )
+            }
+        }
+        return ValidatedBackup(records, channels, accounts, categories,histories,reimbursement,defaultAccountUid,channelDefaultAccounts,transfers,renames,icons,profiles)
     }
 }

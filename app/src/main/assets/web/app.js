@@ -652,7 +652,7 @@ function openCategorySheet(){
   categorySheetOptions(type).map(([value,label])=>{const categoryIcon=iconForCategory(value,type);return `<button class="sheet-row ${value.includes('/')?'sub-category':''}" data-category="${escapeText(value)}"><span class="sheet-row-label">${categoryIcon?`<i class="fa-solid fa-${categoryIcon}" aria-hidden="true"></i>`:''}${escapeText(label)}</span><span>${current===value?'✓':''}</span></button>`}).join(''));
  document.querySelectorAll('[data-direction]').forEach(b=>b.onclick=()=>{$('direction').dataset.value=b.dataset.direction;updateAmountSign();RecordExperience.render();if($('record-more-button'))$('record-more-button').hidden=b.dataset.direction==='INCOME';openCategorySheet();remember()});
  document.querySelectorAll('[data-category]').forEach(b=>b.onclick=()=>{$('category').dataset.value=b.dataset.category;RecordExperience.render();closeSheet();remember()});
- if(draft?.id){const more=document.createElement('button');more.type='button';more.id='record-more-button';more.className='sheet-row';more.hidden=$('direction').dataset.value==='INCOME';more.textContent='标签与更多信息 ›';more.onclick=()=>RecordExperience.showSupplement();$('sheet-content').append(more)}
+
 }
 $('category').onclick=()=>openCategorySheet();
 
@@ -929,8 +929,8 @@ function openCategoryManager(type='expense',fromManual=false){
    const stored=categoryOff(path,type),locked=path==='其他支出'||path==='其他收益';
    const storeButton=locked||bulk?'':`<button type="button" class="category-store" data-category-store="${escapeText(path)}" data-store-next="${!stored}" aria-pressed="${stored}">${stored?'启用':'封存'}</button>`;
    const pick=bulk?`<input type="checkbox" class="category-pick" data-category-pick="${escapeText(path)}" ${picked.has(path)?'checked':''} aria-label="选择${escapeText(label)}"/>`:'';
-   // 排序只对一级开放：二级顺序由分类树固定，移动一级才有意义。
-   const move=isGroup&&!bulk?`<button type="button" class="category-move" data-category-move="${escapeText(path)}" data-move="-1" aria-label="上移${escapeText(label)}">↑</button><button type="button" class="category-move" data-category-move="${escapeText(path)}" data-move="1" aria-label="下移${escapeText(label)}">↓</button>`:'';
+   // 一级和二级都能排序：二级在同一个父级内换位，顺序单独落库。
+   const move=!bulk?`<button type="button" class="category-move" data-category-move="${escapeText(path)}" data-move="-1" aria-label="上移${escapeText(label)}">↑</button><button type="button" class="category-move" data-category-move="${escapeText(path)}" data-move="1" aria-label="下移${escapeText(label)}">↓</button>`:'';
    const edit=bulk?'':`<button type="button" data-category-edit="${escapeText(path)}" data-built="${built}" aria-label="编辑${escapeText(label)}">编辑</button>`;
    return `<div class="sheet-row category-manager-row${stored?' stored':''}">${pick}${toggle}${move}${storeButton}${edit}</div>`;
   };
@@ -939,7 +939,11 @@ function openCategoryManager(type='expense',fromManual=false){
    all.map(group=>{
     const builtChildren=(showStored?group.children:group.children.filter(name=>!categoryOff(`${group.name}/${name}`,type))).map(name=>[name,true]);
     const customKids=(customCategories[type]||[]).filter(c=>c.parent===group.name&&(showStored||!categoryOff(`${group.name}/${c.name}`,type)));
-    const children=[...builtChildren,...customKids.filter(c=>!group.children.includes(c.name)).map(c=>[c.name,false])];
+    // 自定义二级按已存的 childOrder 排，没有记录时跟在内置子分类后面。
+    const stored=group.childOrder||[];
+    const customOnly=customKids.filter(c=>!group.children.includes(c.name))
+      .sort((a,b)=>{const ia=stored.indexOf(a.name),ib=stored.indexOf(b.name);return (ia<0?1e9:ia)-(ib<0?1e9:ib)});
+    const children=[...builtChildren,...customOnly.map(c=>[c.name,false])];
     return row(group.name,!group.custom,children.length>0)+(expanded.has(group.name)?`<div class="category-manager-children">${children.map(([name,built])=>row(categoryValue(group.name,name),built)).join('')}</div>`:'');
    }).join('')+'</div>',{panel:true,subtitle:'支出与收入的两级分类，可封存、排序与自定义'});
   content.scrollTop=scroll;
@@ -972,7 +976,8 @@ function openCategoryManager(type='expense',fromManual=false){
    event.stopPropagation();
    if(!native?.moveCategory){notify('请在 Android 应用中管理分类');return}
    const result=JSON.parse(native.moveCategory(type==='income'?'INCOME':'EXPENSE',button.dataset.categoryMove,Number(button.dataset.move)));
-   if(!result.ok||!result.moved){if(!result.ok)notify(result.error||'排序保存失败');return}
+   if(!result.ok){notify(result.error||'排序保存失败');return}
+   if(!result.moved){notify(Number(button.dataset.move)<0?'已经在最前面了':'已经在最后面了');return}
    const path=button.dataset.categoryMove;
    refresh();draw(path);
   });

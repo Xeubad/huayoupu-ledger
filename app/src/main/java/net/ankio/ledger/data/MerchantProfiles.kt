@@ -85,6 +85,23 @@ object MerchantProfiles {
         )
     }
 
+    /** 恢复备份时写入：本地已有的商户保持原样，只补缺失的，避免旧备份覆盖新习惯。 */
+    fun mergeMissing(db: SQLiteDatabase, profiles: List<MerchantProfile>): Int {
+        var added = 0
+        db.beginTransaction()
+        try {
+            profiles.forEach { profile ->
+                if (get(db, profile.merchantKey, profile.direction) != null) return@forEach
+                upsert(db, profile)
+                added++
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return added
+    }
+
     /** 最近更新的档案，供识别时注入提示词；当前商户由调用方另外查找。 */
     fun recent(db: SQLiteDatabase, direction: Direction, limit: Int = RECENT_LIMIT): List<MerchantProfile> =
         db.rawQuery(

@@ -13,6 +13,7 @@ object CategoryState {
 
     private const val TABLE = "category_disabled"
     private const val ORDER_TABLE = "category_order"
+    private const val CHILD_ORDER_TABLE = "category_child_order"
 
     /** 兜底分类不允许封存：识别不出类别时统一落到这里，封了就没有落点。 */
     val lockedPaths = setOf("其他支出", "其他收益")
@@ -37,6 +38,42 @@ object CategoryState {
             path TEXT NOT NULL,
             position INTEGER NOT NULL,
             PRIMARY KEY(direction, path))""")
+    }
+
+    private fun ensureChildOrder(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS $CHILD_ORDER_TABLE (
+            direction TEXT NOT NULL CHECK(direction IN ('EXPENSE', 'INCOME')),
+            parent TEXT NOT NULL,
+            name TEXT NOT NULL,
+            position INTEGER NOT NULL,
+            PRIMARY KEY(direction, parent, name))""")
+    }
+
+    /** 某个一级分类下的二级顺序；没有记录时返回空表，前端按内置顺序渲染。 */
+    fun childOrder(db: SQLiteDatabase, direction: Direction, parent: String): List<String> {
+        ensureChildOrder(db)
+        return db.rawQuery(
+            "SELECT name FROM $CHILD_ORDER_TABLE WHERE direction = ? AND parent = ? ORDER BY position ASC",
+            arrayOf(direction.name, parent)).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0)) } }
+    }
+
+    fun saveChildOrder(db: SQLiteDatabase, direction: Direction, parent: String, names: List<String>) {
+        ensureChildOrder(db)
+        db.beginTransaction()
+        try {
+            db.delete(CHILD_ORDER_TABLE, "direction = ? AND parent = ?", arrayOf(direction.name, parent))
+            names.forEachIndexed { index, name ->
+                db.insertWithOnConflict(CHILD_ORDER_TABLE, null, android.content.ContentValues().apply {
+                    put("direction", direction.name)
+                    put("parent", parent)
+                    put("name", name)
+                    put("position", index)
+                }, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun order(db: SQLiteDatabase, direction: Direction): List<String> {

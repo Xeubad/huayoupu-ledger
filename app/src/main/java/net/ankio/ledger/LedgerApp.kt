@@ -16,6 +16,9 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import net.ankio.ledger.data.*
 
 class LedgerApp : Application() {
+    /** 无障碍服务跑在 :a11y 进程，这里只在主进程做恢复与清理，避免两个进程同时改库。 */
+    private val mainProcess: Boolean by lazy { applicationInfo.processName == packageName }
+
     override fun onCreate() {
         super.onCreate()
         recognitionSession
@@ -25,6 +28,7 @@ class LedgerApp : Application() {
             // Remove the previous version's runtime/result channels during upgrade.
             listOf("shake_ledger","capture_repair","capture_feedback").forEach(::deleteNotificationChannel)
         }
+        if (!mainProcess) return
         scope.launch {
             try {
                 tasks.recoverInterrupted(preserveCurrentSession=true)
@@ -64,6 +68,7 @@ class LedgerApp : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     internal val taskRecovery = CompletableDeferred<Unit>()
     val revision = MutableStateFlow(0L)
+    companion object { const val ACTION_CHANGED = "net.ankio.ledger.action.STATE_CHANGED" }
     val store by lazy { LedgerStore(this) }
     val tasks by lazy { RecognitionTasks(this) }
     val screenshots by lazy { ScreenshotStore.get(this) }
@@ -113,7 +118,13 @@ class LedgerApp : Application() {
     }
     val importer by lazy { ImageImporter(this) }
     val coordinator by lazy { CaptureCoordinator(this) }
-    fun changed() { revision.value = System.nanoTime() }
+    /** 分类/账单变化：先通知本进程的订阅者，再跨进程广播一次（:a11y 与 UI 进程各有一份实例）。 */
+    fun changed() {
+        revision.value = System.nanoTime()
+        runCatching { sendBroadcast(android.content.Intent(ACTION_CHANGED).setPackage(packageName)) }
+    }
+
+    fun refreshFromOtherProcess() { revision.value = System.nanoTime() }
 }
 
 val Context.ledger: LedgerApp get() = applicationContext as LedgerApp
