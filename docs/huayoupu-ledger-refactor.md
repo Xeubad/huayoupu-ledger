@@ -138,7 +138,7 @@ bash ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug
 `账单汇总 / 分类管理 / AI / 商户知识库 / 账单与备份` 原来三套呈现（整屏页、旧 web sheet、无壳卡片），统一到「数据与隐私」那一套：白底、30px 顶角、薄荷色横杠、21px 标题 + 13px 副标题、无右上角关闭、底部等宽动作。
 
 - web 侧：`#sheet` 增加 `.panel-mode`；`showSheet(title, html, {panel, subtitle})`；`openSettingsPanel()` 把 `#vision-ai` / `#merchant-profiles` 的 `.card` 搬进面板（`.vision-ai-actions` 搬进 `#sheet-footer` 吸底），关闭时搬回原 section。`settings-v30.css` 里 `#vision-ai ` / `#merchant-profiles ` 改成 `:is(#vision-ai,#sheet-content) `，否则卡片搬进面板后表单样式全丢。
-- 横杠：`#sheet-handle` 支持 pointer 拖动改内联高度，>55% 吸附 `100dvh`，再点一次回落。
+- 横杠：`#sheet-handle` 支持 pointer 上下自由拖动改内联高度，松手停在当前位置；只有拖到 ≥92% 视口才吸附满高（`sheet-expanded`），键盘 Enter/Space 仍走双档并清掉内联高度。命中区靠 `padding:12px 10px` + `background-clip:content-box` 放大到 50×28，视觉仍是 30×4；`pointerdown` 里 `preventDefault()` 配合 `-webkit-tap-highlight-color:transparent` 消掉点击时的焦点框和触摸高亮方块。
 - 原生侧：`MintDialog(... closable=false)` 让 `privacy()` / `showAbout()` 不再有「关闭」；`showEmbedded` 的横杠包进 16dp 触摸区。
 - 已知缺口：原生「数据与隐私」页的横杠目前只有外观，拖拽手势未接（页是贴底 wrap 高度，`EmbeddedModelPage` 里的拖拽实现已移除，避免留下死代码）。要做的话得改成「顶部 36dp 区域拦截 touch，直接改 `page.layoutParams.height`」，web 侧同款逻辑可复用。
 

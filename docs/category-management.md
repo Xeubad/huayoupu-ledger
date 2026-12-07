@@ -41,9 +41,16 @@
 `categoryTree` 本身始终是**全量**：管理页需要看到被封存的项才能「启用」，
 选择器在 JS 侧过滤。这样只维护一份树，不会出现两个接口对不上。
 
+「全量」包括**自定义一级分类**：`LedgerWebBridge` 先把内置一级和 `custom_categories`
+里 `parent == null` 的项合成同一层，再按 `LedgerStore.categoryOrder(direction)`（即
+`saveOrder` 落库的一级顺序）输出，未出现在顺序表里的按内置顺序、再按自定义顺序追加。
+少了这一步，管理页只能看到内置一级，自定义一级没有行也就没有上移/下移按钮。
+换位本身走 `LedgerStore.moveCategory` 的一级分支，它取 `topLevelCategoryNames(direction)`
+（`CategoryCatalog.usable` 内置一级 + 自定义一级），所以自定义一级和内置一级一样能排序。
+
 ## 验证
 
-- `:app:testDebugUnitTest` 65 用例通过（含 `CategoryCatalog.groups(direction, disabled)`、
+- `:app:testDebugUnitTest` 71 用例通过（2026-12-08 实测；含 `CategoryCatalog.groups(direction, disabled)`、
   `exists()` 对带斜杠一级名的解析、兜底路径锁定）。
 - 模拟器（`emulator-5554`）：封存「旅行」后重启应用，`categoryDisabled=["旅行"]` 持久化；
   选择器从 11 项变 10 项（旅行消失）；管理页「显示封存」里旅行变灰、按钮变「启用」；
