@@ -74,7 +74,10 @@ class MintDialog(val context: Context, title: String, subtitle: String = "", clo
     fun showEmbedded(activity:MainActivity,origin:RectF?,originRadius:Float?=null,pageTag:String="embedded-panel-page") {
         (root.parent as? android.view.ViewGroup)?.removeView(root)
         root.tag=pageTag
-        root.addView(View(context).apply { background=shape(Color.rgb(196,217,206),2);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO },0,LinearLayout.LayoutParams(dp(30),dp(4)).apply { gravity=Gravity.CENTER_HORIZONTAL;bottomMargin=dp(8) })
+        // 横杠本身只有 4dp 高，单独给它 16dp 的触摸区，才能稳稳地往上拖。
+        val grip=FrameLayout(context).apply { tag="sheet-drag-handle";setPadding(0,dp(6),0,dp(4));isClickable=true }
+        grip.addView(View(context).apply { background=shape(Color.rgb(196,217,206),2);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO },FrameLayout.LayoutParams(dp(30),dp(4),Gravity.CENTER_HORIZONTAL))
+        root.addView(grip,0,LinearLayout.LayoutParams(-1,-2))
         (root.background as GradientDrawable).cornerRadii=floatArrayOf(dp(30).toFloat(),dp(30).toFloat(),dp(30).toFloat(),dp(30).toFloat(),0f,0f,0f,0f)
         root.setOnApplyWindowInsetsListener(null)
         embedded=EmbeddedModelPage(activity,root,origin,originRadius) { embedded=null;embeddedDismiss?.invoke() }

@@ -518,9 +518,11 @@ function syncState(){
 function setChannel(key,enabled){if(native){markPending(key,enabled?'正在开启…':'正在关闭…');native.setChannel(key,enabled);refreshSoon()}else notify('系统权限需要在 Android 应用中开启')}
 function revokeChannel(key){if(native){markPending(key,'正在撤销…');native.revokeChannel(key);refreshSoon()}else notify('请在 Android 应用中管理系统授权')}
 function privacy(){if(native?.privacyFrom)native.privacyFrom(nativeOrigin(document.querySelector('.privacy-banner')));else if(native)native.privacy();else showSheet('截图与账本保存在本机','<p class="sheet-copy">账单、账户、分类和备注，以及新增、修改、删除操作，均在本机完成和保存。</p><p class="sheet-copy">开启自动识别后，仅在所选应用能明确读取付款成功状态和金额、通过隐私检查后截图记录支出；密码、验证和无法确认的页面跳过。摇一摇也须通过隐私检查。识别在本机完成，截图和账本不上传。</p><p class="sheet-copy">你可随时移除允许识别的应用、暂停识别，或撤销系统授权。</p>')}
-function showSheet(title,html){
+function showSheet(title,html,options){
+ const opts=options||{};
  if(title!=='账单汇总'&&document.getElementById('report-root'))BillReportUI.closed();
- const panel=$('sheet'),wasOpen=panel.open,wasClosing=sheetClosing;sheetClosing=false;panel.classList.remove('sheet-closing','capture-viewer','native-picker-sheet','account-editor-sheet','account-picker-sheet');delete panel.dataset.fileOperation;
+ const panel=$('sheet'),wasOpen=panel.open,wasClosing=sheetClosing;sheetClosing=false;panel.classList.remove('sheet-closing','capture-viewer','native-picker-sheet','account-editor-sheet','account-picker-sheet','sheet-expanded');panel.style.height='';delete panel.dataset.fileOperation;
+ setPanelChrome(!!opts.panel,opts.subtitle||'');
  RecordExperience.restoreSupplement();UiScroll.clear($('sheet-content'));$('sheet-title').textContent=title;$('sheet-content').innerHTML=html;$('sheet-content').scrollTop=0;
  if(wasOpen){if(wasClosing||panel._morph)FluidMotion.run(panel,sheetAnchor,false,()=>{},null);return}
  sheetAnchor=clickOrigin()||capsuleBounds();panel._returnControl=lastControl;panel.classList.add('fluid-pending');panel.showModal();
@@ -529,9 +531,81 @@ function showSheet(title,html){
  // Delay one frame so callers can finish bank fields, image-viewer class and title.
  requestAnimationFrame(()=>{if(panel.open&&!sheetClosing){if(panel.classList.contains('bill-receipt-screen'))FluidMotion.stop(panel);else FluidMotion.run(panel,sheetAnchor,false,()=>{},null)}});
 }
+// 「我的」六个功能页统一用隐私页那一套：白底、顶部横杠、标题加副标题、没有右上角关闭。
+// 横杠上拖把面板从 86% 放到整屏，松手吸附——两态就够了，连续高度容易在手势里抖。
+function setPanelChrome(panelMode,subtitle){
+ const panel=$('sheet'),handle=$('sheet-handle'),label=$('sheet-subtitle');
+ panel.classList.toggle('panel-mode',panelMode);
+ const copy=String(subtitle||'').trim();
+ label.textContent=copy;label.hidden=!panelMode||!copy;
+ handle.hidden=!panelMode;
+}
+function sheetViewportHeight(){return (window.visualViewport&&window.visualViewport.height)||window.innerHeight}
+function toggleSheetExpanded(force){
+ const panel=$('sheet');
+ if(!panel.classList.contains('panel-mode'))return;
+ const next=typeof force==='boolean'?force:!panel.classList.contains('sheet-expanded');
+ panel.classList.toggle('sheet-expanded',next);
+ $('sheet-handle').setAttribute('aria-label',next?'向下拖动还原面板':'向上拖动放大面板');
+}
+function bindSheetHandle(){
+ const handle=$('sheet-handle'),panel=$('sheet');
+ if(!handle||handle._bound)return;
+ handle._bound=true;
+ let startY=0,startHeight=0,dragging=false;
+ handle.addEventListener('pointerdown',event=>{
+  if(!panel.classList.contains('panel-mode'))return;
+  dragging=true;startY=event.clientY;startHeight=panel.getBoundingClientRect().height;
+  handle.setPointerCapture(event.pointerId);handle.classList.add('dragging');
+ });
+ handle.addEventListener('pointermove',event=>{
+  if(!dragging)return;
+  const dy=startY-event.clientY;
+  const next=Math.max(startHeight,Math.min(startHeight+dy,sheetViewportHeight()));
+  panel.style.height=next+'px';
+  panel.classList.toggle('sheet-expanded',next>sheetViewportHeight()*0.55);
+ });
+ const finish=()=>{
+  if(!dragging)return;dragging=false;
+  handle.classList.remove('dragging');
+  // 过半就吸到满高，否则回落到内容高度：只在 92% 才认，用户轻推一下会被弹回去。
+  const expanded=panel.getBoundingClientRect().height>sheetViewportHeight()*0.55;
+  panel.classList.toggle('sheet-expanded',expanded);
+  panel.style.height='';
+ };
+ handle.addEventListener('pointerup',finish);
+ handle.addEventListener('pointercancel',finish);
+ handle.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleSheetExpanded()}});
+}
+bindSheetHandle();
+// AI 与商户知识库原来是整屏页面。为了和其它四页长一样，把它们的 .card 节点搬进
+// sheet 内容区（同一个节点，事件绑定都在，不会失效），关闭时再搬回原位。
+const settingsPanels=new Map();
+function openSettingsPanel(sectionId,title,subtitle){
+ const section=document.getElementById(sectionId),card=section&&section.querySelector('.card');
+ if(!card)return;
+ showSheet(title,'',{panel:true,subtitle});
+ settingsPanels.set(sectionId,{card,parent:card.parentElement,next:card.nextElementSibling});
+ card.classList.add('in-panel');
+ $('sheet-content').appendChild(card);
+ const actions=card.querySelector('.vision-ai-actions,.merchant-profiles-actions');
+ const footer=$('sheet-footer');
+ if(actions){footer.hidden=false;footer.appendChild(actions)}
+}
+function restoreSettingsPanels(){
+ const footer=$('sheet-footer');
+ settingsPanels.forEach(({card,parent,next})=>{
+  const actions=footer.querySelector('.vision-ai-actions,.merchant-profiles-actions');
+  if(actions)card.appendChild(actions);
+  card.classList.remove('in-panel');
+  if(parent)parent.insertBefore(card,next&&next.parentElement===parent?next:null)
+ });
+ footer.hidden=true;footer.textContent='';
+ settingsPanels.clear();
+}
 function closeSheet(animate=true){
  const panel=$('sheet');if(!panel?.open)return;if(sheetClosing&&animate)return;if(panel.classList.contains('bill-receipt-screen'))animate=false;BillReportUI.closed();sheetClosing=true;panel.classList.add('sheet-closing');
- const finish=()=>{FluidMotion.stop(panel);panel.close();RecordExperience.restoreSupplement();UiScroll.clear($('sheet-content'));$('sheet-content').textContent='';panel.classList.remove('capture-viewer','sheet-closing','native-picker-sheet');sheetClosing=false;if(panel._returnControl?.isConnected)panel._returnControl.focus({preventScroll:true})};
+ const finish=()=>{FluidMotion.stop(panel);panel.close();restoreSettingsPanels();RecordExperience.restoreSupplement();UiScroll.clear($('sheet-content'));$('sheet-content').textContent='';panel.classList.remove('capture-viewer','sheet-closing','native-picker-sheet','sheet-expanded');panel.style.height='';sheetClosing=false;if(panel._returnControl?.isConnected)panel._returnControl.focus({preventScroll:true})};
  if(animate)FluidMotion.run(panel,sheetAnchor,true,finish,null);else finish();
 }
 $('sheet').addEventListener('cancel',e=>{e.preventDefault();if(!BillReportUI.back())closeSheet()});
@@ -586,7 +660,7 @@ function deleteEntry(id,task=false){
 }
 $('delete-record').onclick=()=>requestDelete(draft?.recognitionTaskId||draft?.id,!!draft?.recognitionTaskId);
 function showDataTools(){
- showSheet('账单与备份',`<button class="sheet-row" id="import-bills"><span><b>导入账单</b><small>通用 CSV / 钱迹模板 / 咔皮记账 Excel · 预览后导入</small></span><span aria-hidden="true">›</span></button><button class="sheet-row" id="export-bills"><span><b>导出账单</b><small>CSV 表格 · 查看或迁移到其他记账应用</small></span><span aria-hidden="true">›</span></button><button class="sheet-row" id="export-backup"><span><b>完整备份</b><small>ZIP · 账单、截图、商户图标及账户</small></span><span aria-hidden="true">›</span></button><button class="sheet-row" id="restore-backup"><span><b>恢复备份</b><small>支持 ZIP 与旧版 JSON，保留已有编辑</small></span><span aria-hidden="true">›</span></button><button class="sheet-row" id="cloud-backup-entry"><span><b>云端备份</b><small>WebDAV / S3 兼容存储 · 手动备份与恢复</small></span><span aria-hidden="true">›</span></button>`);
+ showSheet('账单与备份',`<button class="sheet-row" id="import-bills"><span><b>导入账单</b><small>通用 CSV / 钱迹模板 / 咔皮记账 Excel · 预览后导入</small></span><span aria-hidden="true">›</span></button><button class="sheet-row" id="export-bills"><span><b>导出账单</b><small>CSV 表格 · 查看或迁移到其他记账应用</small></span><span aria-hidden="true">›</span></button><button class="sheet-row" id="export-backup"><span><b>完整备份</b><small>ZIP · 账单、截图、商户图标及账户</small></span><span aria-hidden="true">›</span></button><button class="sheet-row" id="restore-backup"><span><b>恢复备份</b><small>支持 ZIP 与旧版 JSON，保留已有编辑</small></span><span aria-hidden="true">›</span></button><button class="sheet-row" id="cloud-backup-entry"><span><b>云端备份</b><small>WebDAV / S3 兼容存储 · 手动备份与恢复</small></span><span aria-hidden="true">›</span></button>`,{panel:true,subtitle:'导入、导出、完整备份与云端备份'});
  $('import-bills').onclick=()=>{closeSheet();native?.importBills?.()};
  $('export-bills').onclick=()=>showBillExport();
  $('export-backup').onclick=()=>{closeSheet();native?.backup('export')};
@@ -693,9 +767,9 @@ document.querySelectorAll('[data-payment-default-category]').forEach(select=>sel
  try{const result=JSON.parse(native.setPaymentDefaultCategory(select.dataset.paymentDefaultCategory,select.value));if(!result.ok)throw Error(result.error);refresh()}catch(e){notify(e.message||'无法保存默认类别');drawSettings()}
 });
 document.querySelectorAll('[data-payment-app]').forEach(button=>button.onclick=()=>{if(!native?.setPaymentApplication){notify('请在 Android 应用中设置支付自动识别');return}const enabling=button.getAttribute('aria-checked')!=='true';markPending(button.dataset.paymentApp,enabling?'正在开启…':'正在关闭…');native.setPaymentApplication(button.dataset.paymentApp,enabling);refreshSoon()});
-$('vision-ai-entry').onclick=()=>go('vision-ai');
+$('vision-ai-entry').onclick=()=>openSettingsPanel('vision-ai','AI','可选视觉识别：失败时回退本机识别，自动记账截图永不上传');
 $('vision-ai-back').onclick=()=>go('settings');
-$('merchant-profiles-entry').onclick=()=>go('merchant-profiles');
+$('merchant-profiles-entry').onclick=()=>openSettingsPanel('merchant-profiles','商户知识库','记住商户所属分类，下次自动带入');
 $('merchant-profiles-back').onclick=()=>go('settings');
 $('vision-ai-provider').onchange=()=>{const provider=(visionAi?.providers||[]).find(p=>p.id===$('vision-ai-provider').value);if(provider){$('vision-ai-base-url').value=provider.baseUrl;$('vision-ai-model').value=provider.model}};
 $('vision-ai-toggle').onclick=()=>{const next=$('vision-ai-toggle').getAttribute('aria-checked')!=='true';if(next&&!$('vision-ai-consent').checked){notify('请先勾选截图上传说明');return}$('vision-ai-toggle').setAttribute('aria-checked',String(next))};
@@ -846,7 +920,7 @@ function openCategoryManager(type='expense',fromManual=false){
     const customKids=(customCategories[type]||[]).filter(c=>c.parent===group.name&&(showStored||!categoryOff(`${group.name}/${c.name}`,type)));
     const children=[...builtChildren,...customKids.filter(c=>!group.children.includes(c.name)).map(c=>[c.name,false])];
     return row(group.name,!group.custom,children.length>0)+(expanded.has(group.name)?`<div class="category-manager-children">${children.map(([name,built])=>row(categoryValue(group.name,name),built)).join('')}</div>`:'');
-   }).join('')+'</div>');
+   }).join('')+'</div>',{panel:true,subtitle:'支出与收入的两级分类，可封存、排序与自定义'});
   content.scrollTop=scroll;
   content.querySelectorAll('[data-category-type]').forEach(button=>button.onclick=()=>{
    if(type===button.dataset.categoryType)return;

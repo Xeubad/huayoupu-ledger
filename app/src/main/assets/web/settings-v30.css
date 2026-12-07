@@ -66,37 +66,37 @@
 .vision-ai-header h1{flex:1;min-width:0;font-size:19px;font-weight:700;margin:0;text-align:center;line-height:1.4}
 .vision-ai-header button{display:flex;align-items:center;justify-content:center;gap:5px;min-height:44px;min-width:44px;font-size:13px;color:#729c90}
 .vision-ai-header button i{font-size:17px}
-#vision-ai .vision-ai-settings{padding:16px;display:flex;flex-direction:column;gap:10px}
-#vision-ai .vision-ai-settings h2{display:flex;align-items:center;gap:10px;font-size:18px;margin:0;line-height:1.4}
-#vision-ai .vision-ai-settings h2 .switch{margin-left:auto;flex:none}
-#vision-ai .vision-ai-settings>p{font-size:12px;color:#718096;line-height:1.6;margin:0}
-#vision-ai .vision-ai-fields{display:grid;grid-template-columns:1fr;gap:8px}
-#vision-ai .vision-ai-fields label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#526276}
-#vision-ai .vision-ai-fields input,#vision-ai .vision-ai-fields select{width:100%;min-height:40px;border:1px solid #dbe5eb;border-radius:10px;background:var(--paper,#fff);color:inherit;padding:6px 9px;font:inherit;font-size:13px}
-#vision-ai .vision-ai-consent{display:flex;align-items:flex-start;gap:8px;font-size:12px;color:#526276;line-height:1.5}
-#vision-ai .vision-ai-consent input{margin-top:2px;flex:none;width:18px;height:18px}
+:is(#vision-ai,#sheet-content) .vision-ai-settings{padding:16px;display:flex;flex-direction:column;gap:10px}
+:is(#vision-ai,#sheet-content) .vision-ai-settings h2{display:flex;align-items:center;gap:10px;font-size:18px;margin:0;line-height:1.4}
+:is(#vision-ai,#sheet-content) .vision-ai-settings h2 .switch{margin-left:auto;flex:none}
+:is(#vision-ai,#sheet-content) .vision-ai-settings>p{font-size:12px;color:#718096;line-height:1.6;margin:0}
+:is(#vision-ai,#sheet-content) .vision-ai-fields{display:grid;grid-template-columns:1fr;gap:8px}
+:is(#vision-ai,#sheet-content) .vision-ai-fields label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#526276}
+:is(#vision-ai,#sheet-content) .vision-ai-fields input,:is(#vision-ai,#sheet-content) .vision-ai-fields select{width:100%;min-height:40px;border:1px solid #dbe5eb;border-radius:10px;background:var(--paper,#fff);color:inherit;padding:6px 9px;font:inherit;font-size:13px}
+:is(#vision-ai,#sheet-content) .vision-ai-consent{display:flex;align-items:flex-start;gap:8px;font-size:12px;color:#526276;line-height:1.5}
+:is(#vision-ai,#sheet-content) .vision-ai-consent input{margin-top:2px;flex:none;width:18px;height:18px}
 /* 能力列表：总开关之外单独控制每项能力，后续新增能力沿用同一行结构。 */
-#vision-ai .vision-ai-capabilities{margin-top:4px;padding-top:10px;border-top:1px solid #e9edf3}
-#vision-ai .vision-ai-capability{display:flex;align-items:center;gap:10px;min-height:52px}
-#vision-ai .vision-ai-capability-copy{display:flex;flex-direction:column;gap:3px;min-width:0}
-#vision-ai .vision-ai-capability-copy b{font-size:14px;font-weight:500;color:inherit}
-#vision-ai .vision-ai-capability-copy span{font-size:11px;color:#718096;line-height:1.4}
-#vision-ai .vision-ai-capability .switch{margin-left:auto;flex:none}
-#vision-ai .vision-ai-note{margin:0;font-size:11px;color:#718096;min-height:16px}
-#vision-ai .vision-ai-actions{display:flex;gap:8px}
-#vision-ai .vision-ai-actions button{flex:1;min-height:40px;border-radius:12px;border:1px solid #dbe5eb;background:#f1f7fa;font-size:13px;color:#2f4858}
-#vision-ai .vision-ai-actions #vision-ai-save{background:#21a38a;border-color:#21a38a;color:#fff}
+:is(#vision-ai,#sheet-content) .vision-ai-capabilities{margin-top:4px;padding-top:10px;border-top:1px solid #e9edf3}
+:is(#vision-ai,#sheet-content) .vision-ai-capability{display:flex;align-items:center;gap:10px;min-height:52px}
+:is(#vision-ai,#sheet-content) .vision-ai-capability-copy{display:flex;flex-direction:column;gap:3px;min-width:0}
+:is(#vision-ai,#sheet-content) .vision-ai-capability-copy b{font-size:14px;font-weight:500;color:inherit}
+:is(#vision-ai,#sheet-content) .vision-ai-capability-copy span{font-size:11px;color:#718096;line-height:1.4}
+:is(#vision-ai,#sheet-content) .vision-ai-capability .switch{margin-left:auto;flex:none}
+:is(#vision-ai,#sheet-content) .vision-ai-note{margin:0;font-size:11px;color:#718096;min-height:16px}
+:is(#vision-ai,#sheet-content) .vision-ai-actions{display:flex;gap:8px}
+:is(#vision-ai,#sheet-content) .vision-ai-actions button{flex:1;min-height:40px;border-radius:12px;border:1px solid #dbe5eb;background:#f1f7fa;font-size:13px;color:#2f4858}
+:is(#vision-ai,#sheet-content) .vision-ai-actions #vision-ai-save{background:#21a38a;border-color:#21a38a;color:#fff}
 /* 商户知识库：单列列表，商户名和分类两行，删除按钮靠右。 */
-#merchant-profiles .merchant-profiles-card{padding:16px;display:flex;flex-direction:column;gap:10px}
-#merchant-profiles .merchant-profiles-card>p{font-size:12px;color:#718096;line-height:1.6;margin:0}
-#merchant-profiles .merchant-profiles-list{display:flex;flex-direction:column}
-#merchant-profiles .merchant-profile{display:flex;align-items:center;gap:10px;min-height:52px;padding:8px 0;border-bottom:1px solid #e9edf3}
-#merchant-profiles .merchant-profile:last-child{border-bottom:0}
-#merchant-profiles .merchant-profile-copy{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
-#merchant-profiles .merchant-profile-copy b{font-size:14px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#merchant-profiles .merchant-profile-copy span{font-size:11px;color:#718096;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#merchant-profiles .merchant-profile-delete{flex:none;min-height:36px;padding:0 12px;border-radius:10px;border:1px solid #e3eaf0;background:#f7fafc;color:#b4544f;font-size:12px}
-#merchant-profiles .merchant-profiles-empty{margin:0;padding:18px 0;text-align:center;font-size:12px;color:#8297a8}
+:is(#merchant-profiles,#sheet-content) .merchant-profiles-card{padding:16px;display:flex;flex-direction:column;gap:10px}
+:is(#merchant-profiles,#sheet-content) .merchant-profiles-card>p{font-size:12px;color:#718096;line-height:1.6;margin:0}
+:is(#merchant-profiles,#sheet-content) .merchant-profiles-list{display:flex;flex-direction:column}
+:is(#merchant-profiles,#sheet-content) .merchant-profile{display:flex;align-items:center;gap:10px;min-height:52px;padding:8px 0;border-bottom:1px solid #e9edf3}
+:is(#merchant-profiles,#sheet-content) .merchant-profile:last-child{border-bottom:0}
+:is(#merchant-profiles,#sheet-content) .merchant-profile-copy{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
+:is(#merchant-profiles,#sheet-content) .merchant-profile-copy b{font-size:14px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+:is(#merchant-profiles,#sheet-content) .merchant-profile-copy span{font-size:11px;color:#718096;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+:is(#merchant-profiles,#sheet-content) .merchant-profile-delete{flex:none;min-height:36px;padding:0 12px;border-radius:10px;border:1px solid #e3eaf0;background:#f7fafc;color:#b4544f;font-size:12px}
+:is(#merchant-profiles,#sheet-content) .merchant-profiles-empty{margin:0;padding:18px 0;text-align:center;font-size:12px;color:#8297a8}
 #settings>.shake{}
 #settings .account-preferences{flex-basis:150px}
 #settings .account-preferences>button{min-height:50px}
