@@ -141,3 +141,18 @@ bash ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug
 - 横杠：`#sheet-handle` 支持 pointer 拖动改内联高度，>55% 吸附 `100dvh`，再点一次回落。
 - 原生侧：`MintDialog(... closable=false)` 让 `privacy()` / `showAbout()` 不再有「关闭」；`showEmbedded` 的横杠包进 16dp 触摸区。
 - 已知缺口：原生「数据与隐私」页的横杠目前只有外观，拖拽手势未接（页是贴底 wrap 高度，`EmbeddedModelPage` 里的拖拽实现已移除，避免留下死代码）。要做的话得改成「顶部 36dp 区域拦截 touch，直接改 `page.layoutParams.height`」，web 侧同款逻辑可复用。
+
+## 搜索框的金额语法（2026-12-07）
+
+搜索框同时吃关键字和金额，金额部分由 `LedgerReadView.amountClause`（SQL）和 `app.js` 的 `amountMatches`（客户端二次过滤）共用一套规则，两边必须同步改，否则原生放行、前端又筛掉：
+
+| 输入 | 含义 |
+| --- | --- |
+| `15` | 15.00–15.99 这一元区间 |
+| `15.5` | 精确 15.50 |
+| `>15` `>=15` `<15` `<=15` `=15` | 比较（整数按元，带小数按分） |
+| `10-16` `10~16` `10至16` | 闭区间 |
+| `-15` `−15` | 按绝对值，和列表里支出的负号显示无关 |
+| `¥15.50` `1,500` | 符号与千分位忽略 |
+
+回归：`AmountSearchSyntaxTest`（instrumented，13 条）、`scripts/check-ledger-search.cjs`（浏览器，金额命中/改金额重绘/比较/区间/负号）。

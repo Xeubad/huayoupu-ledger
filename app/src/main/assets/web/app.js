@@ -60,14 +60,34 @@ function listStamp(shown,attempts){
  return h.toString(36);
 }
 // 搜索框里输纯数字时按金额匹配：整数命中「这一元档」，带小数精确到分；
-// 与关键字匹配取并集，规则和 native 侧 LedgerReadView.amountClause 一致。
+// 与关键字匹配取并集，规则和 native 侧 LedgerReadView.amountClause 一致：
+// `15` 命中 15.00–15.99，`15.5` 精确命中 15.50，`>15`/`<=15.5` 比较，
+// `10-20`/`10~20` 闭区间，前置 `-`/`−` 按绝对值（支出在列表里本来就带负号）。
 function amountMatches(cents,search){
- const raw=String(search||'').trim().replace(/^[¥￥]/,'').replace(/,/g,'');
- const match=/^(\d{1,7})(?:\.(\d{1,2}))?$/.exec(raw);
- if(!match)return false;
- const base=Number(match[1])*100,value=Number(cents);
+ const value=Number(cents);
  if(!Number.isFinite(value))return false;
- return match[2]===undefined?value>=base&&value<base+100:value===base+Number(match[2].padEnd(2,'0'));
+ const raw=String(search||'').trim().replace(/[¥￥,，\s]/g,'').replace(/[−—]/g,'-');
+ if(!raw)return false;
+ const exact=text=>{const m=/^(\d{1,7})(?:\.(\d{1,2}))?$/.exec(text);return m&&m[2]!==undefined?Number(m[1])*100+Number(m[2].padEnd(2,'0')):null};
+ const yuan=text=>{const m=/^(\d{1,7})$/.exec(text);return m?Number(m[1])*100:null};
+ const cmp=/^(>=|<=|>|<|=)(.+)$/.exec(raw);
+ if(cmp){
+  const body=cmp[2].replace(/^-/,''),unit=yuan(body),fraction=exact(body);
+  if(fraction!==null)return {">=":value>=fraction,">":value>fraction,"<=":value<=fraction,"<":value<fraction,"=":value===fraction}[cmp[1]];
+  if(unit===null)return false;
+  return {">=":value>=unit,">":value>=unit+100,"<=":value<unit+100,"<":value<unit,"=":value>=unit&&value<unit+100}[cmp[1]];
+ }
+ const range=/^(\d{1,7}(?:\.\d{1,2})?)[-~至到](\d{1,7}(?:\.\d{1,2})?)$/.exec(raw);
+ if(range){
+  const bound=text=>{const fraction=exact(text);return fraction!==null?fraction:Number(/^(\d{1,7})$/.exec(text)[1])*100};
+  const low=bound(range[1]),high=bound(range[2]);
+  return value>=Math.min(low,high)&&value<=Math.max(low,high);
+ }
+ const body=raw.replace(/^-/,'');
+ const unit=yuan(body),fraction=exact(body);
+ if(fraction!==null)return value===fraction;
+ if(unit===null)return false;
+ return value>=unit&&value<unit+100;
 }
 // 一行账单 / 一天分组的 markup 单独成函数：续页时只重建新来的那一天，
 // 不必把整张列表推倒重来。输出必须与 render() 里逐字一致。

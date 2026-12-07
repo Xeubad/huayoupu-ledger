@@ -29,6 +29,12 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   await page.locator('#ledger-search').fill('10');
   await page.waitForFunction(()=>query==='10');
   assert.equal(await page.locator('#entries [data-record]').count(),3,'Search must match by amount');
+  // 同一套语法：比较、区间、负号都按绝对值理解，和原生 amountClause 对齐。
+  for(const [text,expected] of [['>10',0],['>=10',3],['<=10',3],['5-15',3],['-10',3]]){
+   await page.locator('#ledger-search').fill(text);
+   await page.waitForFunction(q=>query===q,text);
+   assert.equal(await page.locator('#entries [data-record]').count(),expected,`Amount query ${text} must match ${expected} rows`);
+  }
   await page.locator('#search-clear').click();
   // 改金额后列表必须重绘：指纹里少了 amountCents 就会停在旧金额。
   await page.evaluate(()=>{records[0].amountCents=2560;render()});
