@@ -56,7 +56,12 @@ internal data class ForkRelease(
 }
 
 internal class ForkUpdate(private val activity: MainActivity) {
-    private val sources = UpdateSources("https://github.com/${BuildConfig.UPDATE_REPOSITORY}/releases")
+    private val preferences = activity.getSharedPreferences("fork_update", android.content.Context.MODE_PRIVATE)
+    private val sources = UpdateSources("https://github.com/${BuildConfig.UPDATE_REPOSITORY}/releases",
+        object : SourceHealth {
+            override fun last(): String? = preferences.getString(KEY_LAST_SOURCE, null)
+            override fun remember(host: String) { preferences.edit().putString(KEY_LAST_SOURCE, host).apply() }
+        })
     private var job: Job? = null
     private var sheet: MintDialog? = null
     private var pendingInstall: File? = null
@@ -154,15 +159,16 @@ internal class ForkUpdate(private val activity: MainActivity) {
                     val directory = File(activity.cacheDir, "updates")
                     if (!directory.isDirectory && !directory.mkdirs()) throw IOException("updates cache unavailable")
                     val target = File(directory, release.filename)
-                    sources.download(release) { source, address ->
+                    sources.download(release, progress::connecting) { source, address ->
                         val temporary = File.createTempFile("download-", ".apk", directory)
                         try {
                             val checksum = MessageDigest.getInstance("SHA-256")
-                            read(source, address, onConnected = progress::expect) { input ->
+                            val firstByteDeadline = System.nanoTime() + FIRST_BYTE_TIMEOUT_MS * 1_000_000L
+                            read(source, address, firstByteDeadline, onConnected = progress::expect, idleReadTimeoutMs = STREAM_IDLE_TIMEOUT_MS) { input ->
                                 temporary.outputStream().use { output ->
                                     val buffer = ByteArray(64 * 1024)
                                     var total = 0L
-                                    // 5 秒还拿不到 1MB 说明这一路太慢，换源比继续等更快
+                                    // 20 秒还拿不到 1MB（约 50KB/s）说明这一路基本没流量，换源比继续等更快
                                     val gateStart = System.currentTimeMillis()
                                     val gateDeadline = gateStart + SPEED_GATE_MS
                                     while (true) {
@@ -232,10 +238,19 @@ internal class ForkUpdate(private val activity: MainActivity) {
             sheet.show()
         }
 
+        fun connecting(source: UpdateSource, index: Int, total: Int) {
+            activity.runOnUiThread {
+                bar.isIndeterminate = true
+                label.text = "正在连接 ${source.host}…（$index/$total）"
+                sourceLabel.text = ""
+            }
+        }
+
         fun expect(length: Long) {
             if (length <= 0) return
             total = length
             activity.runOnUiThread {
+                label.text = "正在接收安装包…"
                 bar.isIndeterminate = false
                 bar.progress = 0
             }
@@ -349,6 +364,8 @@ internal class ForkUpdate(private val activity: MainActivity) {
         address: String,
         deadline: Long? = null,
         onConnected: ((Long) -> Unit) = {},
+        // 拿到 200 之后把读超时放宽到流式空闲阈值：首字节预算只管「连上并开始传输」。
+        idleReadTimeoutMs: Int = 0,
         body: (InputStream) -> T
     ): T {
         var url = URL(address)
@@ -367,6 +384,7 @@ internal class ForkUpdate(private val activity: MainActivity) {
                 deadline?.let(::remainingMillis)
                 when (status) {
                     200 -> {
+                        if (idleReadTimeoutMs > 0) connection.readTimeout = idleReadTimeoutMs
                         onConnected(connection.contentLengthLong)
                         return connection.inputStream.use(body)
                     }
@@ -391,6 +409,11 @@ internal class ForkUpdate(private val activity: MainActivity) {
         private const val KEY_AUTO_CHECK = "auto_check"
         // 清单很小，直连 3 秒拿不到就交给镜像，避免国内网络每次检查都白等
         private const val MANIFEST_TIMEOUT_MS = 3_000L
+        // 下载单源预算：8 秒内连不上并拿到首字节就换下一个源。
+        private const val FIRST_BYTE_TIMEOUT_MS = 8_000L
+        private const val KEY_LAST_SOURCE = "last_source"
+        // 已经开始传输后，单次 read 最多等 15 秒；整包速度由 20 秒/1MB 的门槛兜底。
+        private const val STREAM_IDLE_TIMEOUT_MS = 15_000
         // 只拦「连不上/基本没流量」的源：20 秒拿不到 1MB（约 50KB/s）才换下一个，
         // 之前 5 秒的阈值在 300KB/s 的家宽上会误杀，镜像轮询三轮全挂就报失败。
         private const val SPEED_GATE_MS = 20_000L

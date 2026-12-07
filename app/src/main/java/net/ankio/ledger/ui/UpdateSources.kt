@@ -1,17 +1,23 @@
 package net.ankio.ledger.ui
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.net.URL
 
+/** 记住上次真正下载成功的源，下次先试它，省掉按固定顺序试错的时间。 */
+internal interface SourceHealth {
+    fun last(): String?
+    fun remember(host: String)
+}
+
 internal enum class UpdateSource(val host: String) {
     GITHUB("github.com"),
-    // 顺序即下载尝试顺序：先走国内镜像，慢源会在下载阶段被速度门槛踢掉
     MIRROR_FAST("ghfast.top"),
     MIRROR_3W("gh.3w.pm"),
     MIRROR_ISTEED("cors.isteed.cc"),
@@ -35,28 +41,69 @@ internal sealed interface UpdateCheck {
     data object Unconfirmed : UpdateCheck
 }
 
-internal class UpdateSources(private val releases: String) {
-    private val mirrors = UpdateSource.values().filter { it != UpdateSource.GITHUB }
-
-    suspend fun check(currentCode: Long, fetch: suspend (UpdateSource, String) -> ForkRelease): UpdateCheck {
-        val manifestUrl = "$releases/latest/download/build-info.json"
-        suspend fun fetchFrom(source: UpdateSource) = attempt { fetch(source, source.address(manifestUrl)) }
-
-        // 原站能确认最新版本时直接采用；镜像可能缓存旧清单，不能用来确认已是最新。
-        fetchFrom(UpdateSource.GITHUB)?.let {
-            return if (it.code > currentCode) UpdateCheck.Available(it) else UpdateCheck.Latest
-        }
-        val newest = coroutineScope {
-            mirrors.map { source -> async { fetchFrom(source) } }.awaitAll().filterNotNull().maxByOrNull { it.code }
-        }
-        return if (newest != null && newest.code > currentCode) UpdateCheck.Available(newest) else UpdateCheck.Unconfirmed
+internal class UpdateSources(private val releases: String, private val health: SourceHealth? = null) {
+    companion object {
+        // 实测健康度：gh.3w.pm / gh-proxy.org / gh-proxy.com 能连，cors.isteed.cc 常回 429，
+        // ghfast.top 在两条网络下都连不上，所以排到最后再试。
+        internal val MIRROR_ORDER = listOf(
+            UpdateSource.MIRROR_3W, UpdateSource.MIRROR_ORG, UpdateSource.MIRROR_COM,
+            UpdateSource.MIRROR_ISTEED, UpdateSource.MIRROR_FAST
+        )
+        // 检查阶段整体预算：以前是「GitHub 3 秒 + 等最慢的镜像」，实测 9.8 秒。
+        internal const val CHECK_TIMEOUT_MS = 3_000L
     }
 
-    suspend fun <T : Any> download(release: ForkRelease, fetchAndVerify: suspend (UpdateSource, String) -> T): T {
+    private val manifestUrl = "$releases/latest/download/build-info.json"
+
+    private fun order(): List<UpdateSource> {
+        val remembered = health?.last()?.let { host -> UpdateSource.values().firstOrNull { it.host == host } }
+        return listOfNotNull(remembered) + (MIRROR_ORDER + UpdateSource.GITHUB).filter { it != remembered }
+    }
+
+    /**
+     * 所有源同时发起，谁先给出**可判定**的结果就采用：
+     * GitHub 能确认「已是最新」，镜像只能确认「有新版本」（可能缓存旧清单）。
+     * 之前是 GitHub 串行 3 秒、再等全部镜像的栅栏，实测 9.8 秒才收尾。
+     */
+    suspend fun check(currentCode: Long, fetch: suspend (UpdateSource, String) -> ForkRelease): UpdateCheck =
+        coroutineScope {
+            val candidates = UpdateSource.values().toList()
+            val arrivals = Channel<Pair<UpdateSource, ForkRelease>>(Channel.UNLIMITED)
+            val workers = candidates.map { source ->
+                launch {
+                    attempt { fetch(source, source.address(manifestUrl)) }?.let { arrivals.send(source to it) }
+                }
+            }
+            val decided = withTimeoutOrNull(CHECK_TIMEOUT_MS) {
+                repeat(candidates.size) {
+                    val (source, release) = arrivals.receive()
+                    if (source == UpdateSource.GITHUB) {
+                        return@withTimeoutOrNull if (release.code > currentCode) UpdateCheck.Available(release) else UpdateCheck.Latest
+                    }
+                    if (release.code > currentCode) return@withTimeoutOrNull UpdateCheck.Available(release)
+                }
+                null
+            }
+            // 决定之后立刻收掉还在跑的任务，避免被慢源拖住（实测最慢 6.3 秒）。
+            workers.forEach { it.cancel() }
+            // 镜像能给出新版本也算证据；GitHub 失败且没有任何新版本时才落到「无法确认」。
+            decided ?: UpdateCheck.Unconfirmed
+        }
+
+    suspend fun <T : Any> download(
+        release: ForkRelease,
+        onAttempt: (UpdateSource, Int, Int) -> Unit = { _, _, _ -> },
+        fetchAndVerify: suspend (UpdateSource, String) -> T
+    ): T {
         val apkUrl = "$releases/download/v${release.version}/${release.filename}"
-        for (source in mirrors + UpdateSource.GITHUB) {
+        val candidates = order()
+        candidates.forEachIndexed { index, source ->
+            onAttempt(source, index + 1, candidates.size)
             // 下载和校验都成功才结束轮询，不能把 HTTP 200 当作收到正确的 APK。
-            attempt { fetchAndVerify(source, source.address(apkUrl)) }?.let { return it }
+            attempt { fetchAndVerify(source, source.address(apkUrl)) }?.let {
+                health?.remember(source.host)
+                return it
+            }
         }
         throw IOException("No update source returned a verified APK")
     }

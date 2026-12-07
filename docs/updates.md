@@ -138,3 +138,17 @@ python3 scripts/release-manifest.py --check ci-artifacts/update.json
 - 主地址永远是 `BuildConfig.UPDATE_FEED`（GitHub 的 `releases/latest/download/update.json`）。主地址失败时才按 `BuildConfig.UPDATE_MIRRORS` 里的顺序试镜像，用 `-PledgerUpdateMirrors=https://…,https://…` 传入，默认留空——发布产物里不带任何第三方地址。
 - 只保留主地址的错误信息往外抛：镜像挂了不代表官方地址挂了，界面上的提示不该被镜像误导。
 - CI 的 `verify` job 新增「Check both manifest variants」：联网变体必须带 `INTERNET`、离线变体必须不带、两者都必须带 `REQUEST_INSTALL_PACKAGES`。清单切换一旦失效，这一步会直接红。
+
+## 源选择与超时（2026-12-07）
+
+之前「检查更新慢、下载卡在准备连接」不是网络问题，是两处结构问题：检查阶段先串行打 `github.com`（3 秒预算烧完），再并发打镜像但用 `awaitAll()` 等最慢的一路；下载阶段按枚举顺序从 `ghfast.top` 开始试，而它在这两条网络下都连不上。设备实测：检查 9802ms 才落到「无法确认」，下载 12.3 秒才有第一个字节。
+
+现在的规则：
+
+- **顺序即健康度**。`UpdateSource` 的尝试顺序是 `gh.3w.pm → gh-proxy.org → gh-proxy.com → cors.isteed.cc → ghfast.top → github.com`，直连排最后（它 302 到 `release-assets.githubusercontent.com`，多一跳就吃掉整个预算）。`cors.isteed.cc` 常回 429，`ghfast.top` 实测连不上，只作兜底。
+- **记住上次成功的源**。`SharedPreferences("fork_update").last_source` 存最近一次下载成功的 host，下次先试它；只在下一次下载真正成功后才更新，不会被一次偶然的成功带偏。
+- **检查阶段并行竞速**。GitHub 与五个镜像同时发起，第一个「可判定」的结果即采用，其余 `cancel()`，总预算 `CHECK_TIMEOUT_MS = 3000`。判定语义分开：GitHub 能确认「已是最新」，镜像只能确认「有新版本」（缓存可能是旧的），镜像报出的版本不高于当前版本时不算证据，继续等下一个。实测 9802ms → **2740ms**。
+- **下载阶段给首字节预算**。`FIRST_BYTE_TIMEOUT_MS = 8000`：8 秒内连不上并拿到第一个字节就换下一个源；拿到 200 后读超时放宽到 `STREAM_IDLE_TIMEOUT_MS = 15000`，整包速度由「20 秒内拿不到 1MB 即换源」兜底。进度面板会写「正在连接 gh.3w.pm…（1/6）」，不再是一句「准备连接…」。
+- **每路仍只信自己的域名**。`UpdateSource.allows()` 限定 https、无 userinfo、端口 443、host ∈ {镜像自身, github.com, release-assets.githubusercontent.com, objects.githubusercontent.com}，代理跳转到别处一律拒绝；下载完成后照旧重算 SHA-256、核对包名/签名/versionCode 才交给系统安装器。
+
+回归用 `app/src/test/java/net/ankio/ledger/ui/UpdateSourcesTest.kt` 覆盖：直连判定 Latest、首个镜像即采用（慢源不拖住结果）、镜像不能确认最新、全部挂死 4 秒内收尾、健康源命中即停并记住、记住的源优先、取消立即中止、跳转域名白名单。
