@@ -300,3 +300,7 @@ input[inputmode="decimal"]:focus,.entry-number input:focus{outline:none;box-shad
 .category-manager-row .category-pick{width:20px;height:20px;margin:0 6px 0 0;accent-color:#2a9d7f}
 .category-manager-row .category-move{min-height:28px;width:28px;padding:0;border-radius:8px;background:rgba(15,45,38,.06);font-size:13px;line-height:1}
 .category-manager-tools button[disabled]{opacity:.45}
+
+/* 自动检查更新只剩一行标题：按两行留的上下留白会把这一行撑得比邻居高，收紧到单行节奏。 */
+#update-auto-row{padding:14px 0 13px}
+#update-auto-row .setting-copy{display:flex;align-items:center}
