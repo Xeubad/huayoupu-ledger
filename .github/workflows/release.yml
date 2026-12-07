@@ -116,6 +116,17 @@ jobs:
           metadata['notes'] = notes
           pathlib.Path('release/build-info.json').write_text(json.dumps(metadata, indent=2) + '\n', encoding='utf-8')
           PY
+      - name: Generate update manifest
+        run: |
+          set -euo pipefail
+          # 应用内的「检查更新」读 release 旁的 update.json；以前只发 build-info.json，
+          # 老客户端（0.5.114-xeu-V1.0.1 及更早）拿不到清单就会报「发布页还没有 update.json」。
+          python3 scripts/release-manifest.py \
+            --build-info release/build-info.json \
+            --tag "$RELEASE_TAG" \
+            --notes .github/RELEASE_NOTES.md \
+            --out release/update.json
+          python3 scripts/release-manifest.py --check release/update.json
       - name: Publish downloadable APK and matching source
         run: |
           set -euo pipefail
@@ -128,7 +139,7 @@ jobs:
               gh release download "$current_tag" --repo "$GITHUB_REPOSITORY" --pattern build-info.json --dir "$RUNNER_TEMP"
               jq -e --slurpfile previous "$RUNNER_TEMP/build-info.json" '.versionCode > $previous[0].versionCode' release/build-info.json
             fi
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "花有谱 ${RELEASE_TAG#v}" --notes-file .github/FORK_RELEASE_NOTES.md release/*.apk release/*.sha256 release/*.zip release/build-info.json
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "花有谱 ${RELEASE_TAG#v}" --notes-file .github/FORK_RELEASE_NOTES.md release/*.apk release/*.sha256 release/*.zip release/build-info.json release/update.json
             exit 0
           fi
           cat > "$RUNNER_TEMP/release-notes.md" <<EOF
@@ -142,4 +153,4 @@ jobs:
           - 从本地调试版切换时，若提示签名不一致，请先在应用内导出备份，再卸载旧版、安装并恢复备份。
           EOF
           cat .github/RELEASE_NOTES.md >> "$RUNNER_TEMP/release-notes.md"
-          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "花有谱 ${RELEASE_TAG#v}" --notes-file "$RUNNER_TEMP/release-notes.md" release/*.apk release/*.sha256 release/Huayoupu-Ledger-source.zip release/build-info.json
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "花有谱 ${RELEASE_TAG#v}" --notes-file "$RUNNER_TEMP/release-notes.md" release/*.apk release/*.sha256 release/Huayoupu-Ledger-source.zip release/build-info.json release/update.json
