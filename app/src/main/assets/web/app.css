@@ -257,7 +257,9 @@ input[inputmode="decimal"]:focus,.entry-number input:focus{outline:none;box-shad
 .category-manager-row>.sheet-row-label{flex:1;text-align:left}
 .category-manager-row .sheet-row-label>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .category-manager-row button,.category-manager-tools button{min-height:48px}
-.category-manager-row>button[data-category-edit],.category-manager-tools button{color:var(--primary,#268c76);padding-inline:8px;flex:none}
+.category-manager-row>button[data-category-edit],.category-manager-tools button{color:var(--primary,#268c76);padding:0 12px;flex:none;border-radius:12px;background:rgba(15,45,38,.06);font-size:13px;font-weight:600;white-space:nowrap}
+.category-manager-tools #category-create{background:var(--primary,#268c76);color:#fff}
+.category-manager-tools button[aria-pressed="true"]{background:#e6f4ef;color:#186b55;box-shadow:inset 0 0 0 1px #bfe2d6}
 #category-delete{color:#b35b62;min-height:44px;padding-inline:4px}
 .category-icon-picker{border:0;padding:0;margin:12px 0;min-inline-size:0}
 .category-icon-picker legend{padding:0;margin-bottom:8px;font-size:14px;color:var(--ink)}
@@ -306,9 +308,10 @@ input[inputmode="decimal"]:focus,.entry-number input:focus{outline:none;box-shad
 #update-auto-row .setting-copy{display:flex;align-items:center}
 
 /* 我的六个功能页统一成「数据与隐私」那一套：白底、顶部横杠、标题+副标题、无右上角关闭。
-   横杠上拖把面板从 86% 放到整屏，松手吸附到两档之一。 */
-.sheet-handle{display:none;width:30px;height:4px;padding:12px 0;box-sizing:content-box;background:#64c9b0;background-clip:content-box;border-radius:2px;margin:0 auto;flex:none;cursor:grab;touch-action:none;transition:none;visibility:visible}
-.sheet-handle.dragging{cursor:grabbing;background:#9dc7b8}
+   横杠可以上下自由拖动改高度，停在松手的位置；拖到接近整屏才吸附满高。 */
+.sheet-handle{display:none;width:30px;height:4px;padding:12px 10px;box-sizing:content-box;background:#64c9b0;background-clip:content-box;border-radius:2px;margin:0 auto;flex:none;cursor:grab;touch-action:none;-webkit-tap-highlight-color:transparent;transition:none;visibility:visible}
+.sheet-handle.dragging{cursor:grabbing;background:#9dc7b8;background-clip:content-box}
+#sheet.panel-mode.sheet-resizing{user-select:none}
 .sheet-subtitle{display:none;transition:none;visibility:visible;font-size:13px;line-height:1.6;color:#69768b;padding:0 22px;margin:2px 0 10px}
 #sheet.panel-mode{background:#fff;border-radius:30px 30px 0 0;max-height:min(92dvh,var(--vvh,100dvh));padding:0}
 #sheet.panel-mode .sheet-handle{display:block;visibility:visible}

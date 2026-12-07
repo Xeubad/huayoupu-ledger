@@ -542,7 +542,7 @@ function privacy(){if(native?.privacyFrom)native.privacyFrom(nativeOrigin(docume
 function showSheet(title,html,options){
  const opts=options||{};
  if(title!=='账单汇总'&&document.getElementById('report-root'))BillReportUI.closed();
- const panel=$('sheet'),wasOpen=panel.open,wasClosing=sheetClosing;sheetClosing=false;panel.classList.remove('sheet-closing','capture-viewer','native-picker-sheet','account-editor-sheet','account-picker-sheet','sheet-expanded');panel.style.height='';delete panel.dataset.fileOperation;
+ const panel=$('sheet'),wasOpen=panel.open,wasClosing=sheetClosing;sheetClosing=false;panel.classList.remove('sheet-closing','capture-viewer','native-picker-sheet','account-editor-sheet','account-picker-sheet','sheet-expanded');panel.style.height='';panel.style.maxHeight='';delete panel.dataset.fileOperation;
  setPanelChrome(!!opts.panel,opts.subtitle||'');
  RecordExperience.restoreSupplement();UiScroll.clear($('sheet-content'));$('sheet-title').textContent=title;$('sheet-content').innerHTML=html;$('sheet-content').scrollTop=0;
  if(wasOpen){if(wasClosing||panel._morph)FluidMotion.run(panel,sheetAnchor,false,()=>{},null);return}
@@ -553,7 +553,8 @@ function showSheet(title,html,options){
  requestAnimationFrame(()=>{if(panel.open&&!sheetClosing){if(panel.classList.contains('bill-receipt-screen'))FluidMotion.stop(panel);else FluidMotion.run(panel,sheetAnchor,false,()=>{},null)}});
 }
 // 「我的」六个功能页统一用隐私页那一套：白底、顶部横杠、标题加副标题、没有右上角关闭。
-// 横杠上拖把面板从 86% 放到整屏，松手吸附——两态就够了，连续高度容易在手势里抖。
+// 横杠可以上下自由拖动改面板高度：跟手，停在松手的位置；只有拖到接近整屏（92%）才吸附满高，
+// 其余情况不再强行回弹到内容高度。向上拖动时临时放开 92dvh 的上限，松手后还原。
 function setPanelChrome(panelMode,subtitle){
  const panel=$('sheet'),handle=$('sheet-handle'),label=$('sheet-subtitle');
  panel.classList.toggle('panel-mode',panelMode);
@@ -567,6 +568,8 @@ function toggleSheetExpanded(force){
  if(!panel.classList.contains('panel-mode'))return;
  const next=typeof force==='boolean'?force:!panel.classList.contains('sheet-expanded');
  panel.classList.toggle('sheet-expanded',next);
+ // 键盘切换走档位，要清掉拖拽留下的内联高度，否则下一次拖动从旧高度起算。
+ panel.style.height='';panel.style.maxHeight='';
  $('sheet-handle').setAttribute('aria-label',next?'向下拖动还原面板':'向上拖动放大面板');
 }
 function bindSheetHandle(){
@@ -574,25 +577,37 @@ function bindSheetHandle(){
  if(!handle||handle._bound)return;
  handle._bound=true;
  let startY=0,startHeight=0,dragging=false;
+ const MIN_HEIGHT=180;
  handle.addEventListener('pointerdown',event=>{
   if(!panel.classList.contains('panel-mode'))return;
+  // 接管手势：不 preventDefault 的话 role=button 会拿到焦点，触摸时还会出现系统高亮方块。
+  event.preventDefault();
   dragging=true;startY=event.clientY;startHeight=panel.getBoundingClientRect().height;
+  panel.style.maxHeight=sheetViewportHeight()+'px';
+  panel.classList.add('sheet-resizing');
   handle.setPointerCapture(event.pointerId);handle.classList.add('dragging');
  });
  handle.addEventListener('pointermove',event=>{
   if(!dragging)return;
   const dy=startY-event.clientY;
-  const next=Math.max(startHeight,Math.min(startHeight+dy,sheetViewportHeight()));
+  const vh=sheetViewportHeight();
+  // 上下都给自由空间：最小留出横杠+标题，最大到视口高度，中间跟手不吸附。
+  const next=Math.max(MIN_HEIGHT,Math.min(startHeight+dy,vh));
   panel.style.height=next+'px';
-  panel.classList.toggle('sheet-expanded',next>sheetViewportHeight()*0.55);
+  panel.classList.toggle('sheet-expanded',next>=vh-1);
  });
  const finish=()=>{
   if(!dragging)return;dragging=false;
   handle.classList.remove('dragging');
-  // 过半就吸到满高，否则回落到内容高度：只在 92% 才认，用户轻推一下会被弹回去。
-  const expanded=panel.getBoundingClientRect().height>sheetViewportHeight()*0.55;
-  panel.classList.toggle('sheet-expanded',expanded);
-  panel.style.height='';
+  panel.classList.remove('sheet-resizing');
+  const vh=sheetViewportHeight();
+  const height=panel.getBoundingClientRect().height;
+  // 只在贴近整屏时吸附满高，其余停在松手的位置，不再强行弹回内容高度。
+  const full=height>=vh*0.92;
+  panel.classList.toggle('sheet-expanded',full);
+  panel.style.height=full?'':Math.round(height)+'px';
+  panel.style.maxHeight='';
+  handle.setAttribute('aria-label',full?'向下拖动还原面板':'向上拖动放大面板');
  };
  handle.addEventListener('pointerup',finish);
  handle.addEventListener('pointercancel',finish);
@@ -626,7 +641,7 @@ function restoreSettingsPanels(){
 }
 function closeSheet(animate=true){
  const panel=$('sheet');if(!panel?.open)return;if(sheetClosing&&animate)return;if(panel.classList.contains('bill-receipt-screen'))animate=false;BillReportUI.closed();sheetClosing=true;panel.classList.add('sheet-closing');
- const finish=()=>{FluidMotion.stop(panel);panel.close();restoreSettingsPanels();RecordExperience.restoreSupplement();UiScroll.clear($('sheet-content'));$('sheet-content').textContent='';panel.classList.remove('capture-viewer','sheet-closing','native-picker-sheet','sheet-expanded');panel.style.height='';sheetClosing=false;if(panel._returnControl?.isConnected)panel._returnControl.focus({preventScroll:true})};
+ const finish=()=>{FluidMotion.stop(panel);panel.close();restoreSettingsPanels();RecordExperience.restoreSupplement();UiScroll.clear($('sheet-content'));$('sheet-content').textContent='';panel.classList.remove('capture-viewer','sheet-closing','native-picker-sheet','sheet-expanded','sheet-resizing');panel.style.height='';panel.style.maxHeight='';sheetClosing=false;if(panel._returnControl?.isConnected)panel._returnControl.focus({preventScroll:true})};
  if(animate)FluidMotion.run(panel,sheetAnchor,true,finish,null);else finish();
 }
 $('sheet').addEventListener('cancel',e=>{e.preventDefault();if(!BillReportUI.back())closeSheet()});
