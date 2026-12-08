@@ -68,10 +68,11 @@ class CategoryResolverTest {
     }
 
     @Test
-    fun historyNeedsAtLeastTwoSamples() {
+    fun historyAcceptsSingleSample() {
+        // 商户历史只有 1 笔也视为当前习惯，优先于 AI 建议。
         val decision = resolve(history = mapOf("餐饮" to 1), ai = "交通")
-        assertEquals("交通", decision.category)
-        assertEquals(CategoryResolver.AI, decision.source)
+        assertEquals("餐饮", decision.category)
+        assertEquals(CategoryResolver.HISTORY, decision.source)
     }
 
     @Test

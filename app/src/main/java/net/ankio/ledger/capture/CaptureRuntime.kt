@@ -60,6 +60,8 @@ class CaptureRuntime private constructor(private val service:ScreenCaptureServic
         if(!running)stop()
         else {
             if(!wasRunning)app.executionLog.event("system","capture_service","accessibility_runtime_started")
+            // 识别启用期间挂前台服务，和无障碍连接同生命周期。
+            CaptureKeepAliveService.start(service)
             app.captureHealth.clearNotice();service.checkPaymentPages();app.captureQueue.resume()
         }
         app.changed()
@@ -133,7 +135,7 @@ class CaptureRuntime private constructor(private val service:ScreenCaptureServic
     }
     private fun stop() {
         val wasRunning=running
-        running=false;stopSensor()
+        running=false;stopSensor();CaptureKeepAliveService.stop(service)
         if(wasRunning) { service.captureServiceStopped();service.ledger.changed() }
     }
     override fun onAccuracyChanged(sensor:Sensor?,accuracy:Int)=Unit
