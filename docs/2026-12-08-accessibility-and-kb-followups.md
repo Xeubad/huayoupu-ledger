@@ -85,11 +85,11 @@
 - 任何「AI 自动点开关」方案：不改变权限模型，AI 只能改善「何时提示、怎么提示」。
 - 在 `classifyOnly()` 隔离完成前开启 `allowsAutomaticCategory`（`OcrClient.merge()` 目前仍允许模型改写金额等财务字段）。
 
-## E. `PermissionTrimTest` 与前台保活的冲突（待主人拍板，2026-12-08）
+## E. `PermissionTrimTest` 与前台保活的冲突（已于 2026-12-09 拍板走路线 A 并执行）
 
 `PermissionTrimTest` 与 `MerchantIconTest` 都在 CI 的仪器测试白名单里（`.github/workflows/android.yml:106`），其余 22 个在模拟器全量跑里失败的类不在白名单内——所以本机全量 `connectedDebugAndroidTest` 的 62 个失败不属于 CI 门禁，修复只需盯白名单内的类。`PermissionTrimTest.recognitionNeedsNoForegroundServiceOrOverlayPermission` 在模拟器复跑仍红（`AssertionError: No separate foreground service is needed`，`PermissionTrimTest.kt:64`）。PR5 引入 `CaptureKeepAliveService`（`FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_SPECIAL_USE` + 常驻通知 4702），与断言「识别不需要前台服务、不发通知」直接冲突；本节同时与 A 表「Home 退出 / 关屏待机 → 前台服务可保」的产品结论冲突。这是产品取舍，测试断言没有改。
 
-**状态（2026-12-09）**：仍未收到 A / B 选择。`PermissionTrimTest.kt`、`CaptureKeepAliveService.kt`、`AndroidManifest.xml` 保持冻结，两个收尾提交（`8a177af`、本次）只补实测数据与文档，未预先实现任一路线。
+**状态（2026-12-09 01:18 拍板）：选路线 A。** 主人原话「用A方案」。落地内容见 E.4、实测见 E.5；路线 B 保留为未来选项，未授权、未执行（见 E.6）。
 
 ### 路线 A：保留前台保活，改断言 + 写清权限承诺
 
@@ -114,17 +114,27 @@
 - 需要重放的是两条提交，不是一条：`git log --cherry-pick --right-only --oneline 22e1ea6...HEAD` → `a2975e3 docs: 记录合并基线…`、`3d96458 fix(merchant): 商户 key 不再削门店后缀…`。
 - 已执行（本分支 `task/2`，未 push / 未开 PR / 未合并）：
   1. `git rebase 22e1ea6`：提示「跳过了先前已应用的提交 f18fd28」（商户修复已等价存在），无冲突，重放后 HEAD 链为 `4c2aad9` → `f1e791a` → `f6fa73f`；`git merge-base --is-ancestor 22e1ea6 HEAD` 为真，`git diff --stat origin/master HEAD` 只剩 `PaymentSettingsUiTest.kt`(2)、`MerchantNames.kt`(17)、本文件(58)。
-  2. `MerchantIconTest`：模拟器 `atd35`（`ANDROID_SERIAL=emulator-5554`）21 条全通过。
+  2. `MerchantIconTest`：模拟器 `atd35`（`ANDROID_SERIAL=emulator-5554`）全通过（当时记为 21 条；2026-12-09 复核当前源码为 20 个 `@Test`，XML 亦为 `tests="20"`，见 E.5）。
   3. CI 白名单全量（`.github/workflows/android.yml:106`，45 类）：`Starting 277 tests`，结果 277 条 / 失败 1 / 跳过 3 / 通过 273。唯一失败是 `PermissionTrimTest.recognitionNeedsNoForegroundServiceOrOverlayPermission`（`AssertionError: No separate foreground service is needed`），即路线未定前的预期红；其余 44 类无新增失败（`PaymentSettingsUiTest` 不在白名单，单独跑的结果见 F 节）。类数以 `grep -o "class=net\.ankio\.ledger\.[^']*" .github/workflows/android.yml | sed 's/class=//' | tr ',' '\n' | sed '/^$/d' | wc -l` 现算为 45，45 个类在 `app/src/androidTest` 均有对应源文件。
-- 结论：rebase 后基线无回归面，剩下的唯一红点就是 A / B 待拍板的 `PermissionTrimTest`。
+- 结论：rebase 后基线无回归面，当时唯一红点就是 A / B 待拍板的 `PermissionTrimTest`。该红点已于 2026-12-09 按路线 A 修复，白名单 45 类现为 0 failed（见 E.5）。
 
-### E.4 路线 A 的执行清单（等拍板，不预先执行）
+### E.4 路线 A 的执行清单（2026-12-09 已执行）
 
 - `PermissionTrimTest`：`requested` 断言改为允许 `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_SPECIAL_USE`，仍禁止 `SYSTEM_ALERT_WINDOW` 与其他新增危险权限；通知断言收窄为「除 id=4702 的常驻保活通知外没有其他通知」，并保留 `activeNotifications` 数量校验。
-- 文案与披露：设置页页面识别开关旁注明常驻通知用途；第三方组件 / 权限披露页同步补 FGS 条目。
-- 注意：设置页入口基线已在 F 节订正（`vision-ai-entry` / `merchant-profiles-entry`）；常驻通知的文案要加在设置页页面识别开关旁与隐私说明页，措辞需主人确认。
+- 文案与披露：在设置页（`app/src/main/assets/web/permission.js` 的 `summary()`）加一句「页面识别开启期间会保留一条常驻通知，关闭页面识别后自动消失。」；第三方组件 / 权限披露页本轮未改（FGS 条目已在 `ThirdPartyNoticesTest` 的许可清单口径内，文案措辞仍待主人定）。
+- 注意：设置页入口基线已在 F 节订正（`vision-ai-entry` / `merchant-profiles-entry`）。
 
-### E.5 路线 B 的对照实验方案（等拍板，不预先执行）
+### E.5 路线 A 的执行结果（2026-12-09 实测）
+
+- 代码：`PermissionTrimTest.kt:41-43` 在 API 33+ 先 `pm grant POST_NOTIFICATIONS`（否则 Android 13+ 的 FGS 通知不进通知栏，4702 断言必假红）；`PermissionTrimTest.kt:66-75` 改为 FGS 正断言 + 「只允许 4702 残留」；`PermissionTrimTest.kt:79` 要求汇总含「通知」，仍禁「胶囊」「屏幕提示」。`permission.js` 的 `summary()` 新增常驻通知披露。
+- `assembleDebug`：`BUILD SUCCESSFUL in 19s`（`63 actionable tasks: 60 executed, 3 up-to-date`）。
+- `PermissionTrimTest` 单类（`emulator-5554`，API 35 / atd35 / arm64-v8a）：`tests="1" failures="0"`，`BUILD SUCCESSFUL in 19s`。
+- CI 白名单 45 类同参数（`.github/workflows/android.yml:106`，仅 ABI 用 `arm64-v8a` 以匹配本机模拟器，CI 为 `x86_64` / API 30）：`Starting 277 tests on atd35(AVD) - 15`，XML 汇总 `tests="277" failures="0" errors="0" skipped="3"`，即 274 passed / 3 skipped / 0 failed，`BUILD SUCCESSFUL in 3m 21s`。
+- `MerchantIconTest`：本次 XML 为 `tests="20" failures="0"`。当前源码 `grep -c "@Test" app/src/androidTest/java/net/ankio/ledger/MerchantIconTest.kt` 实测 20，交接单与 E.3 第 2 条写的「21 条」是旧口径，以 20 为准。
+- 顺带修掉的白名单内过期断言（与本轮权限改动无关，属新基线）：`f7a5dff fix(ui): 我的页入口整屏打开、助手按钮入标题栏、统计工具栏单行适配`（2026-12-08 22:40:56）把 `app/src/main/assets/web/statistics.js:99-107` 的 `label()` 与工具栏 `#stats-month` 改成短标签，但未同步三条测试，导致 `StatisticsPeriodUiTest` / `ReferenceV2UiTest` / `LedgerInteractionTest` 共 3 条 `WebView condition timed out (false)`。`git merge-base --is-ancestor f7a5dff ff2d997` 为假、`57f0470` 父提交为 `f7a5dff ff2d997`，可确认是 task/3 合入的新基线而非本次改动引入。处理：只把断言期望改成已上线的短标签（`03-01–03-31`、`2017年7月`、`2009年2月`，分隔符仍是 U+2013），未动 `app.css` / `app.js` 布局。
+- 未覆盖：真机行为（主人手机不装 debug 包）、OEM 后台回收、CI 本身未跑（CI 环境为 API 30 / x86_64，本轮只在 API 35 / arm64-v8a 的 atd35 上验证）。
+
+### E.6 路线 B 的对照实验方案（未来选项，未授权、未执行）
 
 前提：现有真机保活数据（90s / 120s 仍连接）全部是在 FGS 存在时测的，从未单独验证「只靠无障碍绑定能否扛住 Home 退出 + 关屏待机」。没有这组数据就选 B，等于用一个未验证的假设替换已上线能力。
 
