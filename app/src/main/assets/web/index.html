@@ -545,23 +545,25 @@
        用数据看见更好的自己
       </div>
      </div>
+     <button type="button" class="assistant-entry" onclick="go('assistant')">
+      <i aria-hidden="true" class="fa-solid fa-wand-magic-sparkles"></i>
+      账本助手
+     </button>
     </header>
-    <button type="button" class="assistant-entry" onclick="go('assistant')">
-     <i aria-hidden="true" class="fa-solid fa-wand-magic-sparkles"></i>
-     账本助手
-    </button>
-    <div class="segmented stats-period" id="stats-period" role="group" aria-label="统计周期">
-     <button type="button" data-period="week">周</button>
-     <button type="button" data-period="month" class="active" aria-pressed="true">月</button>
-     <button type="button" data-period="year">年</button>
-     <button type="button" data-period="custom">自定义</button>
+    <div class="stats-toolbar">
+     <div class="segmented stats-period" id="stats-period" role="group" aria-label="统计周期">
+      <button type="button" data-period="week">周</button>
+      <button type="button" data-period="month" class="active" aria-pressed="true">月</button>
+      <button type="button" data-period="year">年</button>
+      <button type="button" data-period="custom">自定义</button>
+     </div>
+     <div class="stats-range-controls">
+      <button type="button" id="stats-prev" aria-label="上一周期"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></button>
+      <button type="button" id="stats-range" aria-label="选择统计日期"><span id="stats-month"></span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></button>
+      <button type="button" id="stats-next" aria-label="下一周期"><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>
+     </div>
+     <div class="stats-controls"><details id="stats-reimbursement" class="stats-reimbursement"><summary aria-label="统计报销筛选"><span id="stats-reimbursement-prefix">报销：</span><span id="stats-reimbursement-value">全部</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary><div class="stats-reimbursement-options" role="group" aria-label="统计报销筛选"><button type="button" data-reimbursement="" aria-pressed="true">全部账单<i class="fa-solid fa-check" aria-hidden="true"></i></button><button type="button" data-reimbursement="required" aria-pressed="false">需要报销<i class="fa-solid fa-check" aria-hidden="true"></i></button><button type="button" data-reimbursement="notRequired" aria-pressed="false">不需要报销<i class="fa-solid fa-check" aria-hidden="true"></i></button></div></details></div>
     </div>
-    <div class="stats-range-controls">
-     <button type="button" id="stats-prev" aria-label="上一周期"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></button>
-     <button type="button" id="stats-range" aria-label="选择统计日期"><span id="stats-month"></span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></button>
-     <button type="button" id="stats-next" aria-label="下一周期"><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>
-    </div>
-    <div class="stats-controls"><details id="stats-reimbursement" class="stats-reimbursement"><summary aria-label="统计报销筛选"><span id="stats-reimbursement-value">报销：全部</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary><div class="stats-reimbursement-options" role="group" aria-label="统计报销筛选"><button type="button" data-reimbursement="" aria-pressed="true">全部账单<i class="fa-solid fa-check" aria-hidden="true"></i></button><button type="button" data-reimbursement="required" aria-pressed="false">需要报销<i class="fa-solid fa-check" aria-hidden="true"></i></button><button type="button" data-reimbursement="notRequired" aria-pressed="false">不需要报销<i class="fa-solid fa-check" aria-hidden="true"></i></button></div></details></div>
     <div class="segmented" id="stats-type" role="group" aria-label="统计指标">
      <button type="button" class="active" data-type="expense">支出<strong id="stats-expense">—</strong></button>
      <button type="button" data-type="income">收入<strong id="stats-income">—</strong></button>
