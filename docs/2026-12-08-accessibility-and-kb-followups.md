@@ -89,6 +89,8 @@
 
 `PermissionTrimTest` 与 `MerchantIconTest` 都在 CI 的仪器测试白名单里（`.github/workflows/android.yml:106`），其余 22 个在模拟器全量跑里失败的类不在白名单内——所以本机全量 `connectedDebugAndroidTest` 的 62 个失败不属于 CI 门禁，修复只需盯白名单内的类。`PermissionTrimTest.recognitionNeedsNoForegroundServiceOrOverlayPermission` 在模拟器复跑仍红（`AssertionError: No separate foreground service is needed`，`PermissionTrimTest.kt:64`）。PR5 引入 `CaptureKeepAliveService`（`FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_SPECIAL_USE` + 常驻通知 4702），与断言「识别不需要前台服务、不发通知」直接冲突；本节同时与 A 表「Home 退出 / 关屏待机 → 前台服务可保」的产品结论冲突。这是产品取舍，测试断言没有改。
 
+**状态（2026-12-09）**：仍未收到 A / B 选择。`PermissionTrimTest.kt`、`CaptureKeepAliveService.kt`、`AndroidManifest.xml` 保持冻结，两个收尾提交（`8a177af`、本次）只补实测数据与文档，未预先实现任一路线。
+
 ### 路线 A：保留前台保活，改断言 + 写清权限承诺
 
 - 改动：`PermissionTrimTest` 改为断言「只申请 FGS + SPECIAL_USE，不申请 `SYSTEM_ALERT_WINDOW`、不新增悬浮窗权限」；把通知断言收窄为「除常驻的保活通知外无其他通知」；在设置页/隐私说明里明确「开启页面识别时会有一个常驻通知，用来在离开应用后继续识别」。
@@ -108,7 +110,7 @@
 - d2（`task/2`）的改动基线是 `cb14a2c release: 0.5.114-xeu-V1.0.8`，不是 master 的 `22e1ea6`；两者属不同谱系（`cb0545c` 不是 `cb14a2c` 的祖先）。
 - 但两条谱系的文件树一致：`git diff --stat cb0545c cb14a2c` 输出为空，差异只在提交历史，不在内容。
 - `0f8e2ff fix(ui): 分类一级排序、管理页按钮外观、面板横杠自由拖动` 已在 `cb14a2c` 内（`git merge-base --is-ancestor 0f8e2ff cb14a2c` 为真），不是 master 独有改动。
-- `git diff --stat origin/master HEAD` 只有 `MerchantNames.kt` 与本文件两个条目，说明 rebase 到 `22e1ea6` 没有文件级冲突面。
+- rebase 前 `git diff --stat origin/master HEAD` 只有 `MerchantNames.kt` 与本文件两个条目；rebase 后多出 `PaymentSettingsUiTest.kt`，共三个（见下条实测），与 `22e1ea6` 没有文件级冲突面。
 - 需要重放的是两条提交，不是一条：`git log --cherry-pick --right-only --oneline 22e1ea6...HEAD` → `a2975e3 docs: 记录合并基线…`、`3d96458 fix(merchant): 商户 key 不再削门店后缀…`。
 - 已执行（本分支 `task/2`，未 push / 未开 PR / 未合并）：
   1. `git rebase 22e1ea6`：提示「跳过了先前已应用的提交 f18fd28」（商户修复已等价存在），无冲突，重放后 HEAD 链为 `4c2aad9` → `f1e791a` → `f6fa73f`；`git merge-base --is-ancestor 22e1ea6 HEAD` 为真，`git diff --stat origin/master HEAD` 只剩 `PaymentSettingsUiTest.kt`(2)、`MerchantNames.kt`(17)、本文件(58)。
