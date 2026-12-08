@@ -108,7 +108,8 @@
 - d2（`task/2`）的改动基线是 `cb14a2c release: 0.5.114-xeu-V1.0.8`，不是 master 的 `22e1ea6`；两者属不同谱系（`cb0545c` 不是 `cb14a2c` 的祖先）。
 - 但两条谱系的文件树一致：`git diff --stat cb0545c cb14a2c` 输出为空，差异只在提交历史，不在内容。
 - `0f8e2ff fix(ui): 分类一级排序、管理页按钮外观、面板横杠自由拖动` 已在 `cb14a2c` 内（`git merge-base --is-ancestor 0f8e2ff cb14a2c` 为真），不是 master 独有改动。
-- `git diff --stat origin/master HEAD` 只有 `MerchantNames.kt` 与本文件两个条目，说明 rebase 到 `22e1ea6` 只需重放一次提交，没有文件级冲突面。
+- `git diff --stat origin/master HEAD` 只有 `MerchantNames.kt` 与本文件两个条目，说明 rebase 到 `22e1ea6` 没有文件级冲突面。
+- 需要重放的是两条提交，不是一条：`git log --cherry-pick --right-only --oneline 22e1ea6...HEAD` → `a2975e3 docs: 记录合并基线…`、`3d96458 fix(merchant): 商户 key 不再削门店后缀…`。
 - 合入前待办（需授权；本分支不得自行 rebase 基分支）：
   1. `git rebase 22e1ea6`；
   2. 重跑 `MerchantIconTest`：`./gradlew :app:testDebugUnitTest :core:test :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=net.ankio.ledger.MerchantIconTest`；
@@ -118,7 +119,7 @@
 
 - `PermissionTrimTest`：`requested` 断言改为允许 `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_SPECIAL_USE`，仍禁止 `SYSTEM_ALERT_WINDOW` 与其他新增危险权限；通知断言收窄为「除 id=4702 的常驻保活通知外没有其他通知」，并保留 `activeNotifications` 数量校验。
 - 文案与披露：设置页页面识别开关旁注明常驻通知用途；第三方组件 / 权限披露页同步补 FGS 条目。
-- 注意：`ThirdPartyNoticesTest` 目前本身就是红的，且失败原因是披露列表落后于设置页（详见 F 节），改写披露前先定这份列表的口径。
+- 注意：设置页入口基线已在 F 节订正（`vision-ai-entry` / `merchant-profiles-entry`）；常驻通知的文案要加在设置页页面识别开关旁与隐私说明页，措辞需主人确认。
 
 ### E.5 路线 B 的对照实验方案（等拍板，不预先执行）
 
@@ -133,5 +134,7 @@
 
 本机全量 `:app:connectedDebugAndroidTest`（AVD `atd35`）619 条里 62 条失败，绝大多数是夹具缺失（缺微信 / 支付宝测试 Activity、缺 `vision-ai-input.jpg` / `share-input.jpg` 图片）。其中一条不是环境问题：
 
-- `ThirdPartyNoticesTest`：`ComparisonFailure`，期望列表缺 `vision-ai-entry`、`merchant-profiles-entry`（`expected:<...ry-management-entry,[]backup,privacy-banne...> but was:<...ry-management-entry,[vision-ai-entry,merchant-profiles-entr...`）。PR5 新增了设置页条目，披露列表没跟上。该类不在 CI 白名单里，所以没被门禁拦住。
-- 处理口径待定：是补齐披露列表，还是这些条目本不该出现在披露页。属于对外披露内容，需主人确认，不自行改断言。
+- 归属订正：这条 `ComparisonFailure` 出自 `PaymentSettingsUiTest.settingsShowTwoIndependentAppsAndOnlyThreePreferenceRows`（`app/src/androidTest/java/net/ankio/ledger/PaymentSettingsUiTest.kt:27`），不是 `ThirdPartyNoticesTest`。早先记录按类名归错，以本条为准。`ThirdPartyNoticesTest` 断言的是 `assets/licenses/inventory.json` 的许可清单与原文哈希，和设置页入口列表无关。
+- 失败内容：该断言逐项锁定设置页 `.account-preferences` 的入口顺序，期望 `bill-report-entry,category-management-entry,backup,privacy-banner`，实际多了 PR5 新增的 `vision-ai-entry`、`merchant-profiles-entry`（`expected:<...ry-management-entry,[]backup,privacy-banne...> but was:<...ry-management-entry,[vision-ai-entry,merchant-profiles-entr...`）。
+- 处理：设置页 `app/src/main/assets/web/index.html` 的入口顺序是已上线的产品形态，测试是过期基线，已把期望更新为实际顺序 `bill-report-entry,category-management-entry,vision-ai-entry,merchant-profiles-entry,backup,privacy-banner`；断言的「逐项锁定、防止遗漏入口」意图未变，没有放宽成数量校验。
+- 该类不在 CI 仪器测试白名单（`.github/workflows/android.yml:106`）内，所以没被门禁拦住。

@@ -24,7 +24,7 @@ class PaymentSettingsUiTest {
                 val web=WebUiProbe(scenario);web.ready();web.run("go('settings')")
                 web.await("document.querySelectorAll('[data-payment-app]').length===2")
                 // 逐项锁定基线入口，避免遗漏入口时仅凭按钮总数通过。
-                assertEquals("bill-report-entry,category-management-entry,backup,privacy-banner", web.text("""
+                assertEquals("bill-report-entry,category-management-entry,vision-ai-entry,merchant-profiles-entry,backup,privacy-banner", web.text("""
                     [...document.querySelectorAll('.account-preferences>button')]
                         .map(button => button.id || button.className).join(',')
                 """.trimIndent()))
