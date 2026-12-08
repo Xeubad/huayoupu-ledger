@@ -95,9 +95,18 @@ const StatisticsPeriod = (() => {
    closeSheet();
   };
  }
- function label({from,through}){return from===through?from:`${from} 至 ${through}`}
+ // short=true 只给工具栏那一行用：月/年省掉首尾日期，周与自定义压成 MM-DD–MM-DD；弹层仍用完整区间。
+ function label({from,through},short){
+  if(!short)return from===through?from:`${from} 至 ${through}`;
+  if(type==='year')return `${from.slice(0,4)}年`;
+  if(type==='month')return `${from.slice(0,4)}年${Number(from.slice(5,7))}月`;
+  return from===through?from.slice(5):`${from.slice(5)}–${through.slice(5)}`;
+ }
  function render(window){
-  $('stats-month').textContent=label(window);
+  const full=label(window);
+  $('stats-month').textContent=label(window,true);
+  $('stats-range').setAttribute('aria-label',`选择统计日期，当前 ${full}`);
+  $('stats-range').title=full;
   $('stats-prev').hidden=$('stats-next').hidden=type==='custom';
   if(type!=='custom'){
    const anchor=parse(selections[type]||today());
@@ -210,7 +219,11 @@ function drawPeriodStats(){
   button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));
  });
  document.querySelectorAll('#stats-reimbursement button').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.reimbursement===statsReimbursement)));
- $('stats-reimbursement-value').textContent=statsReimbursement==='required'?'需要报销':statsReimbursement==='notRequired'?'不需要报销':'报销：全部';
+ // 前缀与状态词拆成两个元素：窄屏可以只留状态词，选中后也不必重复「报销：需要报销」。
+ // 状态词用短写（需报销/不需报销），把宽度让给同一行的日期区间；下拉选项仍是完整文案。
+ const reimbursementNamed=statsReimbursement==='required'||statsReimbursement==='notRequired';
+ $('stats-reimbursement-prefix').hidden=reimbursementNamed;
+ $('stats-reimbursement-value').textContent=statsReimbursement==='required'?'需报销':statsReimbursement==='notRequired'?'不需报销':'全部';
  const balance=statsType==='balance';
  const direction=balance?'':statsType==='income'?'INCOME':'EXPENSE';
  const name=statisticsMetricNames[statsType];

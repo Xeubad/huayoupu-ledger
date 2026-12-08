@@ -2,6 +2,8 @@
    不用渐变、毛玻璃和大阴影；数字统一 tabular-nums，保证金额纵向对齐。 */
 .assistant-entry{display:inline-flex;align-items:center;gap:7px;margin:0 10px 16px;padding:9px 15px;
   border-radius:10px;background:#16866c;color:#fff;font-size:14px;font-weight:600;letter-spacing:.2px}
+/* 放进标题栏时（统计页右上角）不能再自带行间外边距，也不参与收缩，保证和标题同一行。 */
+.v21-header .assistant-entry{margin:0;flex:0 0 auto}
 
 /* 必须带 .mobile-active，否则会覆盖 app.css 的 .screen{display:none}，导致本页始终显示。 */
 /* 整页固定高度、只有对话区滚动，输入栏才能像聊天软件一样钉在屏幕底部。 */

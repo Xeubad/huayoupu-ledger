@@ -1,11 +1,36 @@
-#stats .stats-period{margin:0 0 10px}
+/* 周期、日期区间与报销筛选固定成一行：外层永不换行，日期区间吸收剩余宽度并允许收窄。
+   尺寸用 clamp() 随屏宽流体收缩，避免 413–479 这类落在断点之间的宽度靠运气。 */
+#stats .stats-toolbar{display:flex;flex-wrap:nowrap;align-items:stretch;gap:clamp(4px,1.5vw,8px);margin:0 0 12px}
+#stats .stats-toolbar>*{min-width:0}
+#stats .stats-toolbar .stats-period{flex:0 0 auto;margin:0;padding:clamp(2px,.8vw,3px);gap:2px}
+#stats .stats-toolbar .stats-period button{flex:0 0 auto;min-width:0;padding:0 clamp(3px,1.4vw,8px);font-size:clamp(10px,2.85vw,12.5px);white-space:nowrap}
 .stats-range-controls{display:flex;justify-content:center;align-items:center;gap:6px;margin:0 0 12px}
 /* 日期与对比说明是统计页信息量最大的两行，收到正文下一档；点击区域仍由 min-height 保证 44px。 */
 .stats-range-controls button{min-height:44px;min-width:44px;border-radius:12px;background:#e6f0eb;color:#315d50;padding:8px;font:inherit;font-size:.9rem}
 .stats-range-controls button:disabled{opacity:.45}
-#stats-range{min-width:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-#stats-range i{font-size:.7em;margin-left:6px}
+#stats .stats-toolbar .stats-range-controls{flex:1 1 auto;gap:clamp(2px,1vw,4px);margin:0}
+#stats .stats-toolbar .stats-range-controls button{flex:0 0 auto;min-width:clamp(24px,6.8vw,30px);padding:0 clamp(3px,1.5vw,6px)}
+#stats-range{min-width:0;font-variant-numeric:tabular-nums}
+#stats .stats-toolbar #stats-range{flex:1 1 auto;display:flex;align-items:center;justify-content:center;gap:clamp(3px,1.5vw,6px);padding:0 clamp(3px,2vw,8px);font-size:clamp(10.5px,3vw,13px)}
+/* 极窄屏最后的兜底：日期文字省略，而不是把整行挤到换行或溢出屏幕。 */
+#stats .stats-toolbar #stats-range span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#stats-range i{font-size:.7em;margin-left:6px;flex:0 0 auto}
+#stats .stats-toolbar #stats-range i{margin-left:0}
 #stats .stats-controls{display:flex;justify-content:flex-end;margin-bottom:10px}
+#stats .stats-toolbar .stats-controls{flex:0 0 auto;align-items:stretch;margin:0}
+#stats .stats-toolbar .stats-reimbursement{display:flex}
+#stats .stats-toolbar .stats-reimbursement summary{padding:0 clamp(4px,2vw,9px);font-size:clamp(10.5px,2.6vw,11.5px);white-space:nowrap}
+/* 窄屏只留状态词，并把周期按钮的横向留白收到 3.5px：文字没变小，但一整排能省出十几 px。 */
+@media(max-width:412px){
+ #stats .stats-toolbar #stats-reimbursement-prefix{display:none}
+ #stats .stats-toolbar .stats-period{padding:2px;gap:1px}
+ #stats .stats-toolbar .stats-period button{padding:0 3.5px}
+}
+/* 340 档再让出两个纯装饰的下箭头（语义都在 aria-label 上），把宽度全留给日期文字。 */
+@media(max-width:340px){
+ #stats .stats-toolbar #stats-range i,
+ #stats .stats-toolbar .stats-reimbursement summary>i{display:none}
+}
 #stats #stats-type{margin:0 0 12px;padding:4px}
 #stats #stats-type button{min-width:0;min-height:48px;padding:6px;overflow-wrap:anywhere}
 #stats #stats-type strong{display:block;font-size:.95em;font-variant-numeric:tabular-nums}

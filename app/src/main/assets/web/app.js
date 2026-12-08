@@ -538,12 +538,12 @@ function syncState(){
 }
 function setChannel(key,enabled){if(native){markPending(key,enabled?'正在开启…':'正在关闭…');native.setChannel(key,enabled);refreshSoon()}else notify('系统权限需要在 Android 应用中开启')}
 function revokeChannel(key){if(native){markPending(key,'正在撤销…');native.revokeChannel(key);refreshSoon()}else notify('请在 Android 应用中管理系统授权')}
-function privacy(){if(native?.privacyFrom)native.privacyFrom(nativeOrigin(document.querySelector('.privacy-banner')));else if(native)native.privacy();else showSheet('截图与账本保存在本机','<p class="sheet-copy">账单、账户、分类和备注，以及新增、修改、删除操作，均在本机完成和保存。</p><p class="sheet-copy">开启自动识别后，仅在所选应用能明确读取付款成功状态和金额、通过隐私检查后截图记录支出；密码、验证和无法确认的页面跳过。摇一摇也须通过隐私检查。识别在本机完成，截图和账本不上传。</p><p class="sheet-copy">你可随时移除允许识别的应用、暂停识别，或撤销系统授权。</p>')}
+function privacy(){if(native?.privacyFrom)native.privacyFrom(nativeOrigin(document.querySelector('.privacy-banner')));else if(native)native.privacy();else showSheet('截图与账本保存在本机','<p class="sheet-copy">账单、账户、分类和备注，以及新增、修改、删除操作，均在本机完成和保存。</p><p class="sheet-copy">开启自动识别后，仅在所选应用能明确读取付款成功状态和金额、通过隐私检查后截图记录支出；密码、验证和无法确认的页面跳过。摇一摇也须通过隐私检查。识别在本机完成，截图和账本不上传。</p><p class="sheet-copy">你可随时移除允许识别的应用、暂停识别，或撤销系统授权。</p>',{panel:true,full:true})}
 function showSheet(title,html,options){
  const opts=options||{};
  if(title!=='账单汇总'&&document.getElementById('report-root'))BillReportUI.closed();
- const panel=$('sheet'),wasOpen=panel.open,wasClosing=sheetClosing;sheetClosing=false;panel.classList.remove('sheet-closing','capture-viewer','native-picker-sheet','account-editor-sheet','account-picker-sheet','sheet-expanded');panel.style.height='';panel.style.maxHeight='';delete panel.dataset.fileOperation;
- setPanelChrome(!!opts.panel,opts.subtitle||'');
+ const panel=$('sheet'),wasOpen=panel.open,wasClosing=sheetClosing;sheetClosing=false;panel.classList.remove('sheet-closing','capture-viewer','native-picker-sheet','account-editor-sheet','account-picker-sheet','sheet-expanded','sheet-full');panel.style.height='';panel.style.maxHeight='';delete panel.dataset.fileOperation;
+ setPanelChrome(!!opts.panel,opts.subtitle||'',!!opts.full);
  RecordExperience.restoreSupplement();UiScroll.clear($('sheet-content'));$('sheet-title').textContent=title;$('sheet-content').innerHTML=html;$('sheet-content').scrollTop=0;
  if(wasOpen){if(wasClosing||panel._morph)FluidMotion.run(panel,sheetAnchor,false,()=>{},null);return}
  sheetAnchor=clickOrigin()||capsuleBounds();panel._returnControl=lastControl;panel.classList.add('fluid-pending');panel.showModal();
@@ -555,17 +555,19 @@ function showSheet(title,html,options){
 // 「我的」六个功能页统一用隐私页那一套：白底、顶部横杠、标题加副标题、没有右上角关闭。
 // 横杠可以上下自由拖动改面板高度：跟手，停在松手的位置；只有拖到接近整屏（92%）才吸附满高，
 // 其余情况不再强行回弹到内容高度。向上拖动时临时放开 92dvh 的上限，松手后还原。
-function setPanelChrome(panelMode,subtitle){
+// full=true 的入口直接铺满整屏（「我的」六个功能页就是这一类）：不加横杠，也就没有拖回半屏的路径。
+function setPanelChrome(panelMode,subtitle,full){
  const panel=$('sheet'),handle=$('sheet-handle'),label=$('sheet-subtitle');
  panel.classList.toggle('panel-mode',panelMode);
+ panel.classList.toggle('sheet-full',!!panelMode&&!!full);
  const copy=String(subtitle||'').trim();
  label.textContent=copy;label.hidden=!panelMode||!copy;
- handle.hidden=!panelMode;
+ handle.hidden=!panelMode||!!full;
 }
 function sheetViewportHeight(){return (window.visualViewport&&window.visualViewport.height)||window.innerHeight}
 function toggleSheetExpanded(force){
  const panel=$('sheet');
- if(!panel.classList.contains('panel-mode'))return;
+ if(!panel.classList.contains('panel-mode')||panel.classList.contains('sheet-full'))return;
  const next=typeof force==='boolean'?force:!panel.classList.contains('sheet-expanded');
  panel.classList.toggle('sheet-expanded',next);
  // 键盘切换走档位，要清掉拖拽留下的内联高度，否则下一次拖动从旧高度起算。
@@ -579,7 +581,7 @@ function bindSheetHandle(){
  let startY=0,startHeight=0,dragging=false;
  const MIN_HEIGHT=180;
  handle.addEventListener('pointerdown',event=>{
-  if(!panel.classList.contains('panel-mode'))return;
+  if(!panel.classList.contains('panel-mode')||panel.classList.contains('sheet-full'))return;
   // 接管手势：不 preventDefault 的话 role=button 会拿到焦点，触摸时还会出现系统高亮方块。
   event.preventDefault();
   dragging=true;startY=event.clientY;startHeight=panel.getBoundingClientRect().height;
@@ -620,7 +622,7 @@ const settingsPanels=new Map();
 function openSettingsPanel(sectionId,title,subtitle){
  const section=document.getElementById(sectionId),card=section&&section.querySelector('.card');
  if(!card)return;
- showSheet(title,'',{panel:true,subtitle});
+ showSheet(title,'',{panel:true,subtitle,full:true});
  settingsPanels.set(sectionId,{card,parent:card.parentElement,next:card.nextElementSibling});
  card.classList.add('in-panel');
  $('sheet-content').appendChild(card);
@@ -641,7 +643,7 @@ function restoreSettingsPanels(){
 }
 function closeSheet(animate=true){
  const panel=$('sheet');if(!panel?.open)return;if(sheetClosing&&animate)return;if(panel.classList.contains('bill-receipt-screen'))animate=false;BillReportUI.closed();sheetClosing=true;panel.classList.add('sheet-closing');
- const finish=()=>{FluidMotion.stop(panel);panel.close();restoreSettingsPanels();RecordExperience.restoreSupplement();UiScroll.clear($('sheet-content'));$('sheet-content').textContent='';panel.classList.remove('capture-viewer','sheet-closing','native-picker-sheet','sheet-expanded','sheet-resizing');panel.style.height='';panel.style.maxHeight='';sheetClosing=false;if(panel._returnControl?.isConnected)panel._returnControl.focus({preventScroll:true})};
+ const finish=()=>{FluidMotion.stop(panel);panel.close();restoreSettingsPanels();RecordExperience.restoreSupplement();UiScroll.clear($('sheet-content'));$('sheet-content').textContent='';panel.classList.remove('capture-viewer','sheet-closing','native-picker-sheet','sheet-expanded','sheet-resizing','sheet-full');panel.style.height='';panel.style.maxHeight='';sheetClosing=false;if(panel._returnControl?.isConnected)panel._returnControl.focus({preventScroll:true})};
  if(animate)FluidMotion.run(panel,sheetAnchor,true,finish,null);else finish();
 }
 $('sheet').addEventListener('cancel',e=>{e.preventDefault();if(!BillReportUI.back())closeSheet()});
@@ -696,7 +698,7 @@ function deleteEntry(id,task=false){
 }
 $('delete-record').onclick=()=>requestDelete(draft?.recognitionTaskId||draft?.id,!!draft?.recognitionTaskId);
 function showDataTools(){
- showSheet('账单与备份',`<button class="sheet-row" id="import-bills"><span><b>导入账单</b><small>通用 CSV / 钱迹模板 / 咔皮记账 Excel · 预览后导入</small></span><span aria-hidden="true">›</span></button><button class="sheet-row" id="export-bills"><span><b>导出账单</b><small>CSV 表格 · 查看或迁移到其他记账应用</small></span><span aria-hidden="true">›</span></button><button class="sheet-row" id="export-backup"><span><b>完整备份</b><small>ZIP · 账单、截图、商户图标及账户</small></span><span aria-hidden="true">›</span></button><button class="sheet-row" id="restore-backup"><span><b>恢复备份</b><small>支持 ZIP 与旧版 JSON，保留已有编辑</small></span><span aria-hidden="true">›</span></button><button class="sheet-row" id="cloud-backup-entry"><span><b>云端备份</b><small>WebDAV / S3 兼容存储 · 手动备份与恢复</small></span><span aria-hidden="true">›</span></button>`,{panel:true,subtitle:'导入、导出、完整备份与云端备份'});
+ showSheet('账单与备份',`<button class="sheet-row" id="import-bills"><span><b>导入账单</b><small>通用 CSV / 钱迹模板 / 咔皮记账 Excel · 预览后导入</small></span><span aria-hidden="true">›</span></button><button class="sheet-row" id="export-bills"><span><b>导出账单</b><small>CSV 表格 · 查看或迁移到其他记账应用</small></span><span aria-hidden="true">›</span></button><button class="sheet-row" id="export-backup"><span><b>完整备份</b><small>ZIP · 账单、截图、商户图标及账户</small></span><span aria-hidden="true">›</span></button><button class="sheet-row" id="restore-backup"><span><b>恢复备份</b><small>支持 ZIP 与旧版 JSON，保留已有编辑</small></span><span aria-hidden="true">›</span></button><button class="sheet-row" id="cloud-backup-entry"><span><b>云端备份</b><small>WebDAV / S3 兼容存储 · 手动备份与恢复</small></span><span aria-hidden="true">›</span></button>`,{panel:true,subtitle:'导入、导出、完整备份与云端备份',full:true});
  $('import-bills').onclick=()=>{closeSheet();native?.importBills?.()};
  $('export-bills').onclick=()=>showBillExport();
  $('export-backup').onclick=()=>{closeSheet();native?.backup('export')};
@@ -960,7 +962,7 @@ function openCategoryManager(type='expense',fromManual=false){
       .sort((a,b)=>{const ia=stored.indexOf(a.name),ib=stored.indexOf(b.name);return (ia<0?1e9:ia)-(ib<0?1e9:ib)});
     const children=[...builtChildren,...customOnly.map(c=>[c.name,false])];
     return row(group.name,!group.custom,children.length>0)+(expanded.has(group.name)?`<div class="category-manager-children">${children.map(([name,built])=>row(categoryValue(group.name,name),built)).join('')}</div>`:'');
-   }).join('')+'</div>',{panel:true,subtitle:'支出与收入的两级分类，可封存、排序与自定义'});
+   }).join('')+'</div>',{panel:true,subtitle:'支出与收入的两级分类，可封存、排序与自定义',full:!fromManual});
   content.scrollTop=scroll;
   content.querySelectorAll('[data-category-type]').forEach(button=>button.onclick=()=>{
    if(type===button.dataset.categoryType)return;
