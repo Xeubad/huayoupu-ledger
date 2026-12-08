@@ -126,6 +126,19 @@ internal class PermissionSetupController(private val activity:MainActivity,
         } else if(enableAfter) activity.setupEnableChannel(ChannelSettings.Channel.OCR)
         app.changed();kind="done";message="";render()
     }
+    /** 掉线和被关掉是两件事：先让运行时自检一次，仍无连接才引导去系统页重新绑定。 */
+    private fun reconnect() {
+        net.ankio.ledger.capture.CaptureRuntime.refreshHealth()
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if(!active)return@postDelayed
+            if(net.ankio.ledger.capture.ScreenCaptureService.current!=null) { message="";render() }
+            else {
+                message="页面识别连接已断开，请在无障碍设置里关闭再打开「花有谱」"
+                activity.setupRequestPermission(ChannelSettings.Channel.OCR)
+                render()
+            }
+        },400)
+    }
     fun action(action:String) {
         if(!active)return
         app.executionLog.event("system","permission_guide",action,JSONObject().put("channel",channel!!.key).put("sheet",kind))
@@ -168,7 +181,8 @@ internal class PermissionSetupController(private val activity:MainActivity,
                 "shake"->when(val next=selectedStep()) {
                     null->{complete();return}
                     "accessibility"->message=guidance.permissionMessage
-                    "connection"->message="页面识别未连接，请重新开启"
+                    // 掉线和被关掉是两件事：先让运行时自检一次，确实没有连接才引导去系统页重新绑定。
+                    "connection"->reconnect()
                     else->{
                         val key=next
                         if(key=="battery" && !batteryExempt())message="电池优化仍未允许，请去系统设置补齐，或暂时跳过"

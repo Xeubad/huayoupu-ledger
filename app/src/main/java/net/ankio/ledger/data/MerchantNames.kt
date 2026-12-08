@@ -4,7 +4,11 @@ import java.text.Normalizer
 import java.util.Locale
 import java.security.MessageDigest
 
-/** Conservative exact-name sharing: keep branch names, punctuation and significant word spaces. */
+/**
+ * Conservative exact-name sharing: keep branch names, punctuation and significant word spaces.
+ * 只做全半角归一、空白折叠和大小写归一；不削尾部括号备注或「分店/门店」后缀，
+ * 因为「咖啡(东门店)」和「咖啡(西门店)」是不同商户，削掉会串图标、串知识库分类。
+ */
 object MerchantNames {
     private val whitespace = Regex("[\\s\\p{Z}]+")
     private val generic = setOf("", "未知", "其他", "未知商户", "未知商家", "未填写商户", "未填写商家",

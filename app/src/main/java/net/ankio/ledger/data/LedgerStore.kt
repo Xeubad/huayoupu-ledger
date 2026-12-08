@@ -51,6 +51,13 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     override fun onOpen(db:SQLiteDatabase) {
         super.onOpen(db)
         if(db.isReadOnly)return
+        // 一次性回填：从已入账账单聚合商户档案。标记表保证只跑一次，中途失败下次启动重试。
+        db.execSQL("CREATE TABLE IF NOT EXISTS kb_backfill (id INTEGER PRIMARY KEY CHECK(id=1), done_at INTEGER NOT NULL)")
+        val backfilled=db.rawQuery("SELECT 1 FROM kb_backfill WHERE id=1",null).use { it.moveToFirst() }
+        if(!backfilled) {
+            MerchantProfiles.backfillFromRecords(db)
+            db.execSQL("INSERT OR REPLACE INTO kb_backfill(id,done_at) VALUES(1,?)",arrayOf(System.currentTimeMillis()))
+        }
         // Migrate one durable reference before clearing each legacy BLOB; safe to resume after a crash.
         var migratedBytes=0L
         db.rawQuery("SELECT i.record_id,length(i.image),r.received_at FROM capture_images i JOIN records r ON i.record_id=r.id WHERE i.image IS NOT NULL",null).use { c ->
@@ -496,6 +503,10 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
                 if(promoted)check(db.update("records",values(original),"id=?",arrayOf(original.id.toString()))==1)
                 if(promoted)AccountPostings.synchronize(db,original.id,assignDefault=true)
                 if(promoted)linkMerchantIcon(db,original.id,original.bill.merchant,merchantIcon)
+                // 草稿转正也是一种自动入账，低权重记下商户分类。
+                if(promoted)original.bill.direction?.let { direction ->
+                    MerchantProfiles.learn(db,original.bill.merchant,direction,original.bill.category)
+                }
                 persistIdentities(db,original.id,(original.identities+incomingIdentities).distinct())
                 val supplemented = bill.reliable && appendPaymentScreenshot(db, original, capture, screenshot)
                 db.setTransactionSuccessful()
@@ -550,6 +561,10 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             }
             insertHistory(db, id, RecordCaptureHistory(1,capture.receivedAt,"payment",bill.amountCents,0,capture.text,screenshot != null))
             linkMerchantIcon(db, id, bill.merchant, merchantIcon)
+            // 自动入账也喂商户档案：只写低权重 auto，兜底分类和用户档案由 learn() 自行跳过。
+            if (state == RecordState.POSTED) classified.direction?.let { direction ->
+                MerchantProfiles.learn(db, classified.merchant, direction, classified.category)
+            }
             db.setTransactionSuccessful()
             return IngestResult.Saved(requireNotNull(get(id)))
         } finally { db.endTransaction() }
@@ -1445,9 +1460,11 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         val direction = record.bill.direction ?: return
         val db = writableDatabase
         val existing = MerchantProfiles.get(db, key, direction)
+        // 用户主动改分类是权威信号：升级为 user 档案，之后 learn() 不会再覆盖它。
         MerchantProfiles.upsert(db, (existing ?: MerchantProfile(key, direction, record.bill.merchant, category))
             .copy(merchantName = record.bill.merchant.ifBlank { existing?.merchantName.orEmpty() },
-                category = category, updatedAt = System.currentTimeMillis()))
+                category = category, source = MerchantProfiles.SOURCE_USER,
+                updatedAt = System.currentTimeMillis()))
     }
 
     fun customCategories(): List<CustomCategory> = readableDatabase.query("custom_categories", null,

@@ -13,9 +13,12 @@ object CategoryResolver {
     const val LOCAL = "local"
     const val FALLBACK = "fallback"
 
-    /** 历史统计至少 2 笔、且最高频分类占比 ≥60% 才采用，避免偶尔一次把后续都带偏。 */
-    private const val HISTORY_MIN_SAMPLES = 2
+    /** 历史统计至少 1 笔、且最高频分类占比 ≥60% 才采用；最近一笔即可代表当前习惯。 */
+    private const val HISTORY_MIN_SAMPLES = 1
     private const val HISTORY_MIN_SHARE = 0.6
+
+    /** 兜底分类不写进商户档案，否则「其他支出」会永久挡住 AI 和本地规则。 */
+    fun isFallback(category: String): Boolean = category in setOf("", "其他", "其他支出", "其他收益")
 
     data class Decision(val category: String, val source: String)
 
