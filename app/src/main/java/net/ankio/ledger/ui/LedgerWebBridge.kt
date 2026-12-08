@@ -368,16 +368,30 @@ class LedgerWebBridge(private val activity: MainActivity) {
         val categoryIconChoices = JSONArray(CategoryIcons.choices.values.map {
             JSONObject().put("id", it.id).put("label", it.label)
         })
-        // 分类树只由 Kotlin 维护一份；封存状态单独下发，由前端在选择器与管理页里各自过滤。
+        // 分类树只由 Kotlin 维护一份，且始终是全量：内置一级与自定义一级都在这里，
+        // 自定义项带 custom=true，前端据此区分「可编辑/可删除」。顺序取 saveOrder，
+        // 未出现在 saveOrder 里的（含被封存、不参与换位的）按内置顺序、再按自定义顺序排在后面。
+        // 封存状态单独下发，由前端在选择器与管理页里各自过滤。
         val categoryTree = JSONObject()
         Direction.entries.forEach { direction ->
-            categoryTree.put(if (direction == Direction.EXPENSE) "expense" else "income", JSONArray().apply {
-                CategoryCatalog.ordered(CategoryCatalog.groups(direction), app.store.categoryOrder(direction)).forEach { group ->
-                    val stored = app.store.childOrder(direction, group.name)
-                    put(JSONObject().put("name", group.name).put("icon", group.icon)
-                        .put("children", JSONArray(CategoryCatalog.orderedChildren(group.children, stored)))
-                        .put("childOrder", JSONArray(stored)))
+            val nodes = LinkedHashMap<String, JSONObject>()
+            CategoryCatalog.groups(direction).forEach { group ->
+                val stored = app.store.childOrder(direction, group.name)
+                nodes[group.name] = JSONObject().put("name", group.name).put("icon", group.icon)
+                    .put("children", JSONArray(CategoryCatalog.orderedChildren(group.children, stored)))
+                    .put("childOrder", JSONArray(stored))
+            }
+            categories.filter { it.direction == direction && it.parent == null }.forEach { custom ->
+                if (custom.name !in nodes) {
+                    nodes[custom.name] = JSONObject().put("name", custom.name).put("icon", "tag")
+                        .put("children", JSONArray()).put("childOrder", JSONArray()).put("custom", true)
                 }
+            }
+            val order = app.store.categoryOrder(direction)
+            categoryTree.put(if (direction == Direction.EXPENSE) "expense" else "income", JSONArray().apply {
+                val emitted = HashSet<String>()
+                order.forEach { name -> nodes[name]?.let { if (emitted.add(name)) put(it) } }
+                nodes.forEach { (name, node) -> if (emitted.add(name)) put(node) }
             })
         }
         val applications=JSONArray()
