@@ -351,6 +351,8 @@ open class ScreenCaptureService:AccessibilityService() {
         captureServiceStopped();knownWindows.clear()
         ledger.captureHealth.suspendForMissingPermission()
         CaptureRuntime.detach(this)
+        // 无障碍已解绑，保活服务失去意义，立即撤掉常驻通知。
+        CaptureKeepAliveService.stop(this)
         if(current===this)current=null
         ledger.changed()
     }

@@ -7,6 +7,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 应用内更新：下载后交给系统安装器，需要这个权限才能拉起安装界面。 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 识别启用期间用特殊用途前台服务抬高进程优先级，降低无障碍被系统回收后解绑的概率。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <queries>
         <package android:name="com.tencent.mm" />
         <package android:name="com.eg.android.AlipayGphone" />
@@ -39,6 +42,12 @@
             android:label="花有谱 · 页面识别" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/accessibility_service" />
+        </service>
+        <!-- targetSdk 34+ 使用 specialUse 必须声明子类型，否则 startForeground 抛 MissingForegroundServiceTypeException。 -->
+        <service android:name=".capture.CaptureKeepAliveService" android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="page recognition keep-alive" />
         </service>
         <!-- 更新包交给系统安装器前：把 cache/updates 下的 APK 临时授权出去。
              缺这个声明时 FileProvider.getUriForFile 会直接抛异常，界面只看到「无法打开系统安装器」。 -->

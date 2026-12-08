@@ -1,0 +1,84 @@
+# 无障碍保活与商户知识库：后续待办与检查项（2026-12-08）
+
+对照分支：`fix/auto-kb-accessibility`（基线 `cb0545c`）。
+本轮只做「不易被关 + 关掉能知道 + 一键引导」，不做越权自启。下面列出不需要再查的结论、未完成项和回归检查。
+
+## A. 已确认结论（不用再查）
+
+| 项 | 结论 | 证据 |
+|---|---|---|
+| 划掉最近任务后自动恢复 | 不可能 | 真机 9da52bb4：force-stop 后 `stopped=true`、进程消失、`enabled_accessibility_services=null`；广播 / 服务 / 闹钟均不派发 |
+| 应用自行重开无障碍 | 越权 | 写 `Settings.Secure.enabled_accessibility_services` 需要 `WRITE_SECURE_SETTINGS`（`signature\|privileged`） |
+| 用无障碍服务点自己的开关 | 逻辑不成立 | 服务被关掉的那一刻它自己就不存在 |
+| Home 退出 / 关屏待机 | 前台服务可保 | 真机 90s / 120s 后仍连接 |
+
+## B. 无障碍待办（按优先级）
+
+状态：全部 `not_started`。
+
+### B1 断开通知（P0）
+
+- 问题：`app/src/main/java/net/ankio/ledger/capture/ScreenCaptureService.kt` 的 `onUnbind` 只做 `releaseConnection()`，断开静默；而 `CaptureHealth.blocked()` 的用户可见反馈依赖 `showReadinessFeedback()`（要求 `current != null`），进程外发不出任何东西。
+- 要做：`onUnbind` 中当 `channels.captureEnabled() && captureHealth.permissionDefinitelyMissing()` 成立时发通知「页面识别已关闭，点此恢复」，点击直达 `Settings.ACTION_ACCESSIBILITY_SETTINGS`（入口复用 `MainActivity.kt` 现有跳转）。
+- 检查：
+  1. 手动关掉无障碍开关 → 期望 5 秒内出现通知；点击进入无障碍页；重开后通知消失。
+  2. `captureEnabled=false` 时关掉无障碍 → 期望**不**通知。
+  3. 正常 Home 退出 → 期望**不**通知（连接还在）。
+
+### B2 开机 / 覆盖安装后自检（P0）
+
+- 问题：仓库内没有任何 `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED` 接收器，重启后识别静默失效。
+- 要做：新增接收器 + `RECEIVE_BOOT_COMPLETED`（normal 权限），启动自检 `permissionDefinitelyMissing()`，命中则发 B1 同一条通知。
+- 检查：
+  1. `adb reboot`，开机后不打开应用 → 期望出现通知。
+  2. `adb shell am force-stop net.ankio.ledger` 后 `adb reboot` → 期望**没有**通知（force-stop 后系统不派发，属已知限制，不是 bug）。
+  3. `adb install -r` 覆盖安装 → 期望自检执行。
+
+### B3 开启识别时必走白名单引导（P0）
+
+- 现状：电池豁免（`BackgroundBatteryPolicy.request()`）、MIUI 自启动、最近任务加锁都已在 `PermissionSetupController` 里，但只是设置页的可选步骤。
+- 要做：首次开启 OCR 时按顺序走一遍，允许跳过但记录 `_skipped`；不阻塞识别本身。
+- 检查：清应用数据 → 开启识别 → 期望依次出现 电池豁免（系统弹窗）/ 自启动 / 加锁 三步；跳过任一步后在 `capture_health` 里能看到 `_skipped` 标记。
+
+### B4 文案与验收口径（待主人拍板）
+
+「划掉最近任务需手动重开」是否写进引导文案和验收标准。不写清楚，用户会把 force-stop 当 bug 报。
+
+### B5 通知渠道（待主人拍板）
+
+复用 `capture_keepalive`（`IMPORTANCE_LOW`，静默）还是新建 `IMPORTANCE_DEFAULT` 渠道。B1 / B2 的提醒要被看见才能起作用，建议新建。
+
+## C. 商户知识库改动 → 回归检查
+
+本轮改动：`MerchantProfiles.learn()` 自动写低权重 `auto` 档案、`backfillFromRecords()` 一次性回填、`RECENT_LIMIT` 5→20、`HISTORY_MIN_SAMPLES` 2→1、`MerchantNames` 归并尾部备注与门店后缀、用户改分类升级为 `SOURCE_USER`。
+
+### C1 回填只跑一次
+
+- 检查：安装后第一次启动，`adb shell run-as net.ankio.ledger sqlite3 databases/ledger.db "select * from kb_backfill"` 应有 1 行；再次启动仍是 1 行，`merchant_profiles` 行数不翻倍。
+- 注意：`run-as` 只对 debuggable 包有效；release 包改用应用内诊断导出核对。
+
+### C2 用户档案不被自动学习覆盖
+
+- 检查：手动把某商户分类改为「交通」→ 再自动记一笔该商户 → 期望仍是「交通」，`source=user`。
+
+### C3 兜底分类不入库
+
+- 检查：自动入账分类为「其他支出」→ `merchant_profiles` 中无该记录。
+
+### C4 提示词体积
+
+- `RECENT_LIMIT=20` 意味着提示词最多 40 条档案（收 / 支各 20）。检查：抓一次识别请求，确认档案段体积未失控；超预算就回收 limit。
+
+### C5 单笔历史即采纳的风险
+
+- `HISTORY_MIN_SAMPLES=1`：商户只有 1 笔历史就会压过 AI。检查：连续 3 天各记一笔同商户，人工改其中 1 笔的分类，观察第 4 天是否仍按旧分类。误判率高就回到 2，或改成「占比 + 最近性」双条件。
+
+### C6 知识库实际命中率（对应 #79）
+
+- 检查：一周内识别日志里 `source` 分布（history / ai / local / fallback）对比改动前的比例，确认商户知识库真的被触发。
+
+## D. 不要做
+
+- 双进程互拉 / 高频 JobScheduler / 1px Activity：force-stop 下全部无效，耗电且可能被 MIUI 判为异常应用。
+- 任何「AI 自动点开关」方案：不改变权限模型，AI 只能改善「何时提示、怎么提示」。
+- 在 `classifyOnly()` 隔离完成前开启 `allowsAutomaticCategory`（`OcrClient.merge()` 目前仍允许模型改写金额等财务字段）。

@@ -7,6 +7,7 @@ import net.ankio.ledger.core.Direction
 import net.ankio.ledger.core.ParsedBill
 import net.ankio.ledger.data.CategoryCatalog
 import net.ankio.ledger.data.CategoryResolver
+import net.ankio.ledger.data.MerchantProfiles
 
 /** 提示词里的一条商户档案，只含商户名和分类，不含备注等私密内容。 */
 data class CategoryHint(val merchant: String, val category: String)
@@ -117,11 +118,11 @@ class OcrClient(
         bill?.let { categoryMemory.suggest(merchant, it.direction ?: Direction.EXPENSE) }
             ?: CategoryMemory.Suggestion(null, emptyMap(), emptyList())
 
-    /** 方向未知时合并收支两套档案去重，最多 5 条。 */
+    /** 方向未知时合并收支两套档案去重；条数与档案提示词保持同一个上限，避免白白截断。 */
     private fun allProfiles(): List<CategoryHint> =
         (categoryMemory.suggest("", Direction.EXPENSE).profiles +
             categoryMemory.suggest("", Direction.INCOME).profiles)
-            .distinctBy { it.merchant }.take(5)
+            .distinctBy { it.merchant }.take(MerchantProfiles.RECENT_LIMIT)
 
     /** 商户记忆或历史统计已能给出结论时，自动路径不再调用模型。 */
     private fun categoryDecision(bill: ParsedBill?, aiSuggestion: String?, modelMerchant: String? = null): CategoryResolver.Decision? {

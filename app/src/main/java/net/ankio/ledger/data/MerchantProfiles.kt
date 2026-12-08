@@ -18,12 +18,13 @@ data class MerchantProfile(
 
 /**
  * 商户知识库：分类、标签、备注等按商户归档，供识别决策和提示词参考。
- * 只在用户修改分类或确认入账时写入，同一商户按最近一次覆盖。
+ * 用户改分类或确认入账时写 user 档案；自动入账补写 auto 档案作为低权重先验，不覆盖用户档案。
  */
 object MerchantProfiles {
     const val TABLE = "merchant_profiles"
     const val SOURCE_USER = "user"
-    const val RECENT_LIMIT = 5
+    const val SOURCE_AUTO = "auto"
+    const val RECENT_LIMIT = 20
 
     fun create(db: SQLiteDatabase) {
         db.execSQL(
@@ -85,6 +86,75 @@ object MerchantProfiles {
         )
     }
 
+    /**
+     * 自动入账学到的分类：只写低权重 auto 档案，已有用户档案绝不覆盖。
+     * 兜底分类不写入，避免「其他支出」把后续识别固定住。
+     */
+    fun learn(
+        db: SQLiteDatabase,
+        merchant: String,
+        direction: Direction,
+        category: String,
+        now: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val name = merchant.trim()
+        if (name.isEmpty() || CategoryResolver.isFallback(category)) return false
+        val key = MerchantNames.key(name) ?: return false
+        val existing = get(db, key, direction)
+        if (existing?.source == SOURCE_USER) return false
+        upsert(
+            db,
+            MerchantProfile(
+                merchantKey = key,
+                direction = direction,
+                merchantName = existing?.merchantName?.ifBlank { name } ?: name,
+                category = category,
+                tags = existing?.tags.orEmpty(),
+                note = existing?.note.orEmpty(),
+                source = SOURCE_AUTO,
+                updatedAt = now,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * 一次性回填：从已入账账单聚合出缺失的 auto 档案；已有档案一律不动。
+     * 每个商户按出现次数最高的分类取一条，兜底分类跳过。
+     */
+    fun backfillFromRecords(db: SQLiteDatabase): Int {
+        val rows = db.rawQuery(
+            """SELECT merchant, direction, category, COUNT(*) AS n FROM records
+               WHERE state = 'POSTED' AND merchant <> '' AND category <> ''
+               GROUP BY merchant, direction, category
+               ORDER BY merchant, direction, n DESC""",
+            null,
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(Triple(cursor.getString(0), cursor.getString(1), cursor.getString(2)))
+            }
+        }
+        var added = 0
+        db.beginTransaction()
+        try {
+            val seen = mutableSetOf<String>()
+            rows.forEach { (merchant, rawDirection, category) ->
+                val direction = Direction.entries.firstOrNull { it.name == rawDirection } ?: return@forEach
+                val key = MerchantNames.key(merchant) ?: return@forEach
+                // 同一商户第一行即最高频分类；命中过就跳过后续分类。
+                if (!seen.add(key + "/" + direction.name)) return@forEach
+                if (CategoryResolver.isFallback(category)) return@forEach
+                if (get(db, key, direction) != null) return@forEach
+                upsert(db, MerchantProfile(key, direction, merchant, category, source = SOURCE_AUTO))
+                added++
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return added
+    }
+
     /** 恢复备份时写入：本地已有的商户保持原样，只补缺失的，避免旧备份覆盖新习惯。 */
     fun mergeMissing(db: SQLiteDatabase, profiles: List<MerchantProfile>): Int {
         var added = 0
@@ -102,11 +172,11 @@ object MerchantProfiles {
         return added
     }
 
-    /** 最近更新的档案，供识别时注入提示词；当前商户由调用方另外查找。 */
+    /** 最近更新的档案，供识别时注入提示词；用户确认过的档案优先于自动学习，当前商户由调用方另外查找。 */
     fun recent(db: SQLiteDatabase, direction: Direction, limit: Int = RECENT_LIMIT): List<MerchantProfile> =
         db.rawQuery(
             "SELECT merchant_key, merchant_name, category, tags, note, source, updated_at FROM $TABLE " +
-                "WHERE direction = ? ORDER BY updated_at DESC LIMIT ?",
+                "WHERE direction = ? ORDER BY (source = '" + SOURCE_USER + "') DESC, updated_at DESC LIMIT ?",
             arrayOf(direction.name, limit.toString()),
         ).use { cursor ->
             buildList {
