@@ -390,7 +390,8 @@ class StatisticsPeriodUiTest {
                 document.querySelector('#stats-pick-apply').click();
                 document.querySelector('#stats-period [data-period=custom]').click();
             """.trimIndent())
-            assertEquals("2009-03-01 至 2009-03-31", ui.text("document.querySelector('#stats-month').textContent"))
+            // 工具栏 #stats-month 用短标签；完整区间在 #stats-range 的 aria-label/title。
+            assertEquals("03-01–03-31", ui.text("document.querySelector('#stats-month').textContent"))
             ui.run("""
                 document.querySelector('#stats-range').click();
                 document.querySelector('#stats-pick-from').value='2009-07-10';
@@ -407,9 +408,9 @@ class StatisticsPeriodUiTest {
             assertEquals("custom", ui.text("document.querySelector('#stats-period .active').dataset.period"))
             assertEquals("income", ui.text("document.querySelector('#stats-type .active').dataset.type"))
             assertEquals("balance", ui.text("document.querySelector('#stats-trend [aria-pressed=true]').dataset.trendType"))
-            assertEquals("2009-07-10 至 2009-07-20", ui.text("document.querySelector('#stats-month').textContent"))
+            assertEquals("07-10–07-20", ui.text("document.querySelector('#stats-month').textContent"))
             ui.run("document.querySelector('#stats-period [data-period=month]').click()")
-            assertEquals("2009-03-01 至 2009-03-31", ui.text("document.querySelector('#stats-month').textContent"))
+            assertEquals("2009年3月", ui.text("document.querySelector('#stats-month').textContent"))
         }
     }
 

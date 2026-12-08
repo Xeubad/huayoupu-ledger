@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import android.app.UiAutomation
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.SystemClock
 import android.view.WindowManager
 import android.provider.Settings
@@ -37,6 +38,9 @@ class PermissionTrimTest {
         }
         automation.adoptShellPermissionIdentity("android.permission.WRITE_SECURE_SETTINGS")
         try {
+            // Android 13+ 默认拒绝 POST_NOTIFICATIONS，前台服务通知不进通知栏；常驻通知断言需要先授权。
+            if(Build.VERSION.SDK_INT>=33)
+                automation.executeShellCommand("pm grant ${app.packageName} android.permission.POST_NOTIFICATIONS").use { java.io.FileInputStream(it.fileDescriptor).readBytes() }
             Settings.Secure.putString(resolver,"enabled_accessibility_services",captureServiceComponent(app).flattenToString())
             Settings.Secure.putInt(resolver,"accessibility_enabled",1)
             waitFor { ScreenCaptureService.current!=null && app.channels.permitted(ChannelSettings.Channel.OCR) }
@@ -59,15 +63,21 @@ class PermissionTrimTest {
                 automation.performGlobalAction(1)
                 val requested=app.packageManager.getPackageInfo(app.packageName,PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty().toSet()
                 assertFalse("Recognition does not need an overlay",requested.contains("android.permission.SYSTEM_ALERT_WINDOW"))
-                // Native live results optionally use notifications; sensor listening
-                // itself still runs without a foreground service or notification.
-                assertFalse("No separate foreground service is needed",requested.contains("android.permission.FOREGROUND_SERVICE"))
-                assertFalse(requested.contains("android.permission.FOREGROUND_SERVICE_SPECIAL_USE"))
-                assertTrue("Recognition must not post notifications",app.getSystemService(NotificationManager::class.java).activeNotifications.isEmpty())
+                // 路线 A：截图保活依赖前台服务，两条 FGS 权限必须声明；识别仍不需要悬浮窗。
+                assertTrue("Screenshot keep-alive requires FOREGROUND_SERVICE",requested.contains("android.permission.FOREGROUND_SERVICE"))
+                assertTrue("Keep-alive uses a specialUse foreground service",requested.contains("android.permission.FOREGROUND_SERVICE_SPECIAL_USE"))
+                val notifications=app.getSystemService(NotificationManager::class.java)
+                val notifyUntil=SystemClock.elapsedRealtime()+7000
+                while(notifications.activeNotifications.none { it.id==4702 } && SystemClock.elapsedRealtime()<notifyUntil)SystemClock.sleep(80)
+                assertTrue("Keep-alive notification 4702 must be posted while recognition is enabled: ${notifications.activeNotifications.map { it.id }}",
+                    notifications.activeNotifications.any { it.id==4702 })
+                assertTrue("Only the id=4702 keep-alive notification may remain: ${notifications.activeNotifications.map { it.id }}",
+                    notifications.activeNotifications.all { it.id==4702 })
                 scenario.onActivity { it.permissionSetup.startAutomatic("com.tencent.mm") }
                 web.await("document.querySelector('#setup-title')?.textContent==='设置已就绪'")
                 val summary=web.text("document.querySelector('#detailContent').textContent")
-                assertFalse(summary.contains("通知"));assertFalse(summary.contains("胶囊"));assertFalse(summary.contains("屏幕提示"))
+                assertTrue("Summary must disclose the persistent notification: $summary",summary.contains("通知"))
+                assertFalse(summary.contains("胶囊"));assertFalse(summary.contains("屏幕提示"))
                 web.run("LedgerNative.setupAction('close')")
                 automation.performGlobalAction(2);SystemClock.sleep(1800)
                 val sensor=app.shakeRuntime.snapshot()
@@ -85,7 +95,9 @@ class PermissionTrimTest {
                 SystemClock.sleep(700);screenshot("permission-popup.png")
                 service.cancelRecognition()
                 automation.executeShellCommand("appops set ${app.packageName} SYSTEM_ALERT_WINDOW default").close()
-                assertTrue(app.getSystemService(NotificationManager::class.java).activeNotifications.isEmpty())
+                val remaining=app.getSystemService(NotificationManager::class.java).activeNotifications.map { it.id }
+                assertFalse("Recognition progress must clear its own notification: $remaining",remaining.any { it==4700 || it==4701 })
+                assertTrue("Keep-alive notification stays while recognition is enabled: $remaining",remaining.all { it==4702 })
             }
         } finally {
             app.channels.set(ChannelSettings.Channel.OCR,false);app.channels.setAutomaticEnabled(false)

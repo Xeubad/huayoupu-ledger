@@ -68,7 +68,7 @@ class ReferenceV2UiTest {
                     document.querySelector('#stats-pick-date').value='2017-07-15';
                     document.querySelector('#stats-pick-apply').click();
                 """.trimIndent())
-                web.await("document.querySelector('#stats').classList.contains('mobile-active') && document.querySelector('#stats-month').textContent==='2017-07-01 至 2017-07-31'")
+                web.await("document.querySelector('#stats').classList.contains('mobile-active') && document.querySelector('#stats-month').textContent==='2017年7月'")
                 web.run("document.querySelector('#stats-type [data-type=expense]').click()")
                 // 环图随屏宽缩放，检查内孔与圆环的比例，而不是固定像素大小。
                 web.await("(()=>{const donut=document.querySelector('#donut').getBoundingClientRect(),center=document.querySelector('.donut-center').getBoundingClientRect(),hole=getComputedStyle(document.querySelector('#donut'),':before');return donut.width>0 && Math.abs(donut.width-donut.height)<1 && Math.abs(center.width-donut.width)<1 && Math.abs(center.height-donut.height)<1 && Math.abs(parseFloat(hole.width)-donut.width*.625)<1 && Math.abs(parseFloat(hole.height)-donut.height*.625)<1})()")
@@ -92,7 +92,7 @@ class ReferenceV2UiTest {
                     document.querySelector('#stats-pick-date').value='2017-07-15';
                     document.querySelector('#stats-pick-apply').click();
                 """.trimIndent())
-                web.await("document.querySelector('#stats').classList.contains('mobile-active') && document.querySelector('#stats-month').textContent==='2017-07-01 至 2017-07-31'")
+                web.await("document.querySelector('#stats').classList.contains('mobile-active') && document.querySelector('#stats-month').textContent==='2017年7月'")
             }
         } finally { created.forEach { app.store.delete(it.id) }; app.changed() }
     }

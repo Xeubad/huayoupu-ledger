@@ -90,7 +90,7 @@ class LedgerInteractionTest {
                     document.querySelector('#stats-pick-apply').click();
                     document.querySelector('#stats-type [data-type=expense]').click();
                 """.trimIndent())
-                web.await("document.querySelector('#stats-month').textContent==='2009-02-01 至 2009-02-28'")
+                web.await("document.querySelector('#stats-month').textContent==='2009年2月'")
                 // 确认分类排行使用新统计页的实际日期范围和收支控件。
                 web.run("Array.from(document.querySelectorAll('#ranking .ranking-row')).find(e=>e.textContent.includes('餐饮')).click()")
                 web.await("document.querySelector('#sheet').open")
