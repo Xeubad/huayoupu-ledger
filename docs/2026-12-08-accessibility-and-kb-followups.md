@@ -50,7 +50,9 @@
 
 ## C. 商户知识库改动 → 回归检查
 
-本轮改动：`MerchantProfiles.learn()` 自动写低权重 `auto` 档案、`backfillFromRecords()` 一次性回填、`RECENT_LIMIT` 5→20、`HISTORY_MIN_SAMPLES` 2→1、`MerchantNames` 归并尾部备注与门店后缀、用户改分类升级为 `SOURCE_USER`。
+本轮改动：`MerchantProfiles.learn()` 自动写低权重 `auto` 档案、`backfillFromRecords()` 一次性回填、`RECENT_LIMIT` 5→20、`HISTORY_MIN_SAMPLES` 2→1、用户改分类升级为 `SOURCE_USER`。
+
+> 2026-12-08 订正：`MerchantNames` 不再削尾部备注 / 门店后缀。削除会把「咖啡(东门店)」和「咖啡(西门店)」归成同一 key，串图标、串知识库分类（`MerchantIconTest` 回归即因此）。现有算法回到 0.5.114 已发布行为，只做 NFKC + 空白折叠 + 小写，`merchant_profiles` / `merchant_icons` 无需迁移。
 
 ### C1 回填只跑一次
 
@@ -82,3 +84,21 @@
 - 双进程互拉 / 高频 JobScheduler / 1px Activity：force-stop 下全部无效，耗电且可能被 MIUI 判为异常应用。
 - 任何「AI 自动点开关」方案：不改变权限模型，AI 只能改善「何时提示、怎么提示」。
 - 在 `classifyOnly()` 隔离完成前开启 `allowsAutomaticCategory`（`OcrClient.merge()` 目前仍允许模型改写金额等财务字段）。
+
+## E. `PermissionTrimTest` 与前台保活的冲突（待主人拍板，2026-12-08）
+
+`PermissionTrimTest` 与 `MerchantIconTest` 都在 CI 的仪器测试白名单里（`.github/workflows/android.yml:106`），其余 22 个在模拟器全量跑里失败的类不在白名单内——所以本机全量 `connectedDebugAndroidTest` 的 62 个失败不属于 CI 门禁，修复只需盯白名单内的类。`PermissionTrimTest.recognitionNeedsNoForegroundServiceOrOverlayPermission` 在模拟器复跑仍红（`AssertionError: No separate foreground service is needed`，`PermissionTrimTest.kt:64`）。PR5 引入 `CaptureKeepAliveService`（`FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_SPECIAL_USE` + 常驻通知 4702），与断言「识别不需要前台服务、不发通知」直接冲突；本节同时与 A 表「Home 退出 / 关屏待机 → 前台服务可保」的产品结论冲突。这是产品取舍，测试断言没有改。
+
+### 路线 A：保留前台保活，改断言 + 写清权限承诺
+
+- 改动：`PermissionTrimTest` 改为断言「只申请 FGS + SPECIAL_USE，不申请 `SYSTEM_ALERT_WINDOW`、不新增悬浮窗权限」；把通知断言收窄为「除常驻的保活通知外无其他通知」；在设置页/隐私说明里明确「开启页面识别时会有一个常驻通知，用来在离开应用后继续识别」。
+- 收益：保留真机验证过的保活效果（Home 退出 90s/120s 后仍连接），不动已上线行为。
+- 成本：用户可见一条常驻通知；`PermissionTrimTest` 的原始意图（最小权限）被削弱，需要补充文档让「新增权限」有据可依。
+- 风险：后续再有人加权限，没有断言兜底。
+
+### 路线 B：保留断言，保活不用前台服务实现
+
+- 改动：删除 `CaptureKeepAliveService`、manifest 里两条 FGS 权限与 service 声明、`CaptureRuntime.kt:64/:138` 与 `ScreenCaptureService.kt:355` 的调用；只靠无障碍绑定存活。
+- 收益：权限面最小，断言原样通过，无常驻通知。
+- 成本 / 风险：离开应用后进程被回收的概率显著上升（无障碍绑定本身不阻止低内存回收），识别会静默失效；需要在 B1/B2 的通知自检里补「连接还在但不采样」的检测，工作量比 A 大。
+- 不建议在未做真机长稳测试前直接选 B。
