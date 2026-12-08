@@ -103,17 +103,18 @@
 - 成本 / 风险：离开应用后进程被回收的概率显著上升（无障碍绑定本身不阻止低内存回收），识别会静默失效；需要在 B1/B2 的通知自检里补「连接还在但不采样」的检测，工作量比 A 大。
 - 不建议在未做真机长稳测试前直接选 B。
 
-### E.3 合并基线与 rebase 验证（2026-12-09 记录，未执行 rebase）
+### E.3 合并基线与 rebase 验证（2026-12-09 记录，rebase 已在本分支执行完毕）
 
 - d2（`task/2`）的改动基线是 `cb14a2c release: 0.5.114-xeu-V1.0.8`，不是 master 的 `22e1ea6`；两者属不同谱系（`cb0545c` 不是 `cb14a2c` 的祖先）。
 - 但两条谱系的文件树一致：`git diff --stat cb0545c cb14a2c` 输出为空，差异只在提交历史，不在内容。
 - `0f8e2ff fix(ui): 分类一级排序、管理页按钮外观、面板横杠自由拖动` 已在 `cb14a2c` 内（`git merge-base --is-ancestor 0f8e2ff cb14a2c` 为真），不是 master 独有改动。
 - `git diff --stat origin/master HEAD` 只有 `MerchantNames.kt` 与本文件两个条目，说明 rebase 到 `22e1ea6` 没有文件级冲突面。
 - 需要重放的是两条提交，不是一条：`git log --cherry-pick --right-only --oneline 22e1ea6...HEAD` → `a2975e3 docs: 记录合并基线…`、`3d96458 fix(merchant): 商户 key 不再削门店后缀…`。
-- 合入前待办（需授权；本分支不得自行 rebase 基分支）：
-  1. `git rebase 22e1ea6`；
-  2. 重跑 `MerchantIconTest`：`./gradlew :app:testDebugUnitTest :core:test :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=net.ankio.ledger.MerchantIconTest`；
-  3. 重跑 CI 白名单全量（`.github/workflows/android.yml:106` 的 class 列表，CI 侧 277 条）。`PermissionTrimTest` 在路线未定前必然红，按「预期红」计，只核对其他类没有新增失败。
+- 已执行（本分支 `task/2`，未 push / 未开 PR / 未合并）：
+  1. `git rebase 22e1ea6`：提示「跳过了先前已应用的提交 f18fd28」（商户修复已等价存在），无冲突，重放后 HEAD 链为 `4c2aad9` → `f1e791a` → `f6fa73f`；`git merge-base --is-ancestor 22e1ea6 HEAD` 为真，`git diff --stat origin/master HEAD` 只剩 `PaymentSettingsUiTest.kt`(2)、`MerchantNames.kt`(17)、本文件(58)。
+  2. `MerchantIconTest`：模拟器 `atd35`（`ANDROID_SERIAL=emulator-5554`）21 条全通过。
+  3. CI 白名单全量（`.github/workflows/android.yml:106`，44 类）：`Starting 277 tests`，结果 277 条 / 失败 1 / 跳过 3 / 通过 273。唯一失败是 `PermissionTrimTest.recognitionNeedsNoForegroundServiceOrOverlayPermission`（`AssertionError: No separate foreground service is needed`），即路线未定前的预期红；其余 43 类无新增失败（`PaymentSettingsUiTest` 不在白名单，单独跑的结果见 F 节）。
+- 结论：rebase 后基线无回归面，剩下的唯一红点就是 A / B 待拍板的 `PermissionTrimTest`。
 
 ### E.4 路线 A 的执行清单（等拍板，不预先执行）
 
@@ -138,3 +139,8 @@
 - 失败内容：该断言逐项锁定设置页 `.account-preferences` 的入口顺序，期望 `bill-report-entry,category-management-entry,backup,privacy-banner`，实际多了 PR5 新增的 `vision-ai-entry`、`merchant-profiles-entry`（`expected:<...ry-management-entry,[]backup,privacy-banne...> but was:<...ry-management-entry,[vision-ai-entry,merchant-profiles-entr...`）。
 - 处理：设置页 `app/src/main/assets/web/index.html` 的入口顺序是已上线的产品形态，测试是过期基线，已把期望更新为实际顺序 `bill-report-entry,category-management-entry,vision-ai-entry,merchant-profiles-entry,backup,privacy-banner`；断言的「逐项锁定、防止遗漏入口」意图未变，没有放宽成数量校验。
 - 该类不在 CI 仪器测试白名单（`.github/workflows/android.yml:106`）内，所以没被门禁拦住。
+
+白名单外另有两条稳定红，均已定位到「夹具 / 构建输入」而非产品回归，未在本轮修改：
+
+- `PaymentSettingsUiTest.paymentDefaultCategoriesCanBeSetAndClearedIndependently`（`PaymentSettingsUiTest.kt:52`，`expected:<居住> but was:<null>`，单独重跑必现，不是 flake）。根因：夹具用的 `居住` 已不是现行支出分类。`app/src/main/java/net/ankio/ledger/data/CategoryCatalog.kt:18` 起的支出树一级只有 `餐饮/购物/交通/住宿/日常/人情/娱乐/旅行/医疗/会员·通讯/其他支出`；`居住` 只在 `CategoryCatalog.kt:125` 作为旧值迁移别名存在（`"居住" to "住宿"`）。而 `app/src/main/assets/web/app.js:207` 的下拉只渲染现行分类，`select.value='居住'` 匹配不到任何 `<option>` 会被浏览器回落成空串，`onchange` 于是写入空值 → 读回 null。修法是夹具改成 `住宿`（断言意图「两个应用的默认分类可独立设置与清除」不变），属一行改动；本轮按「只做已授权的两项」停在文档记录，等指令再动。
+- `ThirdPartyNoticesTest.originalRuntimeNoticesArePackagedWithoutAlteration`（`ThirdPartyNoticesTest.kt:29`，`assertTrue(coordinates.any { it.startsWith("org.jetbrains.kotlin:kotlin-stdlib:") })`）。根因：本机构建走 `paddle-v6-tiny` 变体，`scripts/prepare-ledger-v6-assets.py` 会把 `licenses/inventory.json` 重写成新版清单（28 条，含 `PaddlePaddle:PaddleOCR:V6-Tiny`、`com.microsoft.onnxruntime`、`org.opencv`，**不含** `kotlin-stdlib`），而仓库里提交的 `app/src/main/assets/licenses/inventory.json` 是 22 条的 mlkit 版清单（含 `kotlin-stdlib:2.1.20`）。断言在 `BuildConfig.LOCAL_OCR_ENGINE == "paddle-v6-tiny"` 分支里仍无条件要求 `kotlin-stdlib`，与变体生成规则冲突。是否把该断言收窄到「按变体校验对应条目」需要先确认许可清单生成器是否真的要剔除 kotlin-stdlib，未擅自改。
