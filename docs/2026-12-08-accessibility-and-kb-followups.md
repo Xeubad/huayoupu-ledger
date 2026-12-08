@@ -115,7 +115,7 @@
 - 已执行（本分支 `task/2`，未 push / 未开 PR / 未合并）：
   1. `git rebase 22e1ea6`：提示「跳过了先前已应用的提交 f18fd28」（商户修复已等价存在），无冲突，重放后 HEAD 链为 `4c2aad9` → `f1e791a` → `f6fa73f`；`git merge-base --is-ancestor 22e1ea6 HEAD` 为真，`git diff --stat origin/master HEAD` 只剩 `PaymentSettingsUiTest.kt`(2)、`MerchantNames.kt`(17)、本文件(58)。
   2. `MerchantIconTest`：模拟器 `atd35`（`ANDROID_SERIAL=emulator-5554`）21 条全通过。
-  3. CI 白名单全量（`.github/workflows/android.yml:106`，44 类）：`Starting 277 tests`，结果 277 条 / 失败 1 / 跳过 3 / 通过 273。唯一失败是 `PermissionTrimTest.recognitionNeedsNoForegroundServiceOrOverlayPermission`（`AssertionError: No separate foreground service is needed`），即路线未定前的预期红；其余 43 类无新增失败（`PaymentSettingsUiTest` 不在白名单，单独跑的结果见 F 节）。
+  3. CI 白名单全量（`.github/workflows/android.yml:106`，45 类）：`Starting 277 tests`，结果 277 条 / 失败 1 / 跳过 3 / 通过 273。唯一失败是 `PermissionTrimTest.recognitionNeedsNoForegroundServiceOrOverlayPermission`（`AssertionError: No separate foreground service is needed`），即路线未定前的预期红；其余 44 类无新增失败（`PaymentSettingsUiTest` 不在白名单，单独跑的结果见 F 节）。类数以 `grep -o "class=net\.ankio\.ledger\.[^']*" .github/workflows/android.yml | sed 's/class=//' | tr ',' '\n' | sed '/^$/d' | wc -l` 现算为 45，45 个类在 `app/src/androidTest` 均有对应源文件。
 - 结论：rebase 后基线无回归面，剩下的唯一红点就是 A / B 待拍板的 `PermissionTrimTest`。
 
 ### E.4 路线 A 的执行清单（等拍板，不预先执行）
