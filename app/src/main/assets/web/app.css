@@ -323,6 +323,9 @@ input[inputmode="decimal"]:focus,.entry-number input:focus{outline:none;box-shad
 #sheet.panel-mode .sheet-copy{font-size:14px;color:#2f3a4c;line-height:1.85}
 #sheet.panel-mode.sheet-expanded{height:100dvh;max-height:100dvh;border-radius:0}
 #sheet.panel-mode.sheet-expanded .sheet-handle{margin-top:12px}
+/* 直达整屏的入口（「我的」六个功能页）：一次铺满，不出现横杠，也就没有拖回半屏的路径。 */
+#sheet.panel-mode.sheet-full{height:100dvh;max-height:100dvh;border-radius:0}
+#sheet.panel-mode.sheet-full .sheet-handle{display:none}
 
 /* 整屏页搬进面板后，卡片外壳（背景/阴影/内边距）去掉，只留里面的行，视觉与隐私页一致。 */
 #sheet-content .card.in-panel{background:transparent;box-shadow:none;border-radius:0;padding:0;margin:0}
