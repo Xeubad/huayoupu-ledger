@@ -102,3 +102,36 @@
 - 收益：权限面最小，断言原样通过，无常驻通知。
 - 成本 / 风险：离开应用后进程被回收的概率显著上升（无障碍绑定本身不阻止低内存回收），识别会静默失效；需要在 B1/B2 的通知自检里补「连接还在但不采样」的检测，工作量比 A 大。
 - 不建议在未做真机长稳测试前直接选 B。
+
+### E.3 合并基线与 rebase 验证（2026-12-09 记录，未执行 rebase）
+
+- d2（`task/2`）的改动基线是 `cb14a2c release: 0.5.114-xeu-V1.0.8`，不是 master 的 `22e1ea6`；两者属不同谱系（`cb0545c` 不是 `cb14a2c` 的祖先）。
+- 但两条谱系的文件树一致：`git diff --stat cb0545c cb14a2c` 输出为空，差异只在提交历史，不在内容。
+- `0f8e2ff fix(ui): 分类一级排序、管理页按钮外观、面板横杠自由拖动` 已在 `cb14a2c` 内（`git merge-base --is-ancestor 0f8e2ff cb14a2c` 为真），不是 master 独有改动。
+- `git diff --stat origin/master HEAD` 只有 `MerchantNames.kt` 与本文件两个条目，说明 rebase 到 `22e1ea6` 只需重放一次提交，没有文件级冲突面。
+- 合入前待办（需授权；本分支不得自行 rebase 基分支）：
+  1. `git rebase 22e1ea6`；
+  2. 重跑 `MerchantIconTest`：`./gradlew :app:testDebugUnitTest :core:test :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=net.ankio.ledger.MerchantIconTest`；
+  3. 重跑 CI 白名单全量（`.github/workflows/android.yml:106` 的 class 列表，CI 侧 277 条）。`PermissionTrimTest` 在路线未定前必然红，按「预期红」计，只核对其他类没有新增失败。
+
+### E.4 路线 A 的执行清单（等拍板，不预先执行）
+
+- `PermissionTrimTest`：`requested` 断言改为允许 `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_SPECIAL_USE`，仍禁止 `SYSTEM_ALERT_WINDOW` 与其他新增危险权限；通知断言收窄为「除 id=4702 的常驻保活通知外没有其他通知」，并保留 `activeNotifications` 数量校验。
+- 文案与披露：设置页页面识别开关旁注明常驻通知用途；第三方组件 / 权限披露页同步补 FGS 条目。
+- 注意：`ThirdPartyNoticesTest` 目前本身就是红的，且失败原因是披露列表落后于设置页（详见 F 节），改写披露前先定这份列表的口径。
+
+### E.5 路线 B 的对照实验方案（等拍板，不预先执行）
+
+前提：现有真机保活数据（90s / 120s 仍连接）全部是在 FGS 存在时测的，从未单独验证「只靠无障碍绑定能否扛住 Home 退出 + 关屏待机」。没有这组数据就选 B，等于用一个未验证的假设替换已上线能力。
+
+- 变量：只保留一个差异——是否启动 `CaptureKeepAliveService`，其余（无障碍开关、电池豁免、自启动、加锁）保持一致。
+- 观测：Home 退出后 1 / 5 / 30 分钟、关屏待机 5 / 30 分钟检查 `dumpsys activity services net.ankio.ledger`（进程是否还在）、`dumpsys accessibility`（连接是否还在）、以及识别日志是否有新采样；进程消失后不手动重开，直到复现一次。
+- 装置约束：模拟器无法复现 OEM 后台回收，必须真机；主人手机不能装 debug 包（签名冲突 + 卸载会丢账本）。可行路径只有两条，都要主人同意：用 CI 签名出的正式包走正常升级（回退需再发一版），或给 debug 变体加 `applicationIdSuffix ".dev"` 做侧载（独立包名与数据目录，不动现有账本，但仍是额外安装一个调试包）。
+- 结论口径：若 5 分钟内进程即被回收，B 不成立，直接选 A；若能扛过 30 分钟关屏，再补一轮 8 小时长稳。
+
+## F. CI 白名单外、但属于真实内容回归的失败（2026-12-09）
+
+本机全量 `:app:connectedDebugAndroidTest`（AVD `atd35`）619 条里 62 条失败，绝大多数是夹具缺失（缺微信 / 支付宝测试 Activity、缺 `vision-ai-input.jpg` / `share-input.jpg` 图片）。其中一条不是环境问题：
+
+- `ThirdPartyNoticesTest`：`ComparisonFailure`，期望列表缺 `vision-ai-entry`、`merchant-profiles-entry`（`expected:<...ry-management-entry,[]backup,privacy-banne...> but was:<...ry-management-entry,[vision-ai-entry,merchant-profiles-entr...`）。PR5 新增了设置页条目，披露列表没跟上。该类不在 CI 白名单里，所以没被门禁拦住。
+- 处理口径待定：是补齐披露列表，还是这些条目本不该出现在披露页。属于对外披露内容，需主人确认，不自行改断言。
