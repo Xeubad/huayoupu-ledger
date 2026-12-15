@@ -17,6 +17,8 @@ DIRECTORIES = {'app', 'core', 'gradle', 'scripts', 'tools', 'third_party', '.git
 ROOT_FILES = {'README.md', 'NOTICE.md', 'LICENSE', 'CONTRIBUTING.md', 'SECURITY.md',
               '.gitignore', '.gitattributes', 'build.gradle.kts', 'settings.gradle.kts',
               'gradle.properties', 'gradlew', 'gradlew.bat'}
+BUILD_LOGIC_FILES = {'buildSrc/build.gradle.kts', 'buildSrc/settings.gradle.kts',
+                     'buildSrc/src/main/kotlin/PrepareLedgerAssets.kt'}
 PRIVATE_PARTS = {'build', 'node_modules', '__pycache__', '.gradle', '.kotlin', '.tools', '.git'}
 PRIVATE_SUFFIXES = {'.log', '.pyc', '.apk', '.aab', '.jks', '.keystore', '.db', '.sqlite',
                     '.sqlite3', '.hprof', '.pem', '.p12', '.pfx'}
@@ -35,7 +37,7 @@ def publishable(name):
     path = PurePosixPath(name)
     if path.is_absolute() or '..' in path.parts or not path.parts:
         return False
-    if path.parts[0] not in DIRECTORIES and name not in ROOT_FILES:
+    if path.parts[0] not in DIRECTORIES and name not in ROOT_FILES and name not in BUILD_LOGIC_FILES:
         return False
     if PRIVATE_PARTS.intersection(path.parts) or path.suffix.lower() in PRIVATE_SUFFIXES:
         return False
@@ -55,7 +57,7 @@ def public_files():
     else:
         names = [p.relative_to(ROOT).as_posix() for directory in DIRECTORIES if (ROOT / directory).is_dir()
                  for p in (ROOT / directory).rglob('*') if p.is_file()]
-        names += [name for name in ROOT_FILES if (ROOT / name).is_file()]
+        names += [name for name in ROOT_FILES | BUILD_LOGIC_FILES if (ROOT / name).is_file()]
     files = []
     for name in sorted(set(names)):
         if not publishable(name):
@@ -77,7 +79,7 @@ def verify_lock(path, expected, size=None):
 
 def check(files):
     names = {name for name, _ in files}
-    required = ROOT_FILES | {'gradle/wrapper/gradle-wrapper.jar', 'gradle/wrapper/gradle-wrapper.properties',
+    required = ROOT_FILES | BUILD_LOGIC_FILES | {'gradle/wrapper/gradle-wrapper.jar', 'gradle/wrapper/gradle-wrapper.properties',
                             'app/src/main/AndroidManifest.xml', 'scripts/prepare-ledger-build.py',
                             'scripts/prepare-ledger-v6-assets.py', 'scripts/prepare-paddle-sdk.py',
                             'third_party/ocr-runtime/config/upstream-lock.json',
