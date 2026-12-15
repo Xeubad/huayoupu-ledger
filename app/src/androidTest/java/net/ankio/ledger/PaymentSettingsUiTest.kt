@@ -64,15 +64,25 @@ class PaymentSettingsUiTest {
         val beforeAlipay=app.channels.defaultCategory(PaymentApps.ALIPAY)
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                val web=WebUiProbe(scenario);web.ready();web.run("go('settings')")
-                web.run("""
-                    document.querySelectorAll('[data-payment-default-category]').forEach((select,i)=>{
-                        select.value=['居住','购物'][i];select.dispatchEvent(new Event('change'));
-                    })
-                """.trimIndent())
-                assertEquals("居住",app.channels.defaultCategory(PaymentApps.WECHAT))
+                val web=WebUiProbe(scenario)
+                web.ready()
+                web.run("go('settings')")
+
+                fun selectCategory(packageName: String, category: String) {
+                    val selector = """document.querySelector('[data-payment-default-category="$packageName"]')"""
+                    web.await("""$selector?.getClientRects().length > 0 && $selector.querySelector('option[value="$category"]')""")
+                    web.run("""
+                        const select = $selector;
+                        select.value = '$category';
+                        select.dispatchEvent(new Event('change', {bubbles: true}));
+                    """.trimIndent())
+                }
+
+                selectCategory(PaymentApps.WECHAT,"住宿")
+                selectCategory(PaymentApps.ALIPAY,"购物")
+                assertEquals("住宿",app.channels.defaultCategory(PaymentApps.WECHAT))
                 assertEquals("购物",app.channels.defaultCategory(PaymentApps.ALIPAY))
-                web.run("const select=document.querySelector('[data-payment-default-category]');select.value='';select.dispatchEvent(new Event('change'))")
+                selectCategory(PaymentApps.WECHAT,"")
                 assertNull(app.channels.defaultCategory(PaymentApps.WECHAT))
                 assertEquals("购物",app.channels.defaultCategory(PaymentApps.ALIPAY))
             }

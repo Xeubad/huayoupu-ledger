@@ -82,25 +82,17 @@ class LedgerInteractionTest {
             };app.changed()
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val web=WebUiProbe(scenario);web.ready()
-                web.run("""
-                    document.querySelector('#ledger [aria-label=统计]').click();
-                    document.querySelector('#stats-period [data-period=month]').click();
-                    document.querySelector('#stats-range').click();
-                    document.querySelector('#stats-pick-date').value='2009-02-05';
-                    document.querySelector('#stats-pick-apply').click();
-                    document.querySelector('#stats-type [data-type=expense]').click();
-                """.trimIndent())
-                web.await("document.querySelector('#stats-month').textContent==='2009年2月'")
-                // 确认分类排行使用新统计页的实际日期范围和收支控件。
-                web.run("Array.from(document.querySelectorAll('#ranking .ranking-row')).find(e=>e.textContent.includes('餐饮')).click()")
-                web.await("document.querySelector('#sheet').open")
-                assertEquals(ids[0].toString(),web.text("Array.from(document.querySelectorAll('#sheet [data-category-record]')).map(e=>e.dataset.categoryRecord).join(',')"))
-                web.run("document.querySelector('[data-category-record=\"${ids[0]}\"]').click()")
-                web.await("recordPanelOpen && draft.id===${ids[0]}")
-                assertEquals("stats",web.text("page"))
-                web.run("cancelEditor()")
-                web.await("!recordPanelOpen && !recordPanelClosing")
-                assertEquals("stats",web.text("page"))
+                web.openStatistics()
+                web.pickStatisticsPeriod("month", "2009-02-05", expectedRange = "2009-02-01 至 2009-02-28")
+                web.showStatisticsTab("structure")
+                web.awaitStatistics("structure", "#stats-total", "¥ 2")
+                web.awaitStatistics("structure", "#stats-count", "共 2 笔")
+                web.clickStatistics("#ranking [data-ranking-category=餐饮]")
+                web.awaitStatisticsDetails(ids[0].toString())
+                web.clickStatistics("#sheet [data-category-record=\"${ids[0]}\"]")
+                web.awaitStatisticsEditor(ids[0])
+                web.run("LedgerUI.back()")
+                web.awaitStatisticsDetails(ids[0].toString())
             }
         } finally {ids.forEach(app.store::delete);app.changed()}
     }

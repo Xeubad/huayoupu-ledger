@@ -129,7 +129,11 @@ class StatisticsDimensionsDbTest {
         row(db, "fullyRepaid", 500, direction = "INCOME", required = true)
         db.execSQL("""INSERT INTO reimbursement_repayments VALUES
             ('split','fixture','receipt',300,1,''),('full','fixture','fullyRepaid',500,1,'')""")
-        row(db, "transfer", 9_999, direction = "TRANSFER", required = true)
+        val fromAccount = store.saveAccount(LedgerAccount(name = "合成转出账户", amountCents = 10_000))
+        val toAccount = store.saveAccount(LedgerAccount(name = "合成转入账户", amountCents = 0))
+        AccountTransfers(store).save(AccountTransfer(
+            fromUid = fromAccount.uid, toUid = toAccount.uid, amountCents = 9_999, occurredAt = time(first, "07:00"),
+        ))
         row(db, "review", 9_999, state = "REVIEW", required = true)
         row(db, "deleted", 9_999, required = true)
         db.execSQL("INSERT INTO record_deletions SELECT id,9223372036854775807 FROM records WHERE uid='deleted'")
@@ -154,7 +158,8 @@ class StatisticsDimensionsDbTest {
             setOf("receipt"), "required")
         assertEquals(setOf("march"), view.statisticsDimensionRecords(query(reimbursement = "notRequired"))
             .rows("records").map { it.getString("uid") }.toSet())
-        assertTrue(view.statisticsDimensionRecords(query(direction = "TRANSFER")).rows("records").isEmpty())
+        val allDetails = view.statisticsDimensionRecords(query(direction = "")).rows("records")
+        assertEquals(listOf("receipt", "march", "negative", "netZero"), allDetails.map { it.getString("uid") })
     }
 
     @Test fun merchantAccountAndCategoryDrillsKeepIdentitiesAndArchivedRecords() = withStore { store, view ->

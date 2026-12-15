@@ -15,6 +15,7 @@ function fixture() {
     amountCents: amounts[index], statisticalAmountCents: amounts[index], requiresReimbursement: index % 2 === 0}));
   const incomeRow = {...rows[1], id: 10, direction: 'INCOME', amountCents: 450, statisticalAmountCents: 450};
   const dualRows = [...rows, {...rows[1], id: 11}, incomeRow, {...incomeRow, id: 12}];
+  const categoryParent = category => category?.split('/')[0] || '未分类';
   function group(records, keyFor) {
     const out = new Map();
     for (const row of records) {
@@ -38,8 +39,9 @@ function fixture() {
     }
     return {totals,
       buckets: group(records, row => row.date.slice(0, monthly ? 7 : 10)), dailyBuckets: group(records, row => row.date),
-      categories: group(records, () => '餐饮').map(row => ({...row, name: row.key})),
-      subcategories: group(records, row => row.category).map(row => ({...row, name: row.key, parent: '餐饮'})),
+      categories: group(records, row => categoryParent(row.category)).map(row => ({...row, name: row.key})),
+      subcategories: group(records, row => row.category || '未分类')
+        .map(row => ({...row, name: row.key, parent: categoryParent(row.key)})),
       top: records, merchants: dimension('merchant', row => row.id % 2 ? 'm1' : 'm2', () => '仅本机商家'),
       accounts: dimension('account', () => 'unknown', () => '未知账户'), hours: dimension('hour', () => '9', () => '09:00'),
       weekdays: dimension('weekday', row => String(new Date(row.occurredAt).getDay() || 7)),
@@ -52,6 +54,11 @@ function fixture() {
     snapshotFirst(month) { return ok({month, records: [], ledgerView: {hasMore: false, summary: summarize([], false)},
       dataRevision: 'list-1', viewKey: 'k', channels: {}, accounts: [], recognitionTasks: [],
       automatic: {enabled: false, applications: []}, captureHealth: {ready: true}}); },
+    recordDetails(id) {
+      (this.recordReads ||= []).push(id);
+      const record = (this.syntheticSample || rows).find(row => row.id === id);
+      return record ? ok({record, rawText: '', history: []}) : ok({ok: false});
+    },
     updateInfo() { return ok({version: '2.0.1', online: !this.offlineBuild, auto: this.auto, qa: !!this.qa}); },
     setUpdateAuto(value) { this.autoWrites.push(value); this.auto = value; },
     updateEntry() { this.updateCalls++; },
@@ -74,7 +81,8 @@ function fixture() {
       const records = selected(from, through, reimbursement, this.syntheticSample || (this.dual ? dualRows : rows))
         .filter(row => row.direction === direction).filter(row => !drill ||
         drill.type === 'merchant' && (row.id % 2 ? 'm1' : 'm2') === drill.key ||
-        drill.type === 'categoryTree' || drill.type === 'categoryExact' && row.category === drill.key)
+        drill.type === 'categoryTree' && categoryParent(row.category) === drill.key ||
+        drill.type === 'categoryExact' && row.category === drill.key)
         .filter(row => !cursor || row.occurredAt < cursor.occurredAt || row.occurredAt === cursor.occurredAt && row.id < cursor.id)
         .sort((a, b) => b.occurredAt - a.occurredAt || b.id - a.id);
       const [first] = records;
@@ -182,6 +190,9 @@ async function checkReviewedRegressions(browser) {
       await checkHeatDrill(page, '2024-03-16');
     },
     '慢同步桥前绘制加载态并合并筛选': async page => {
+      await page.evaluate(() => go('stats'));
+      await page.locator('#analysis-total').waitFor();
+      assert.equal(await page.locator('#analysis-total').innerText(), '¥ 31');
       await page.evaluate(() => {
         const status = document.getElementById('stats-page-status');
         window.loadFrames = [];
@@ -195,14 +206,19 @@ async function checkReviewedRegressions(browser) {
           while (performance.now() < end) { /* 模拟阻塞主线程的原生桥。 */ }
           return read.apply(this, args);
         };
-        const loadingVisible = () => !!status.getClientRects().length && /正在加载/.test(status.textContent);
+        const loadingVisible = () => !!status.getClientRects().length && /正在加载/.test(status.textContent) &&
+          !document.querySelector('[data-stats-panel]:not([hidden])');
         requestAnimationFrame(() => {
           loadFrames.push(loadingVisible());
           document.querySelector('[data-period="week"]').click();
           document.querySelector('#stats-reimbursement [data-reimbursement="required"]').click();
-          requestAnimationFrame(() => loadFrames.push(loadingVisible()));
+          document.querySelector('[data-stats-tab="structure"]').click();
+          requestAnimationFrame(() => {
+            document.querySelector('[data-stats-tab="trend"]').click();
+            document.querySelector('[data-stats-tab="overview"]').click();
+            loadFrames.push(loadingVisible());
+          });
         });
-        go('stats');
         document.querySelector('[data-period="year"]').click();
       });
       await page.waitForFunction(() => window.slowReads?.length && document.getElementById('stats-page-status').hidden);
@@ -213,6 +229,44 @@ async function checkReviewedRegressions(browser) {
       assert.ok(reads.every(read => read.visible && read.frames.length === 2 && read.frames.every(Boolean)));
       assert.match(await page.locator('#stats-range').getAttribute('aria-label'), /2024-03-25.*2024-03-30/);
       assert.equal(await page.locator('#stats-reimbursement-value').innerText(), '需要报销');
+      assert.equal(await page.locator('#analysis-total').isVisible(), true);
+      assert.equal(await page.locator('#analysis-total').innerText(), '¥ 9');
+      assert.equal(await page.locator('#stats-change').innerText(), '较上周增加 200%');
+      await page.locator('[data-stats-tab="structure"]').click();
+      assert.equal(await page.locator('#stats-total').isVisible(), true);
+      assert.equal(await page.locator('#stats-total').innerText(), '¥ 9');
+      assert.equal(await page.locator('#stats-count').innerText(), '共 1 笔');
+      assert.deepEqual(await page.evaluate(() => slowReads.length), 2, '切栏应复用最后一次快照');
+    },
+    '历史分类明细进入编辑并恢复': async page => {
+      await page.evaluate(() => {
+        const row = (id, date, direction, category) => ({id, date, occurredAt: Date.parse(`${date}T09:00:00`),
+          state: 'POSTED', source: 'MANUAL', direction, category, merchant: `合成商家${id}`, amountCents: 100});
+        LedgerNative.syntheticSample = [row(81, '2009-02-05', 'EXPENSE', '餐饮'), row(82, '2009-02-05', 'EXPENSE', '交通'),
+          row(83, '2009-01-05', 'EXPENSE', '餐饮'), row(84, '2009-02-05', 'INCOME', '餐饮')];
+        go('stats');
+      });
+      await page.locator('#stats-range').click();
+      await page.locator('#stats-pick-year').selectOption('2009');
+      await page.locator('#stats-pick-month').selectOption('02');
+      await page.locator('#stats-pick-apply').click();
+      await page.locator('#sheet').waitFor({state: 'hidden'});
+      await page.locator('[data-stats-tab="structure"]').click();
+      const category = page.locator('#ranking [data-ranking-category="餐饮"]');
+      await category.click();
+      const details = page.locator('#sheet [data-category-record]');
+      await details.first().waitFor();
+      assert.deepEqual(await details.evaluateAll(rows => rows.map(row => row.dataset.categoryRecord)), ['81']);
+      assert.deepEqual(await page.evaluate(() => LedgerNative.queries.map(({from, through, direction, drill}) =>
+        [from, through, direction, drill])), [['2009-02-01', '2009-02-28', 'EXPENSE', {type: 'categoryTree', key: '餐饮'}]]);
+      await details.click();
+      await page.locator('#record-panel').waitFor();
+      assert.equal(await page.locator('#record-panel').evaluate(panel => panel.open), true);
+      assert.deepEqual(await page.evaluate(() => [page, draft.id, LedgerNative.recordReads]), ['stats', 81, [81]]);
+      await page.evaluate(() => LedgerUI.back());
+      await details.waitFor();
+      assert.equal(await page.locator('#record-panel').isVisible(), false);
+      assert.deepEqual(await details.evaluateAll(rows => rows.map(row => row.dataset.categoryRecord)), ['81']);
     },
     '统计换版加载时隐藏旧合计、排行和明细': async page => {
       await page.evaluate(() => go('stats'));
@@ -359,7 +413,8 @@ async function checkReviewedRegressions(browser) {
   const failures = [];
   for (const [name, run] of Object.entries(cases)) {
     const page = await browser.newPage({timezoneId: name === 'pageshow 同日换时区' ? undefined : 'Asia/Shanghai',
-      reducedMotion: 'reduce', offline: true, serviceWorkers: 'block'});
+      reducedMotion: name === '历史分类明细进入编辑并恢复' ? 'no-preference' : 'reduce',
+      offline: true, serviceWorkers: 'block'});
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.route(/^https?:/, route => { errors.push(route.request().url()); return route.abort(); });

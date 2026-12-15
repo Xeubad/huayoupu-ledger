@@ -5,7 +5,6 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import android.os.ParcelFileDescriptor
-import android.os.SystemClock
 import android.webkit.WebView
 import java.io.File
 import java.util.concurrent.CountDownLatch
@@ -40,18 +39,7 @@ class StatisticsPeriodUiTest {
         ui.run("document.querySelector('#stats-trend').scrollIntoView({block:'center',behavior:'instant'})")
         // 大字号可能把趋势推到首屏外，截图要确保实际取到柱形。
         ui.await("(() => { const bar=document.querySelector('#stats-trend .stats-bar-mark.stats-negative-mark')?.getBoundingClientRect(); return bar && bar.top>=0 && bar.bottom<=innerHeight })()")
-        // JS 更新与屏幕绘制不同步，等 WebView 提交这次画面后再截图。
-        val painted = CountDownLatch(1)
-        scenario.onActivity { activity ->
-            activity.webView.postVisualStateCallback(System.nanoTime(), object : WebView.VisualStateCallback() {
-                override fun onComplete(requestId: Long) {
-                    activity.webView.invalidate()
-                    painted.countDown()
-                }
-            })
-        }
-        check(painted.await(5, TimeUnit.SECONDS))
-        SystemClock.sleep(250)
+        awaitWebViewPaint(scenario)
         val file = File(app.filesDir, "statistics-$name.png")
         ParcelFileDescriptor.AutoCloseInputStream(instrument.uiAutomation.executeShellCommand("screencap -p")).use { input ->
             file.outputStream().use { output -> input.copyTo(output) }
@@ -59,14 +47,9 @@ class StatisticsPeriodUiTest {
     }
 
 
-    private fun WebUiProbe.showStatisticsTab(tab: String) {
-        run("document.querySelector('[data-stats-tab=$tab]').click()")
-        await("document.querySelector('[data-stats-panel=$tab]').getClientRects().length > 0")
-    }
-
     private fun WebUiProbe.showBarTrend() {
         showStatisticsTab("trend")
-        run("document.querySelector('#stats-chart-modes [data-chart-mode=bar]').click()")
+        clickStatistics("#stats-chart-modes [data-chart-mode=bar]")
     }
 
     private fun expense(date: String, amount: Long, state: RecordState = RecordState.POSTED,
@@ -92,15 +75,10 @@ class StatisticsPeriodUiTest {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val ui = WebUiProbe(scenario)
                 ui.ready()
-                ui.run("""
-                    Date.now=()=>new Date(2009,2,30,12).getTime();
-                    document.querySelector('#ledger [aria-label=统计]').click();
-                    document.querySelector('#stats-period [data-period=month]').click();
-                    document.querySelector('#stats-range').click();
-                    document.querySelector('#stats-pick-date').value='2009-03-30';
-                    document.querySelector('#stats-pick-apply').click();
-                    document.querySelector('#stats-type [data-type=expense]').click();
-                """.trimIndent())
+                ui.run("Date.now=()=>new Date(2009,2,30,12).getTime()")
+                ui.openStatistics()
+                ui.pickStatisticsPeriod("month", "2009-03-30", expectedRange = "2009-03-01 至 2009-03-30")
+                ui.awaitStatistics("overview", "#analysis-total", "¥ 75")
                 assertEquals("¥ 75", ui.text("document.querySelector('#analysis-total').textContent.trim()"))
                 assertEquals("较上月增加 50%", ui.text("document.querySelector('#stats-change').textContent.trim()"))
                 assertEquals("2009-03-01 至 2009-03-28 对比 2009-02-01 至 2009-02-28", ui.text("document.querySelector('#stats-compare-range').textContent.trim()"))
@@ -128,36 +106,27 @@ class StatisticsPeriodUiTest {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val ui = WebUiProbe(scenario)
                 ui.ready()
-                ui.run("""
-                    document.querySelector('#ledger [aria-label=统计]').click();
-                    document.querySelector('#stats-period [data-period=month]').click();
-                    document.querySelector('#stats-range').click();
-                    document.querySelector('#stats-pick-date').value='2011-09-15';
-                    document.querySelector('#stats-pick-apply').click();
-                    document.querySelector('#stats-type [data-type=expense]').click();
-                """.trimIndent())
-                ui.await("!document.querySelector('#stats-reimbursement').open")
-                ui.run("""
-                    document.querySelector('#stats-reimbursement summary').click();
-                    document.querySelector('#stats-reimbursement [data-reimbursement=required]').click();
-                """.trimIndent())
+                ui.openStatistics()
+                ui.pickStatisticsPeriod("month", "2011-09-15", expectedRange = "2011-09-01 至 2011-09-30")
+                ui.awaitStatistics("overview", "#analysis-total", "¥ 109")
+                ui.chooseStatisticsReimbursement("required")
+                ui.awaitStatistics("overview", "#analysis-total", "¥ 80")
                 assertEquals("¥ 80", ui.text("document.querySelector('#analysis-total').textContent"))
-                assertEquals("较上月增加 100%", ui.text("document.querySelector('#stats-change').textContent"))
+                ui.awaitStatistics("overview", "#stats-change", "较上月增加 100%")
                 ui.showStatisticsTab("structure")
-                assertEquals("共 1 笔", ui.text("document.querySelector('#stats-count').textContent"))
-                ui.run("document.querySelector('#stats-analyze').click()")
+                ui.awaitStatistics("structure", "#stats-count", "共 1 笔")
+                ui.clickStatistics("#stats-analyze")
                 assertEquals(app.store.statisticsRevision(app.revision.value).token, ui.text("AssistantScreen.statisticsContext().revision"))
                 assertEquals("8000", ui.value("AssistantScreen.statisticsContext().range.amountCents"))
                 assertEquals("4000", ui.value("AssistantScreen.statisticsContext().comparison.previous.amountCents"))
                 for ((source, id) in listOf("range" to required, "previous" to priorRequired)) {
-                    ui.run("document.querySelector('[data-statistics-source=$source]').click()")
-                    ui.await("document.querySelector('#sheet').open")
-                    assertEquals(id.toString(), ui.text("Array.from(document.querySelectorAll('#sheet [data-category-record]'), e=>e.dataset.categoryRecord).join(',')"))
-                    ui.run("closeSheet(false)")
+                    ui.clickStatistics("[data-statistics-source=$source]")
+                    ui.awaitStatisticsDetails(id.toString())
+                    ui.run("LedgerUI.back()")
+                    ui.awaitStatisticsSheetClosed()
                 }
-                ui.run("document.querySelector('#ranking [data-ranking-category=餐饮]').click()")
-                ui.await("document.querySelector('#sheet').open")
-                assertEquals(required.toString(), ui.text("Array.from(document.querySelectorAll('#sheet [data-category-record]'), e=>e.dataset.categoryRecord).join(',')"))
+                ui.clickStatistics("#ranking [data-ranking-category=餐饮]")
+                ui.awaitStatisticsDetails(required.toString())
             }
         } finally {
             listOf(required, ordinary, priorRequired, priorOrdinary, review, deleted).forEach(app.store::delete)
@@ -173,15 +142,10 @@ class StatisticsPeriodUiTest {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val ui = WebUiProbe(scenario)
                 ui.ready()
-                ui.run("""
-                    document.querySelector('#ledger [aria-label=统计]').click();
-                    document.querySelector('#stats-period [data-period=month]').click();
-                    document.querySelector('#stats-range').click();
-                    document.querySelector('#stats-pick-date').value='2012-10-12';
-                    document.querySelector('#stats-pick-apply').click();
-                    document.querySelector('#stats-type [data-type=expense]').click();
-                """.trimIndent())
-                assertEquals("上期暂无账单", ui.text("document.querySelector('#stats-change').textContent"))
+                ui.openStatistics()
+                ui.pickStatisticsPeriod("month", "2012-10-12", expectedRange = "2012-10-01 至 2012-10-31")
+                ui.awaitStatistics("overview", "#analysis-total", "¥ 80")
+                ui.awaitStatistics("overview", "#stats-change", "上期暂无账单")
                 assertEquals("2012-10-01 至 2012-10-31 对比 2012-09-01 至 2012-09-30", ui.text("document.querySelector('#stats-compare-range').textContent"))
 
                 // 通过退款入账路径更新原支出，保留真实的零金额账单用于对比。
@@ -197,15 +161,14 @@ class StatisticsPeriodUiTest {
                 if (refund.record.id != original.record.id) ids += refund.record.id
                 assertEquals(original.record.id, refund.record.id)
                 app.changed()
-                ui.run("document.querySelector('#stats-type [data-type=expense]').click()")
-                assertEquals("较上月增加 ¥ 80", ui.text("document.querySelector('#stats-change').textContent"))
-                ui.run("document.querySelector('#stats-prev').click()")
-                assertEquals("¥ 0", ui.text("document.querySelector('#analysis-total').textContent"))
+                ui.awaitStatistics("overview", "#stats-change", "较上月增加 ¥ 80")
+                ui.clickStatistics("#stats-prev")
+                ui.awaitStatistics("overview", "#analysis-total", "¥ 0")
+                assertEquals("2012-09-01 至 2012-09-30", ui.text("document.querySelector('#stats-range').title"))
                 ui.showStatisticsTab("structure")
-                assertEquals("共 1 笔", ui.text("document.querySelector('#stats-count').textContent"))
-                ui.run("document.querySelector('#stats-prev').click()")
-                ui.await("document.querySelector('#stats-page-status').getClientRects().length > 0")
-                assertEquals("本期暂无账单", ui.text("document.querySelector('#stats-page-status').textContent"))
+                ui.awaitStatistics("structure", "#stats-count", "共 1 笔")
+                ui.clickStatistics("#stats-prev")
+                ui.await("document.querySelector('#stats-page-status').getClientRects().length > 0 && document.querySelector('#stats-page-status').textContent==='本期暂无账单' && document.querySelector('#stats-range').title==='2012-08-01 至 2012-08-31'")
                 ui.await("document.querySelector('#stats-structure').hidden")
             }
         } finally {
@@ -227,16 +190,14 @@ class StatisticsPeriodUiTest {
                     document.querySelector('#month').click();
                     document.querySelector('#month-picker').value='2014-04';
                     document.querySelector('#month-apply').click();
-                    document.querySelector('#ledger [aria-label=统计]').click();
-                    document.querySelector('#stats-period [data-period=year]').click();
-                    document.querySelector('#stats-range').click();
-                    document.querySelector('#stats-pick-date').value='2014-12-25';
-                    document.querySelector('#stats-pick-apply').click();
-                    document.querySelector('#stats-type [data-type=expense]').click();
                 """.trimIndent())
+                ui.await("!document.querySelector('#sheet').open && !sheetClosing && document.querySelector('#month h1').textContent==='2014年4月'")
+                ui.openStatistics()
+                ui.pickStatisticsPeriod("year", "2014-12-25", expectedRange = "2014-01-01 至 2014-12-31")
+                ui.awaitStatistics("overview", "#analysis-total", "¥ 55")
                 assertEquals("¥ 55", ui.text("document.querySelector('#analysis-total').textContent"))
                 ui.showBarTrend()
-                ui.run("document.querySelector('#stats-trend [data-trend-type=expense]').click()")
+                ui.clickStatistics("#stats-trend [data-trend-type=expense]")
                 assertEquals("12", ui.value("document.querySelectorAll('#stats-trend [data-bucket]').length"))
                 ui.run("document.querySelector('#stats [aria-label=首页]').click()")
                 ui.await("document.querySelector('#ledger').classList.contains('mobile-active')")
@@ -257,23 +218,15 @@ class StatisticsPeriodUiTest {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val ui = WebUiProbe(scenario)
                 ui.ready()
-                ui.run("""
-                    document.querySelector('#ledger [aria-label=统计]').click();
-                    document.querySelector('#stats-type [data-type=expense]').click();
-                    document.querySelector('#stats-period [data-period=custom]').click();
-                    document.querySelector('#stats-range').click();
-                    document.querySelector('#stats-pick-from').value='2013-06-12';
-                    document.querySelector('#stats-pick-through').value='2013-06-12';
-                    document.querySelector('#stats-pick-apply').click();
-                """.trimIndent())
+                ui.openStatistics()
+                ui.pickStatisticsPeriod("custom", "2013-06-12", expectedRange = "2013-06-12")
+                ui.awaitStatistics("overview", "#analysis-total", "¥ 201")
                 ui.showBarTrend()
-                ui.run("""
-                    document.querySelector('#stats-trend [data-trend-type=expense]').click();
-                    document.querySelector('#stats-trend [data-bucket="2013-06-12"]').click();
-                """.trimIndent())
-                ui.await("document.querySelector('#sheet').open")
-                val renderedIds = "Array.from(document.querySelectorAll('#sheet [data-category-record]'), e=>e.dataset.categoryRecord).join(',')"
-                assertEquals(ids.asReversed().take(200).joinToString(","), ui.text(renderedIds))
+                ui.clickStatistics("#stats-trend [data-trend-type=expense]")
+                ui.clickStatistics("#stats-trend [data-bucket=\"2013-06-12\"]")
+                val firstPage = ids.asReversed().take(200).joinToString(",")
+                ui.awaitStatisticsDetails(firstPage)
+                val renderedIds = statisticsDetailIds
                 // 模拟下一页原生结果无法读取，重试仍用真实查询和原来的分页位置。
                 ui.run("""
                     const parse = JSON.parse;
@@ -288,8 +241,8 @@ class StatisticsPeriodUiTest {
                 """.trimIndent())
                 assertEquals("明细读取失败，重试", ui.text("document.querySelector('#category-more').textContent"))
                 assertEquals(ids.asReversed().take(200).joinToString(","), ui.text(renderedIds))
-                ui.run("document.querySelector('#category-more').click()")
-                assertEquals(ids.asReversed().joinToString(","), ui.text(renderedIds))
+                ui.clickStatistics("#category-more")
+                ui.awaitStatisticsDetails(ids.asReversed().joinToString(","))
                 assertEquals("true", ui.text("String(!document.querySelector('#category-more'))"))
             }
         } finally {
@@ -307,24 +260,18 @@ class StatisticsPeriodUiTest {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val ui = WebUiProbe(scenario)
                 ui.ready()
-                ui.run("""
-                    document.querySelector('#ledger [aria-label=统计]').click();
-                    document.querySelector('#stats-period [data-period=custom]').click();
-                    document.querySelector('#stats-range').click();
-                    document.querySelector('#stats-pick-from').value='2008-02-29';
-                    document.querySelector('#stats-pick-through').value='2008-02-29';
-                    document.querySelector('#stats-pick-apply').click();
-                    document.querySelector('#stats-type [data-type=expense]').click();
-                """.trimIndent())
+                ui.openStatistics()
+                ui.pickStatisticsPeriod("custom", "2008-02-29", expectedRange = "2008-02-29")
+                ui.awaitStatistics("overview", "#analysis-total", "¥ 70")
                 assertEquals("¥ 70", ui.text("document.querySelector('#analysis-total').textContent.trim()"))
                 assertEquals("¥ 70,¥ 30,−¥ 40", ui.text("Array.from(document.querySelectorAll('#stats-type strong'), e=>e.textContent).join(',')"))
                 ui.showBarTrend()
-                ui.run("document.querySelector('#stats-trend [data-trend-type=income]').click()")
-                assertEquals("收入趋势", ui.text("document.querySelector('#stats-trend h2').textContent"))
+                ui.clickStatistics("#stats-trend [data-trend-type=income]")
+                ui.awaitStatistics("trend", "#stats-trend h2", "收入趋势")
                 ui.await("document.querySelector('#stats-trend-picked').textContent.includes('收入 ¥ 30')")
                 ui.await("document.querySelector('#stats-type').hidden")
                 assertEquals("expense", ui.text("document.querySelector('#stats-type .active').dataset.type"))
-                ui.run("document.querySelector('#stats-trend [data-trend-type=balance]').click()")
+                ui.clickStatistics("#stats-trend [data-trend-type=balance]")
                 ui.await("document.querySelector('#stats-trend-picked').textContent.includes('结余 −¥ 40')")
                 // 负结余柱应由零线向下延伸，金额正确但柱形未显示也要报错。
                 val geometry = JSONObject(ui.text("""
@@ -341,23 +288,22 @@ class StatisticsPeriodUiTest {
 
                 ui.showStatisticsTab("structure")
                 ui.await("document.querySelector('#ranking').getClientRects().length > 0")
-                ui.run("document.querySelector('#stats-type [data-type=balance]').click()")
+                ui.clickStatistics("#stats-type [data-type=balance]")
+                ui.awaitStatistics("structure", "#stats-total", "¥ 70")
                 assertEquals("支出分类明细", ui.text("document.querySelector('#stats-ranking-heading').textContent"))
-                assertEquals("¥ 70", ui.text("document.querySelector('#stats-total').textContent"))
                 ui.showStatisticsTab("overview")
-                assertEquals("−¥ 40", ui.text("document.querySelector('#analysis-total').textContent.trim()"))
-                ui.run("document.querySelector('#stats-type [data-type=income]').click()")
+                ui.awaitStatistics("overview", "#analysis-total", "−¥ 40")
+                ui.clickStatistics("#stats-type [data-type=income]")
+                ui.awaitStatistics("overview", "#analysis-total", "¥ 30")
                 ui.showStatisticsTab("trend")
                 assertEquals("结余趋势", ui.text("document.querySelector('#stats-trend h2').textContent"))
-                ui.run("document.querySelector('#stats-trend [data-bucket=\"2008-02-29\"]').click()")
-                ui.await("document.querySelector('#sheet').open")
-                assertEquals("$income,$expense", ui.text("Array.from(document.querySelectorAll('#sheet [data-category-record]'), e=>e.dataset.categoryRecord).join(',')"))
+                ui.clickStatistics("#stats-trend [data-bucket=\"2008-02-29\"]")
+                ui.awaitStatisticsDetails("$income,$expense")
                 assertEquals("收入,支出", ui.text("Array.from(document.querySelectorAll('#sheet .stats-detail-section h3'), e=>e.textContent).join(',')"))
-                ui.run("document.querySelector('[data-category-record=\"$expense\"]').click()")
-                ui.await("document.querySelector('#record-panel').open")
+                ui.clickStatistics("#sheet [data-category-record=\"$expense\"]")
+                ui.awaitStatisticsEditor(expense)
                 ui.run("LedgerUI.back()")
-                ui.await("!document.querySelector('#record-panel').open && document.querySelector('#sheet').open")
-                assertEquals("$income,$expense", ui.text("Array.from(document.querySelectorAll('#sheet [data-category-record]'), e=>e.dataset.categoryRecord).join(',')"))
+                ui.awaitStatisticsDetails("$income,$expense")
             }
         } finally {
             listOf(expense, income, nextDay).forEach(app.store::delete)
@@ -376,32 +322,26 @@ class StatisticsPeriodUiTest {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val ui = WebUiProbe(scenario)
                 ui.ready()
-                ui.run("""
-                    document.querySelector('#ledger [aria-label=统计]').click();
-                    document.querySelector('#stats-type [data-type=expense]').click();
-                    document.querySelector('#stats-period [data-period=custom]').click();
-                    document.querySelector('#stats-range').click();
-                    document.querySelector('#stats-pick-from').value='2010-03-20';
-                    const end=document.querySelector('#stats-pick-through');
-                    end.value='2199-01-01';
-                    document.querySelector('#stats-pick-apply').click();
-                """.trimIndent())
+                ui.openStatistics()
+                ui.openStatisticsPicker("custom")
+                ui.setStatisticsDateField("#stats-pick-from", "2010-03-20", "input")
+                ui.setStatisticsDateField("#stats-pick-through", "2199-01-01", "input")
+                ui.clickStatistics("#stats-pick-apply")
                 ui.await("document.querySelector('#sheet').open && document.querySelector('#stats-pick-error').textContent.includes('今天')")
-                ui.run("""
-                    document.querySelector('#stats-pick-through').value='2010-05-10';
-                    document.querySelector('#stats-pick-apply').click();
-                """.trimIndent())
+                ui.setStatisticsDateField("#stats-pick-through", "2010-05-10", "input")
+                ui.applyStatisticsPeriod("2010-03-20 至 2010-05-10")
+                ui.chooseStatisticsMetric("expense")
+                ui.awaitStatistics("overview", "#analysis-total", "¥ 40")
                 assertEquals("¥ 40", ui.text("document.querySelector('#analysis-total').textContent.trim()"))
                 assertEquals("2010-03-20 至 2010-05-10 对比 2010-01-27 至 2010-03-19", ui.text("document.querySelector('#stats-compare-range').textContent"))
                 ui.showBarTrend()
-                ui.run("document.querySelector('#stats-trend [data-trend-type=expense]').click()")
+                ui.clickStatistics("#stats-trend [data-trend-type=expense]")
                 assertEquals("2010-03,2010-04,2010-05", ui.text("Array.from(document.querySelectorAll('#stats-trend [data-bucket]'),e=>e.dataset.bucket).join(',')"))
                 for ((month, id) in listOf("2010-03" to start, "2010-05" to end)) {
-                    ui.run("document.querySelector('[data-bucket=\"$month\"]').click()")
-                    ui.await("document.querySelector('#sheet').open")
-                    assertEquals(id.toString(), ui.text("Array.from(document.querySelectorAll('#sheet [data-category-record]'), e=>e.dataset.categoryRecord).join(',')"))
+                    ui.clickStatistics("#stats-trend [data-bucket=\"$month\"]")
+                    ui.awaitStatisticsDetails(id.toString())
                     ui.run("LedgerUI.back()")
-                    ui.await("!document.querySelector('#sheet').open")
+                    ui.awaitStatisticsSheetClosed()
                 }
             }
         } finally {
@@ -411,7 +351,7 @@ class StatisticsPeriodUiTest {
     }
 
     @Test fun remembersEachPeriodAndMetricWhenReopened() {
-        val fixtures = listOf(expense(LocalDate.now().toString(), 100), expense("2009-07-15", 100))
+        val fixtures = listOf(expense(LocalDate.now().toString(), 100), expense("2009-07-15", 100), expense("2009-03-15", 200))
         try {
             app.changed()
             // 刻意从首次使用开始，避免其他用例已记住的自定义日期影响断言。
@@ -424,38 +364,33 @@ class StatisticsPeriodUiTest {
                 """.trimIndent())
                 scenario.recreate()
                 ui.ready()
-                ui.run("document.querySelector('#ledger [aria-label=统计]').click()")
-                ui.await("!document.querySelector('#stats-type').hidden")
+                ui.openStatistics(selectDefaults = false)
+                ui.awaitStatistics("overview", "#analysis-total", "¥ 1")
                 assertEquals("expense", ui.text("document.querySelector('#stats-type .active').dataset.type"))
-                ui.run("""
-                    document.querySelector('#stats-period [data-period=month]').click();
-                    document.querySelector('#stats-range').click();
-                    document.querySelector('#stats-pick-date').value='2009-03-15';
-                    document.querySelector('#stats-pick-apply').click();
-                    document.querySelector('#stats-period [data-period=custom]').click();
-                """.trimIndent())
-                // 工具栏 #stats-month 用短标签；完整区间在 #stats-range 的 aria-label/title。
+                ui.pickStatisticsPeriod("month", "2009-03-15", expectedRange = "2009-03-01 至 2009-03-31")
+                ui.awaitStatistics("overview", "#analysis-total", "¥ 2")
+                ui.clickStatistics("#stats-period [data-period=custom]")
+                // 工具栏 #stats-month 用短标签，完整区间在 #stats-range 的 title。
                 assertEquals("03-01–03-31", ui.text("document.querySelector('#stats-month').textContent"))
-                ui.run("""
-                    document.querySelector('#stats-range').click();
-                    document.querySelector('#stats-pick-from').value='2009-07-10';
-                    document.querySelector('#stats-pick-through').value='2009-07-20';
-                    document.querySelector('#stats-pick-apply').click();
-                    document.querySelector('#stats-type [data-type=income]').click();
-                """.trimIndent())
+                ui.pickStatisticsPeriod("custom", "2009-07-10", "2009-07-20", "2009-07-10 至 2009-07-20")
+                ui.clickStatistics("#stats-type [data-type=income]")
+                ui.awaitStatistics("overview", "#analysis-total", "¥ 0")
                 ui.showStatisticsTab("trend")
-                ui.run("document.querySelector('#stats-trend [data-trend-type=balance]').click()")
+                ui.clickStatistics("#stats-trend [data-trend-type=balance]")
             }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val ui = WebUiProbe(scenario)
                 ui.ready()
-                ui.run("document.querySelector('#ledger [aria-label=统计]').click()")
+                ui.openStatistics(selectDefaults = false)
+                ui.awaitStatistics("overview", "#analysis-total", "¥ 0")
                 assertEquals("custom", ui.text("document.querySelector('#stats-period .active').dataset.period"))
                 assertEquals("income", ui.text("document.querySelector('#stats-type .active').dataset.type"))
                 ui.showStatisticsTab("trend")
                 assertEquals("balance", ui.text("document.querySelector('#stats-trend [data-trend-type][aria-pressed=true]').dataset.trendType"))
                 assertEquals("07-10–07-20", ui.text("document.querySelector('#stats-month').textContent"))
-                ui.run("document.querySelector('#stats-period [data-period=month]').click()")
+                ui.clickStatistics("#stats-period [data-period=month]")
+                ui.showStatisticsTab("overview")
+                ui.awaitStatistics("overview", "#stats-expense", "¥ 2")
                 assertEquals("2009年3月", ui.text("document.querySelector('#stats-month').textContent"))
             }
         } finally {
@@ -475,25 +410,140 @@ class StatisticsPeriodUiTest {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val ui = WebUiProbe(scenario)
                 ui.ready()
-                ui.run("document.querySelector('#ledger [aria-label=统计]').click()")
+                ui.openStatistics()
                 assertEquals("周", ui.text("document.querySelector('#stats-period [data-period=week]')?.textContent.trim() || ''"))
-                ui.run("""
-                    document.querySelector('#stats-period [data-period=week]').click();
-                    document.querySelector('#stats-range').click();
-                    document.querySelector('#stats-pick-date').value='2008-01-06';
-                    document.querySelector('#stats-pick-apply').click();
-                    document.querySelector('#stats-type [data-type=expense]').click();
-                """.trimIndent())
+                ui.pickStatisticsPeriod("week", "2008-01-06", expectedRange = "2007-12-31 至 2008-01-06")
+                ui.awaitStatistics("overview", "#analysis-total", "¥ 13")
                 assertEquals("¥ 13", ui.text("document.querySelector('#analysis-total').textContent.trim()"))
                 assertEquals("2007-12-31–2008-01-06", ui.text("document.querySelector('#stats-month').textContent"))
                 ui.showBarTrend()
-                ui.run("document.querySelector('#stats-trend [data-trend-type=expense]').click(); document.querySelector('#stats-trend [data-bucket=\"2008-01-06\"]').click()")
-                ui.await("document.querySelector('#sheet').open")
-                assertEquals(last.toString(), ui.text("Array.from(document.querySelectorAll('#sheet [data-category-record]'), e=>e.dataset.categoryRecord).join(',')"))
+                ui.clickStatistics("#stats-trend [data-trend-type=expense]")
+                ui.clickStatistics("#stats-trend [data-bucket=\"2008-01-06\"]")
+                ui.awaitStatisticsDetails(last.toString())
             }
         } finally {
             listOf(first, last, outside).forEach(app.store::delete)
             app.changed()
         }
     }
+}
+
+internal fun WebUiProbe.clickStatistics(selector: String) {
+    val target = "document.querySelector(${JSONObject.quote(selector)})"
+    await("$target?.getClientRects().length > 0 && getComputedStyle($target).visibility==='visible' && !$target.disabled")
+    run("$target.click()")
+}
+
+internal fun WebUiProbe.openStatistics(selectDefaults: Boolean = true) {
+    clickStatistics("#ledger [aria-label=统计]")
+    await("page==='stats' && document.querySelector('#stats').classList.contains('mobile-active')")
+    showStatisticsTab("overview")
+    if (selectDefaults) chooseStatisticsReimbursement("")
+}
+
+internal fun WebUiProbe.showStatisticsTab(tab: String) {
+    val selector = "[data-stats-tab=\"$tab\"]"
+    clickStatistics(selector)
+    await("document.querySelector(${JSONObject.quote(selector)}).getAttribute('aria-pressed')==='true'")
+}
+
+internal fun WebUiProbe.awaitStatistics(tab: String, selector: String, expected: String) {
+    await("""
+        (() => {
+            const target = document.querySelector(${JSONObject.quote(selector)});
+            return page==='stats' && document.querySelector('[data-stats-tab="$tab"]').getAttribute('aria-pressed')==='true' &&
+                document.querySelector('#stats-page-status').hidden && target?.getClientRects().length > 0 &&
+                getComputedStyle(target).visibility==='visible' && target.textContent.trim()===${JSONObject.quote(expected)};
+        })()
+    """.trimIndent())
+}
+
+internal fun WebUiProbe.openStatisticsPicker(period: String) {
+    clickStatistics("#stats-period [data-period=$period]")
+    await("document.querySelector('#stats-period [data-period=$period]').getAttribute('aria-pressed')==='true'")
+    clickStatistics("#stats-range")
+    await("document.querySelector('#sheet').open && !sheetClosing")
+}
+
+internal fun WebUiProbe.setStatisticsDateField(selector: String, value: String, event: String) {
+    val target = "document.querySelector(${JSONObject.quote(selector)})"
+    await("$target?.getClientRects().length > 0")
+    run("$target.value=${JSONObject.quote(value)}; $target.dispatchEvent(new Event(${JSONObject.quote(event)}, {bubbles:true}))")
+}
+
+internal fun WebUiProbe.pickStatisticsPeriod(period: String, from: String, through: String = from, expectedRange: String) {
+    openStatisticsPicker(period)
+    when (period) {
+        "month", "year" -> {
+            setStatisticsDateField("#stats-pick-year", from.substring(0, 4), "change")
+            if (period == "month") setStatisticsDateField("#stats-pick-month", from.substring(5, 7), "change")
+        }
+        "week" -> setStatisticsDateField("#stats-pick-date", from, "input")
+        "custom" -> {
+            setStatisticsDateField("#stats-pick-from", from, "input")
+            setStatisticsDateField("#stats-pick-through", through, "input")
+        }
+    }
+    applyStatisticsPeriod(expectedRange)
+    chooseStatisticsMetric("expense")
+}
+
+internal fun WebUiProbe.applyStatisticsPeriod(expectedRange: String) {
+    clickStatistics("#stats-pick-apply")
+    awaitStatisticsSheetClosed()
+    await("document.querySelector('#stats-range').title===${JSONObject.quote(expectedRange)}")
+}
+
+internal fun WebUiProbe.awaitStatisticsSheetClosed() {
+    await("!document.querySelector('#sheet').open && !sheetClosing")
+}
+
+internal fun WebUiProbe.chooseStatisticsMetric(metric: String) {
+    val selector = "#stats-type [data-type=$metric]"
+    clickStatistics(selector)
+    await("document.querySelector('$selector').getAttribute('aria-pressed')==='true'")
+}
+
+internal fun WebUiProbe.chooseStatisticsReimbursement(mode: String) {
+    val selector = "#stats-reimbursement [data-reimbursement=\"$mode\"]"
+    clickStatistics("#stats-reimbursement summary")
+    clickStatistics(selector)
+    await("!document.querySelector('#stats-reimbursement').open && document.querySelector(${JSONObject.quote(selector)}).getAttribute('aria-pressed')==='true'")
+}
+
+internal val statisticsDetailIds =
+    "Array.from(document.querySelectorAll('#sheet [data-category-record]'), e=>e.dataset.categoryRecord).join(',')"
+
+internal fun WebUiProbe.awaitStatisticsDetails(ids: String) {
+    await("""
+        page==='stats' && !recordPanelOpen && !recordPanelClosing && !sheetClosing &&
+            document.querySelector('#sheet').open && !document.querySelector('#sheet')._morph &&
+            document.querySelector('#sheet [data-category-record]')?.getClientRects().length > 0 &&
+            $statisticsDetailIds===${JSONObject.quote(ids)}
+    """.trimIndent())
+}
+
+internal fun WebUiProbe.awaitStatisticsEditor(id: Long) {
+    await("""
+        (() => {
+            const panel = document.querySelector('#record-panel');
+            return page==='stats' && recordPanelOpen && !recordPanelClosing && draft?.id===$id &&
+                panel.open && panel.getClientRects().length > 0 && !panel.classList.contains('morphing');
+        })()
+    """.trimIndent())
+}
+
+// JS 布局更新后，等 WebView 提交这次画面再截图。
+internal fun awaitWebViewPaint(scenario: ActivityScenario<MainActivity>) {
+    val painted = CountDownLatch(1)
+    scenario.onActivity { activity ->
+        activity.webView.postVisualStateCallback(System.nanoTime(), object : WebView.VisualStateCallback() {
+            override fun onComplete(requestId: Long) {
+                activity.webView.invalidate()
+                painted.countDown()
+            }
+        })
+    }
+    check(painted.await(5, TimeUnit.SECONDS))
+    InstrumentationRegistry.getInstrumentation().waitForIdleSync()
 }

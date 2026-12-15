@@ -3,6 +3,7 @@ package net.ankio.ledger
 import android.content.pm.PackageManager
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -47,16 +48,26 @@ class BundledRecognitionUiTest {
                 assertFalse(Regex("OCR|API Key|远端|云端",RegexOption.IGNORE_CASE).containsMatchIn(text))
                 activity.modelPage!!.dismiss(false)
                 activity.showAbout()
-                val about=texts(activity.window.decorView.findViewWithTag<View>("about-page")!!)
-                assertEquals(activity.forkUpdateOnline(), about.contains("版本与更新"))
+                val aboutPage=activity.window.decorView.findViewWithTag<View>("about-page")!!
+                // 发行说明也可能提到「版本与更新」，这里检查实际的操作按钮。
+                val updateButton=findUpdateButton(aboutPage)
+                assertEquals(activity.forkUpdateOnline(), updateButton != null)
+                updateButton?.let { assertTrue(it.isEnabled && it.isClickable && it.hasOnClickListeners()) }
                 if (!BuildConfig.ONLINE_UPDATE) assertFalse(activity.forkUpdateOnline())
                 assertTrue(activity.webView.settings.blockNetworkLoads)
                 // 关于页会展示当前版本更新日志，「云端备份」是用户可见功能，不再视为泄露。
-                assertFalse(Regex("OCR|API Key|远端",RegexOption.IGNORE_CASE).containsMatchIn(about))
+                assertFalse(Regex("OCR|API Key|远端",RegexOption.IGNORE_CASE).containsMatchIn(texts(aboutPage)))
                 activity.modelPage!!.dismiss(false)
             }
         }
     }
+    private fun findUpdateButton(view: View): Button? {
+        if (view is Button && view.text.toString() == "版本与更新") return view
+        return (view as? ViewGroup)?.let { group ->
+            (0 until group.childCount).firstNotNullOfOrNull { findUpdateButton(group.getChildAt(it)) }
+        }
+    }
+
     private fun texts(view:View):String=(if(view is TextView)view.text.toString() else "")+
         if(view is ViewGroup)(0 until view.childCount).joinToString(" ") { texts(view.getChildAt(it)) } else ""
 }

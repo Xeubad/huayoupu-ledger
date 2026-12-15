@@ -33,6 +33,15 @@ class StatisticsReadQueryTest {
         }
     }
 
+    @Test fun acceptsAllOrIndividualBillDirectionsAndRejectsTransfer() {
+        for (direction in listOf("", "EXPENSE", "INCOME")) {
+            assertEquals(direction, StatisticsReadQuery.parse(request().put("direction", direction)).direction)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            StatisticsReadQuery.parse(request().put("direction", "TRANSFER"))
+        }
+    }
+
     @Test fun invalidRevisionReturnsResetWithoutReadingDetails() {
         val query = StatisticsReadQuery.parse(request())
         var calls = 0
