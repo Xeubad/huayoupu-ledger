@@ -86,7 +86,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python scripts/prepare-ledger-build.py
       - name: Install SDK
-        run: sdkmanager 'platforms;android-37' 'build-tools;35.0.0'
+        run: sdkmanager 'platforms;android-37.0' 'build-tools;35.0.0'
       - name: Build emulator APKs, lint and run core tests
         run: |
           bash ./gradlew -PledgerAbi=x86_64 :core:test :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --stacktrace
@@ -188,7 +188,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python scripts/prepare-ledger-build.py
-          sdkmanager 'platforms;android-37' 'build-tools;35.0.0'
+          sdkmanager 'platforms;android-37.0' 'build-tools;35.0.0'
           bash ./gradlew -PledgerFork="$LEDGER_FORK" -PledgerAbi=arm64-v8a :app:assembleRelease --stacktrace
           python - <<'PY'
           import json, pathlib, shutil, subprocess
