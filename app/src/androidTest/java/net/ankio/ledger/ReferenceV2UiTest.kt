@@ -60,6 +60,7 @@ class ReferenceV2UiTest {
             seed(prefix + " 收入", "其他收入", 4567, Direction.INCOME, time + 120_000),
         )
         try {
+            assertEquals("其他收益", created.last().bill.category)
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val web = WebUiProbe(scenario)
                 web.ready()
@@ -80,7 +81,9 @@ class ReferenceV2UiTest {
                 web.showStatisticsTab("structure")
                 web.awaitStatistics("structure", "#stats-total", "¥ 45.67")
                 web.awaitStatistics("structure", "#stats-count", "共 1 笔")
-                web.awaitStatistics("structure", "#ranking [data-ranking-category=其他收入] .category-amount", "¥ 45.67")
+                val incomeRank = "#ranking [data-ranking-category=其他收益]"
+                web.awaitStatistics("structure", "$incomeRank .category-name", "其他收益")
+                web.awaitStatistics("structure", "$incomeRank .category-amount", "¥ 45.67")
 
                 scenario.recreate()
                 web.ready()
