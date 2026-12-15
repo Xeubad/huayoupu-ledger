@@ -19,6 +19,37 @@ class CategoryResolverTest {
         direction: Direction = Direction.EXPENSE,
     ) = CategoryResolver.resolve(direction, memory, history, ai, local, valid)
 
+    @Test fun lastExplicitWins() {
+        val key = requireNotNull(MerchantNames.key("合成商户Ａ"))
+        val input = DecisionInput(Direction.EXPENSE, MerchantNames.key("合成商户a"), valid,
+            manual = MerchantPreference(key, Direction.EXPENSE, "交通"),
+            history = mapOf("餐饮" to 5), ai = "购物", local = "餐饮", channelDefault = "购物")
+        assertEquals(CategoryDecision("交通", ChoiceSource.USER, true), decide(input))
+        assertEquals("餐饮", decide(input.copy(direction = Direction.INCOME)).path)
+        assertEquals("购物", decide(input.copy(merchantKey = MerchantNames.key(""))).path)
+        assertEquals("餐饮", decide(input.copy(validPaths = valid - "交通")).path)
+        assertEquals("交通", decide(input.copy(manual = null, brand = input.manual)).path)
+    }
+
+    @Test fun explicitOther() {
+        val key = requireNotNull(MerchantNames.key("合成商户"))
+        val input = DecisionInput(Direction.EXPENSE, key, valid,
+            manual = MerchantPreference(key, Direction.EXPENSE, "其他支出"),
+            local = "其他", channelDefault = "餐饮")
+        assertEquals(CategoryDecision("其他支出", ChoiceSource.USER, true), decide(input))
+        assertEquals(CategoryDecision("餐饮", ChoiceSource.CHANNEL, false), decide(input.copy(manual = null)))
+    }
+
+    @Test fun taxiArchived() {
+        val live = setOf("交通/打车", "其他支出")
+        fun pick(paths: Set<String>) = CategoryResolver.resolve(
+            Direction.EXPENSE, null, null, null, "出租车", paths,
+        ).category
+        assertEquals("交通/打车", pick(live))
+        assertEquals("其他支出", pick(live - "交通/打车"))
+        assertEquals("出租车", pick(live + "出租车"))
+    }
+
     @Test
     fun memoryWinsOverEverything() {
         val decision = resolve(memory = "餐饮/奶茶", history = mapOf("交通" to 5), ai = "购物", local = "交通")

@@ -11,6 +11,52 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class AutomaticCategoryTest {
+    @Test fun archivedParentBlocksLegacyAndLocalCandidatesAtInsert() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "category-archive-${UUID.randomUUID()}.db"
+        try {
+            LedgerStore(context, name).use { store ->
+                store.setCategoryDisabled(Direction.EXPENSE, "交通", true)
+                listOf("交通", "交通出行", "交通/打车", "打车租车", "出租车").forEachIndexed { i, path ->
+                    val capture = Capture(Source.OCR, PaymentApps.WECHAT, path, 1700000000000L)
+                    val bill = ParsedBill(1200L + i, Direction.EXPENSE, "合成商户$i", path, capture.receivedAt, "TEST-$i", true, "")
+                    val saved = store.ingest(capture, bill, defaultCategory = "交通") as IngestResult.Saved
+                    assertEquals(path, "其他支出", saved.record.bill.category)
+                    assertEquals(path, saved.record.capture.text)
+                }
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
+    @Test fun failedMerchantLearningRollsBackCategoryAndCanBeRetried() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "category-rollback-${UUID.randomUUID()}.db"
+        try {
+            LedgerStore(context, dbName).use { store ->
+                val now = System.currentTimeMillis()
+                val capture = Capture(Source.OCR, PaymentApps.WECHAT, "合成付款", now)
+                val bill = ParsedBill(1200, Direction.EXPENSE, "合成商户", "餐饮", now, "TEST-ORDER", true, "")
+                val original = (store.ingest(capture, bill) as IngestResult.Saved).record
+                val key = requireNotNull(MerchantNames.key(bill.merchant))
+                fun profile() = requireNotNull(store.merchantProfile(key, Direction.EXPENSE))
+                val before = profile()
+                assertEquals(MerchantProfiles.SOURCE_AUTO, before.source)
+                val db = store.writableDatabase
+                db.execSQL("CREATE TRIGGER reject_profile BEFORE INSERT ON merchant_profiles BEGIN SELECT RAISE(ABORT,'synthetic failure'); END")
+                val failure = runCatching { store.updateBillCategory(original.id, original.uid, "交通") }.exceptionOrNull()
+                assertTrue(failure is android.database.sqlite.SQLiteException)
+                assertFalse(db.inTransaction())
+                assertEquals(original, store.get(original.id))
+                assertEquals(before, profile())
+                db.execSQL("DROP TRIGGER reject_profile")
+                assertTrue(store.updateBillCategory(original.id, original.uid, "交通"))
+                assertEquals("交通", requireNotNull(store.get(original.id)).bill.category)
+                assertEquals("交通", profile().category)
+                assertEquals(MerchantProfiles.SOURCE_USER, profile().source)
+            }
+        } finally { context.deleteDatabase(dbName) }
+    }
+
     @Test fun defaultOnlyFillsOtherAndManualSelectionSurvivesRepeatedRecognition() {
         val context=ApplicationProvider.getApplicationContext<Context>()
         val dbName="automatic-category-${UUID.randomUUID()}.db"

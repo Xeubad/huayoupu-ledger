@@ -34,6 +34,129 @@ class AutomaticSupplementTest {
         File(context.filesDir,namespace).deleteRecursively();context.deleteSharedPreferences("${namespace}_policy")
     }
 
+    private fun alipay(time: Long, text: String = "付款成功\n¥10.00\n支付宝扣款") =
+        capture(time, text, PaymentApps.ALIPAY)
+
+    private fun payment(id: String? = null) = bill(id).copy(amountCents = 1000, merchant = "支付宝支出")
+
+    private fun assertReviewOnly(original: LedgerRecord, incoming: Capture, detail: ParsedBill): LedgerRecord {
+        val history = store.captureHistory(original.id)
+        assertEquals(1, history.size)
+        val result = store.ingest(incoming, detail, screenshot = second) as IngestResult.Saved
+        assertFalse(result.supplemented)
+        assertEquals(RecordState.REVIEW, result.record.state)
+        assertTrue(result.record.requiresDuplicateConfirmation)
+        assertNull(result.record.duplicateId)
+        assertTrue(store.reconcilePendingDuplicates().isEmpty())
+        assertEquals(result.record, store.pending().single())
+        assertEquals(original, store.posted(at - 1, at + 120_000).single())
+        assertEquals(history, store.captureHistory(original.id))
+        assertArrayEquals(first, store.historyScreenshot(original.id, 1))
+        assertArrayEquals(second, store.historyScreenshot(result.record.id, 1))
+        return result.record
+    }
+
+    @Test fun repeatedUntimedPlaceholderShakeOnlyRequestsConfirmation() {
+        val page = payment().copy(timeExplicit = false)
+        val original = (store.ingest(alipay(at), page, screenshot = first) as IngestResult.Saved).record
+        assertReviewOnly(original, alipay(at + 60_000), page.copy(occurredAt = at + 60_000))
+    }
+
+    @Test fun sameTimedPlaceholderPayloadCannotAttachOrderOrScreenshot() {
+        val original = (store.ingest(alipay(at), payment(), screenshot = first) as IngestResult.Saved).record
+        assertReviewOnly(original, alipay(at + 20_000), payment("DETAIL-ORDER"))
+    }
+
+    @Test fun explicitOrderAfterPlaceholderLiveCaptureOnlyRequestsConfirmation() {
+        val live = payment().copy(occurredAt = at + 15_000, timeExplicit = false,
+            reason = "已识别即时支付成功页；页面未显示交易时间，使用本机捕获时间")
+        val original = (store.ingest(alipay(at + 15_000), live, eventKey = "live", screenshot = first) as IngestResult.Saved).record
+        assertReviewOnly(original, alipay(at + 8 * 3_600_000, "账单详情"), payment("DETAIL-ORDER"))
+    }
+
+    @Test fun unnamedOrderCannotClaimNamedLiveCapture() {
+        val original = automatic()
+        assertReviewOnly(original, capture(at + 3_600_000), bill().copy(merchant = "微信支出"))
+    }
+
+    @Test fun namedOrderCannotClaimUnnamedLiveCapture() {
+        val live = payment().copy(timeExplicit = false, reason = "已识别即时支付成功页")
+        val original = (store.ingest(alipay(at), live, eventKey = "live", screenshot = first) as IngestResult.Saved).record
+        assertReviewOnly(original, alipay(at + 3_600_000, "账单详情"), payment("DETAIL-ORDER").copy(merchant = "合成商户"))
+    }
+
+    private fun partialRefund(): LedgerRecord {
+        val net = payment("ORIGINAL-ORDER").copy(amountCents = 700, refund = RefundInfo("alipay", 1000, 300))
+        val saved = (store.ingest(alipay(at, "已部分退款"), net, screenshot = first) as IngestResult.Saved).record
+        assertEquals(RecordState.POSTED, saved.state)
+        assertEquals(1000L, saved.bill.refund?.originalAmountCents)
+        assertEquals(700L, saved.bill.amountCents)
+        return saved
+    }
+
+    @Test fun newPaymentMatchingOnlyRefundNetAmountPostsSeparately() {
+        val original = partialRefund()
+        val next = payment().copy(amountCents = 700, occurredAt = at + 60_000)
+        val result = store.ingest(alipay(next.occurredAt, "付款成功\n¥7.00"), next, screenshot = second) as IngestResult.Saved
+        assertFalse(result.supplemented)
+        assertNotEquals(original.id, result.record.id)
+        assertEquals(RecordState.POSTED, result.record.state)
+        assertNull(result.record.bill.refund)
+        assertNull(result.record.duplicateId)
+        assertTrue(store.pending().isEmpty())
+        val posted = store.posted(at - 1, at + 120_000)
+        assertEquals(2, posted.size)
+        assertEquals(1400L, posted.sumOf { requireNotNull(it.bill.amountCents) })
+        assertEquals(original, store.get(original.id))
+        assertArrayEquals(first, store.historyScreenshot(original.id, 1))
+        assertArrayEquals(second, store.historyScreenshot(result.record.id, 1))
+    }
+
+    @Test fun rescanningGrossPaymentWithinMinuteOfPartialRefundStillRequiresConfirmation() {
+        val original = partialRefund()
+        val pending = assertReviewOnly(original, alipay(at + 60_000), payment())
+        assertTrue(pending.reason.contains("已退款账单"))
+    }
+
+    @Test fun reopeningLegacyPlaceholderOriginalAfterPartialRefundKeepsOnlyNetExpense() {
+        val saved = partialRefund()
+        store.writableDatabase.execSQL("UPDATE records SET merchant='支付宝扣款' WHERE id=?", arrayOf(saved.id))
+        val original = requireNotNull(store.get(saved.id))
+        assertEquals(700L, original.bill.amountCents)
+        val pending = assertReviewOnly(original, alipay(at + 3_600_000, "原付款详情"), payment())
+        assertTrue(pending.reason.contains("已退款账单"))
+    }
+
+    @Test fun refundAfterUnnamedLiveCaptureCannotPostSecondExpenseOrBindOnRestart() {
+        val live = payment().copy(timeExplicit = false, reason = "已识别即时支付成功页")
+        val original = (store.ingest(alipay(at), live, screenshot = first) as IngestResult.Saved).record
+        val net = payment("DETAIL-ORDER").copy(amountCents = 700, refund = RefundInfo("alipay", 1000, 300))
+        val pending = (store.ingest(alipay(at + 3_600_000, "退款详情"), net, screenshot = second) as IngestResult.Saved).record
+        assertEquals(RecordState.REVIEW, pending.state)
+        assertTrue(store.refundCandidates(pending.id).isEmpty())
+        assertTrue(store.reconcilePendingRefunds().isEmpty())
+        assertEquals(original, store.posted(at - 1, at + 120_000).single())
+        assertEquals(pending, store.pending().single())
+        assertEquals(1, store.captureHistory(original.id).size)
+    }
+
+    @Test fun differentExplicitOrdersWithIdenticalPlaceholderPayloadBothPost() {
+        val a = (store.ingest(alipay(at), payment("ORDER-ONE"), screenshot = first) as IngestResult.Saved).record
+        val b = (store.ingest(alipay(at + 15_000), payment("ORDER-TWO"), screenshot = second) as IngestResult.Saved).record
+        assertNotEquals(a.id, b.id)
+        assertEquals(setOf("ORDER-ONE", "ORDER-TWO"), store.posted(at - 1, at + 120_000).map { it.bill.transactionId }.toSet())
+        assertTrue(store.pending().isEmpty())
+    }
+
+    @Test fun sameExplicitOrderStillSupplementsPlaceholderPayment() {
+        val original = (store.ingest(alipay(at), payment("ORDER-ONE"), screenshot = first) as IngestResult.Saved).record
+        val result = store.ingest(alipay(at + 60_000, "详情"), payment("ORDER-ONE"), screenshot = second) as IngestResult.Saved
+        assertEquals(original.id, result.record.id)
+        assertTrue(result.supplemented)
+        assertEquals(1, store.all().size)
+        assertArrayEquals(second, store.historyScreenshot(original.id, 2))
+    }
+
     @Test fun localLiveCaptureCanBeSupplementedByLocalExplicitRefundWithoutDuplicate() {
         val liveBill=LocalOcrBillParser.parse(listOf("支付成功","付款金额：100.00元","商户名称：合成石化商户").map(::LocalOcrLine),
             0,0,at+15_000,at+15_000,true,PaymentApps.WECHAT)!!

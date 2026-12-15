@@ -9,6 +9,92 @@ import org.junit.Test
 
 class CategoryCatalogTest {
 
+    @Test fun slashAndArchive() {
+        val d = Direction.EXPENSE
+        val source = CategoryTree(
+            custom = listOf(CustomCategory("会员", d), CustomCategory("年费", d, "会员"),
+                CustomCategory("漫游", d, "会员/通讯"), CustomCategory("奖金", Direction.INCOME)),
+            renames = listOf(CategoryRename(d, "会员/通讯", "通信"), CategoryRename(d, "会员/通讯/话费", "手机")),
+            icons = listOf(CategoryIcon(d, "会员/通讯", "wifi"), CategoryIcon(d, "会员/通讯/话费", "phone")),
+            disabled = setOf("会员", "会员/通讯/宽带"),
+            order = listOf("旧项", "会员/通讯", "会员/通讯"),
+            childOrders = mapOf("会员/通讯" to listOf("漫游", "话费"))
+        )
+        val nodes = source.tree(d, false)
+        val group = nodes.first()
+        assertNull(group.parentKey)
+        assertEquals(Key(d, "会员/通讯"), group.key)
+        assertEquals("通信", group.label)
+        assertEquals(listOf("漫游", "手机", "视频会员", "购物会员"), group.children.map { it.label })
+        assertEquals(listOf(0, 1, 2, 3), group.children.map { it.order })
+        assertEquals(group.key, group.children[1].parentKey)
+        assertEquals("会员/通讯/话费", group.children[1].key.path)
+        assertEquals("phone", group.children[1].icon)
+        assertEquals("wifi", group.icon)
+        assertEquals("phone", group.children.first().icon)
+        assertEquals("play", group.children[2].icon)
+        assertFalse(group.children.first().builtIn)
+        assertTrue(nodes.none { it.key.path in listOf("会员", "奖金") })
+        val all = source.tree(d, true)
+        val archived = all.single { it.key.path == "会员" }
+        assertTrue(archived.ownDisabled)
+        assertFalse(archived.children.single().ownDisabled)
+        assertTrue(archived.children.single().effectiveDisabled)
+        assertTrue(all.first().children.last().ownDisabled)
+    }
+
+    @Test fun childIconsUseFullPathThenChildRuleThenDefaultGroupIcon() {
+        val d = Direction.EXPENSE
+        val nodes = CategoryTree(icons = listOf(
+            CategoryIcon(d, "交通", "gift"), CategoryIcon(d, "交通/加油", "gift")
+        )).tree(d, true)
+        assertEquals("gift", nodes.findCategory("交通")?.icon)
+        assertEquals("taxi", nodes.findCategory("交通/打车")?.icon)
+        assertEquals("bus", nodes.findCategory("交通/飞机")?.icon)
+        assertEquals("gift", nodes.findCategory("交通/加油")?.icon)
+        CategoryIcon(d, "会员/通讯/话费", "gift").validate()
+    }
+
+    @Test fun previewCoversEntireCatalogWithSyntheticChanges() {
+        Direction.entries.forEach { direction ->
+            val nodes = sampleCategories(direction)
+            val options = nodes.flatMap { listOf(it) + it.children }
+            assertEquals(CategoryCatalog.builtInNames(direction).toSet(),
+                options.filter { it.builtIn }.map { it.key.path }.toSet())
+            assertFalse(nodes.first().builtIn)
+            assertTrue(options.any { it.builtIn && !it.key.path.endsWith(it.label) })
+            assertTrue(options.none { it.effectiveDisabled || it.label == "封存示例" })
+        }
+    }
+
+    @Test
+    fun `archived custom parents hide their children without matching slash named groups`() {
+        val names = listOf("会员", "会员/年费", "会员/通讯", "会员/通讯/话费", "会员卡", "会员卡/充值")
+        assertEquals(
+            listOf("会员/通讯", "会员/通讯/话费", "会员卡", "会员卡/充值"),
+            CategoryCatalog.usable(names, Direction.EXPENSE, setOf("会员"))
+        )
+        assertEquals(
+            listOf("会员", "会员/年费", "会员卡", "会员卡/充值"),
+            CategoryCatalog.usable(names, Direction.EXPENSE, setOf("会员/通讯"))
+        )
+    }
+
+    @Test
+    fun `every built-in child resolves to its full parent and local name`() {
+        for (direction in Direction.entries) {
+            for (group in CategoryCatalog.groups(direction)) {
+                assertNull(CategoryCatalog.parentOf(direction, group.name))
+                for (child in group.children) {
+                    val path = "${group.name}/$child"
+                    val parent = CategoryCatalog.parentOf(direction, path)
+                    assertEquals(group.name, parent)
+                    assertEquals(child, path.removePrefix("$parent/"))
+                }
+            }
+        }
+    }
+
     @Test
     fun `built-in names expose every top level and child`() {
         Direction.entries.forEach { direction ->
@@ -94,9 +180,11 @@ class CategoryCatalogTest {
     }
 
     @Test
-    fun `fallback categories stay locked`() {
-        assertTrue("其他支出" in net.ankio.ledger.data.CategoryState.lockedPaths)
-        assertTrue("其他收益" in net.ankio.ledger.data.CategoryState.lockedPaths)
+    fun `only the fallback in its own direction stays locked`() {
+        assertTrue(CategoryState.isLocked(Direction.EXPENSE, "其他支出"))
+        assertTrue(CategoryState.isLocked(Direction.INCOME, "其他收益"))
+        assertFalse(CategoryState.isLocked(Direction.EXPENSE, "其他收益"))
+        assertFalse(CategoryState.isLocked(Direction.INCOME, "其他支出"))
     }
 
     @Test

@@ -3,6 +3,10 @@ package net.ankio.ledger.data
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import net.ankio.ledger.core.Direction
+import net.ankio.ledger.core.Source
+import net.ankio.ledger.core.isTrustedMerchant
+
+internal fun LedgerRecord.excludesManualMerchant() = capture.source == Source.MANUAL && !manualMerchantEligible
 
 /** 单个商户的记账档案；只存记账需要的字段，不存原始截图或自由文本。 */
 data class MerchantProfile(
@@ -22,6 +26,7 @@ data class MerchantProfile(
  */
 object MerchantProfiles {
     const val TABLE = "merchant_profiles"
+    internal const val HAS_MERCHANT = "(r.source<>'MANUAL' OR COALESCE(r.manual_merchant, TRIM(r.merchant)<>r.category)=1)"
     const val SOURCE_USER = "user"
     const val SOURCE_AUTO = "auto"
     const val RECENT_LIMIT = 20
@@ -70,7 +75,7 @@ object MerchantProfiles {
         }
 
     fun upsert(db: SQLiteDatabase, profile: MerchantProfile) {
-        db.insertWithOnConflict(
+        check(db.insertWithOnConflict(
             TABLE, null,
             ContentValues().apply {
                 put("merchant_key", profile.merchantKey)
@@ -83,7 +88,7 @@ object MerchantProfiles {
                 put("updated_at", profile.updatedAt)
             },
             SQLiteDatabase.CONFLICT_REPLACE,
-        )
+        ) != -1L) { "商户档案写入失败" }
     }
 
     /**
@@ -96,12 +101,15 @@ object MerchantProfiles {
         direction: Direction,
         category: String,
         now: Long = System.currentTimeMillis(),
+        recordUid: String? = null,
     ): Boolean {
         val name = merchant.trim()
         if (name.isEmpty() || CategoryResolver.isFallback(category)) return false
         val key = MerchantNames.key(name) ?: return false
+        if (recordUid != null && !MerchantKnowledge.canLearn(db, recordUid, key, direction)) return false
+        if (recordUid == null && MerchantKnowledge.forgotten(db, key, direction)) return false
         val existing = get(db, key, direction)
-        if (existing?.source == SOURCE_USER) return false
+        if (existing?.source == SOURCE_USER || MerchantChoiceStore.preference(db, key, direction) != null) return false
         upsert(
             db,
             MerchantProfile(
@@ -119,34 +127,26 @@ object MerchantProfiles {
     }
 
     /**
-     * 一次性回填：从已入账账单聚合出缺失的 auto 档案；已有档案一律不动。
+     * 从已入账账单聚合缺失的 auto 分类，保留已有标签和备注。
      * 每个商户按出现次数最高的分类取一条，兜底分类跳过。
      */
     fun backfillFromRecords(db: SQLiteDatabase): Int {
-        val rows = db.rawQuery(
-            """SELECT merchant, direction, category, COUNT(*) AS n FROM records
-               WHERE state = 'POSTED' AND merchant <> '' AND category <> ''
-               GROUP BY merchant, direction, category
-               ORDER BY merchant, direction, n DESC""",
-            null,
-        ).use { cursor ->
-            buildList {
-                while (cursor.moveToNext()) add(Triple(cursor.getString(0), cursor.getString(1), cursor.getString(2)))
-            }
-        }
         var added = 0
         db.beginTransaction()
         try {
-            val seen = mutableSetOf<String>()
-            rows.forEach { (merchant, rawDirection, category) ->
-                val direction = Direction.entries.firstOrNull { it.name == rawDirection } ?: return@forEach
-                val key = MerchantNames.key(merchant) ?: return@forEach
-                // 同一商户第一行即最高频分类；命中过就跳过后续分类。
-                if (!seen.add(key + "/" + direction.name)) return@forEach
-                if (CategoryResolver.isFallback(category)) return@forEach
-                if (get(db, key, direction) != null) return@forEach
-                upsert(db, MerchantProfile(key, direction, merchant, category, source = SOURCE_AUTO))
-                added++
+            val counts = mutableMapOf<Pair<String, Direction>, MutableMap<String, Int>>()
+            val names = mutableMapOf<Pair<String, Direction>, String>()
+            evidence(db) { key, direction, name, category ->
+                val id = key to direction
+                names.putIfAbsent(id, name)
+                val tally = counts.getOrPut(id) { mutableMapOf() }
+                tally[category] = (tally[category] ?: 0) + 1
+            }
+            counts.forEach { (id, tally) ->
+                val (key, direction) = id
+                val category = tally.maxBy { it.value }.key
+                val existing = get(db, key, direction)
+                if (existing?.category.isNullOrEmpty() && learn(db, names.getValue(id), direction, category, now = 0)) added++
             }
             db.setTransactionSuccessful()
         } finally {
@@ -161,7 +161,8 @@ object MerchantProfiles {
         db.beginTransaction()
         try {
             profiles.forEach { profile ->
-                if (get(db, profile.merchantKey, profile.direction) != null) return@forEach
+                if (get(db, profile.merchantKey, profile.direction) != null ||
+                    MerchantKnowledge.hasDecision(db, profile.merchantKey, profile.direction)) return@forEach
                 upsert(db, profile)
                 added++
             }
@@ -173,14 +174,21 @@ object MerchantProfiles {
     }
 
     /** 最近更新的档案，供识别时注入提示词；用户确认过的档案优先于自动学习，当前商户由调用方另外查找。 */
-    fun recent(db: SQLiteDatabase, direction: Direction, limit: Int = RECENT_LIMIT): List<MerchantProfile> =
+    fun recent(
+        db: SQLiteDatabase,
+        direction: Direction,
+        limit: Int = RECENT_LIMIT,
+        trustedOnly: Boolean = false,
+    ): List<MerchantProfile> =
         db.rawQuery(
             "SELECT merchant_key, merchant_name, category, tags, note, source, updated_at FROM $TABLE " +
-                "WHERE direction = ? ORDER BY (source = '" + SOURCE_USER + "') DESC, updated_at DESC LIMIT ?",
-            arrayOf(direction.name, limit.toString()),
+                "WHERE direction = ? ORDER BY (source = '$SOURCE_USER') DESC, updated_at DESC LIMIT ?",
+            arrayOf(direction.name, if (trustedOnly) "-1" else limit.toString()),
         ).use { cursor ->
             buildList {
-                while (cursor.moveToNext()) {
+                // 识别先跳过历史占位档案，再取足有效条数；备份和档案管理仍能读到原记录。
+                while ((!trustedOnly || size < limit) && cursor.moveToNext()) {
+                    if (trustedOnly && (!isTrustedMerchant(cursor.getString(1)) || cursor.getString(2).isBlank())) continue
                     add(
                         MerchantProfile(
                             merchantKey = cursor.getString(0),
@@ -206,14 +214,32 @@ object MerchantProfiles {
         merchant: String,
         direction: Direction,
         limit: Int = 20,
-    ): Map<String, Int> = db.rawQuery(
-        """SELECT category, COUNT(*) FROM (
-             SELECT category FROM records
-             WHERE merchant = ? AND direction = ? AND state = 'POSTED' AND category <> ''
-             ORDER BY occurred_at DESC LIMIT ?
-           ) GROUP BY category""",
-        arrayOf(merchant, direction.name, limit.toString()),
-    ).use { cursor ->
-        buildMap { while (cursor.moveToNext()) put(cursor.getString(0), cursor.getInt(1)) }
+    ): Map<String, Int> {
+        val key = MerchantNames.key(merchant) ?: return emptyMap()
+        return buildMap {
+            evidence(db, key, direction, limit) { _, _, _, category -> put(category, (get(category) ?: 0) + 1) }
+        }
+    }
+
+    /** 先按来源和遗忘界限过滤，再截取最近的合格样本。重建与推断使用同一条读取路径。 */
+    private fun evidence(db: SQLiteDatabase, key: String? = null, direction: Direction? = null, limit: Int = Int.MAX_VALUE,
+                         visit: (String, Direction, String, String) -> Unit) {
+        val filter = if (key == null) "" else "AND o.merchantKey=? AND r.direction=?"
+        db.rawQuery("""SELECT o.writeKind,o.eligible,o.seq,COALESCE(c.forgotThrough,0),o.merchantKey,r.direction,r.merchant,r.category
+            FROM record_origin o JOIN records r ON r.uid=o.recordUid
+            LEFT JOIN merchant_choice c ON c.[key]=o.merchantKey AND c.direction=r.direction
+            WHERE r.state='POSTED' AND r.category<>'' AND o.merchantKey IS NOT NULL AND COALESCE(c.mode,'')<>'FORGET'
+              AND $HAS_MERCHANT
+              AND NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=r.id)
+              $filter ORDER BY r.occurred_at DESC,r.id DESC""",
+            key?.let { arrayOf(it, requireNotNull(direction).name) }).use { c ->
+            var accepted = 0
+            while (accepted < limit && c.moveToNext()) {
+                if (!c.eligibleEvidence()) continue
+                val side = Direction.entries.firstOrNull { it.name == c.getString(5) } ?: continue
+                visit(c.getString(4), side, c.getString(6), c.getString(7))
+                accepted++
+            }
+        }
     }
 }
