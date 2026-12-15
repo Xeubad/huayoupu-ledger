@@ -30,26 +30,6 @@
 .stats-pick-fields>label{display:grid;gap:6px}
 .stats-pick-fields input{width:100%;min-width:0}
 #stats-pick-error{color:var(--danger)}
-.stats-trend{margin-top:14px;padding:16px}
-.stats-trend-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:0 0 12px}
-.stats-trend h2{margin:0;font-size:1rem}
-.stats-trend-types{display:flex;flex-wrap:wrap;gap:2px;padding:3px;border-radius:16px;background:#f1f5f3}
-.stats-trend-types button{min-height:44px;padding:4px 10px;border-radius:13px;background:none;color:#566079;font:inherit;font-size:.78em}
-.stats-trend-types button[aria-pressed=true]{background:#fff;color:#226d4c;font-weight:700;box-shadow:0 1px 4px #10142114}
-.stats-trend-types button:focus-visible{outline:2px solid #226d4c;outline-offset:-2px}
-/* 零线画在滚动容器上而不是每根柱里，柱子之间才不会出现断口；高度按 112px 绘图区换算。 */
-.stats-trend-points{display:flex;overflow-x:auto;padding:4px 0 8px;gap:0;background:linear-gradient(to top,transparent calc(27px + var(--zero-px,0px)),#60796b calc(27px + var(--zero-px,0px)),#60796b calc(29px + var(--zero-px,0px)),transparent calc(29px + var(--zero-px,0px)))}
-.stats-trend-point{flex:1 0 46px;display:grid;gap:6px;min-width:0;padding:4px 0;border-radius:6px;background:none;color:var(--ink);font:inherit;font-size:.72rem;text-align:center;transition:background-color .15s ease,transform .15s ease}
-.stats-trend-point:hover,.stats-trend-point:active{background:#e6f0eb}
-.stats-trend-point:active{transform:scale(.97)}
-.stats-trend-point:focus-visible{outline:2px solid #226d4c;outline-offset:-2px;background:#e6f0eb}
-/* WebView 的按钮网格不一定拉伸子元素，直接给百分比柱形的容器指定高度。 */
-.stats-plot{position:relative;display:block;height:112px;background-image:linear-gradient(90deg,#f1f4f8 1px,transparent 1px);background-size:calc(100% / 7) 100%}
-.stats-plot i{position:absolute;left:calc(50% - 6px);bottom:var(--bottom,0%);height:var(--size);width:12px;border-radius:4px 4px 0 0;background:#00846d}
-.stats-plot i.negative{border-radius:4px 4px 0 0;background:#a44a2c}
-.stats-trend-values{margin-top:10px}
-.stats-trend-values table{width:100%;text-align:left;font-variant-numeric:tabular-nums}
-.stats-trend-values td:last-child,.stats-trend-values th:last-child{text-align:right}
 .stats-range-controls button[hidden],#stats [hidden]{display:none}
 
 /* 环图与引线使用同一坐标系等比缩放，图例换行不影响引线落点。 */
@@ -89,15 +69,6 @@
 .ranking-bar i{display:block;height:100%;border-radius:3px;background:#00846d}
 .ranking-meta{flex:0 0 auto;color:#818ba0;font-size:.72rem}
 
-/* 趋势：浅色竖网格衬托柱形，选中项用胶囊提示，轴标签按刻度稀疏显示。 */
-.stats-plot{background-image:linear-gradient(90deg,#f1f4f8 1px,transparent 1px);background-size:calc(100% / 7) 100%}
-.stats-trend-label{display:block;min-height:1.2em;color:#818ba0;font-size:.66rem;white-space:nowrap}
-.stats-trend-picked{display:block;width:fit-content;margin:0 auto 10px;padding:7px 14px;border-radius:999px;background:#f4f7f5;border:1px solid #e2ebe6;color:#315d50;font:inherit;font-size:.78rem}
-.stats-trend-picked b{font-weight:600;color:#00846d;margin-left:6px}
-.stats-trend-picked i{font-style:normal;margin-left:6px;color:#9aa7b5}
-.stats-trend-point.picked{background:#e6f0eb}
-.stats-trend-point.picked .stats-plot i{box-shadow:0 0 0 2px #fff,0 0 0 3px #00846d}
-
 /* 单笔排行：名次、图标、名称与副标题、金额。 */
 .stats-top{display:grid;gap:2px;padding:6px}
 .stats-top-row{display:flex;align-items:center;gap:10px;width:100%;min-height:64px;padding:8px 6px;border-radius:10px;background:none;color:var(--ink);font:inherit;text-align:left}
@@ -107,19 +78,116 @@
 .stats-top-info small{color:#818ba0;font-size:.74rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .stats-top .category-amount{color:#00846d;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
 
-/* 账单汇总：总计、均值和每个区间并排收支，金额右对齐便于纵向比较。 */
-.stats-summary{padding:10px 12px;overflow-x:auto}
-.stats-summary-table{width:100%;border-collapse:collapse;font-size:.8rem;font-variant-numeric:tabular-nums}
-.stats-summary-table th,.stats-summary-table td{padding:9px 4px;text-align:right;white-space:nowrap}
-.stats-summary-table thead th{border-bottom:1px solid #eef2f7;color:#818ba0;font-weight:500}
-.stats-summary-table th:first-child,.stats-summary-table td:first-child{text-align:left;color:#5d6b7f}
-.stats-summary-table tbody tr+tr th,.stats-summary-table tbody tr+tr td{border-top:1px solid #f4f7fa}
-.stats-summary-table td:nth-child(2){color:#00846d}
-.stats-summary-table td:nth-child(3){color:#c2703a}
-.stats-summary-table td:nth-child(4){color:#315d50}
-.stats-summary-table .negative{color:#a44a2c}
-.stats-summary-table .summary-total th,.stats-summary-table .summary-total td{font-weight:700;color:#101421}
-.stats-summary-table .summary-total td:nth-child(2){color:#00846d}
-.stats-summary-table .summary-total td:nth-child(3){color:#c2703a}
-.stats-summary-table .summary-total td:nth-child(4){color:#315d50}
-.stats-summary-table .summary-average th,.stats-summary-table .summary-average td{color:#818ba0}
+/* 四栏与显示设置 */
+.stats-page-controls {display:grid;gap:8px;margin-bottom:12px;min-width:0}
+#stats .stats-tabs {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:0;padding:4px}
+#stats .stats-tabs button {min-width:0;min-height:44px;padding:6px 2px;white-space:normal}
+#stats-display-settings {justify-self:end}
+#stats-display-settings, .stats-summary-modes button, .stats-chart-modes button, .stats-trend-types button,
+.stats-page-status button, #stats-display-preferences button, #stats-default-chart {
+  min-height:44px;padding:6px 10px;border-radius:10px;background:var(--soft);color:var(--accent);font:inherit;
+}
+#stats :is(.stats-summary-modes,.stats-chart-modes,.stats-trend-types) button[aria-pressed=true] {
+  background:var(--selected);color:var(--accent);box-shadow:inset 0 -2px var(--accent);font-weight:700;
+}
+#stats [data-stats-panel]:not([hidden]) {display:grid;gap:12px;min-width:0}
+#stats [data-stats-module] {min-width:0;margin-block:0}
+.stats-page-status, .stats-panel-empty {padding:10px;color:var(--muted);overflow-wrap:anywhere}
+#stats-display-preferences {display:grid;gap:12px;min-width:0;padding:4px}
+#stats-display-preferences fieldset {min-width:0;margin:0;padding:6px 8px;border:1px solid var(--line);border-radius:12px}
+#stats-display-preferences legend {padding-inline:5px;font-weight:700}
+.stats-setting-row {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px;padding:4px 0}
+.stats-setting-row+.stats-setting-row {border-top:1px solid var(--line)}
+.stats-setting-row label {display:flex;min-height:44px;align-items:center;gap:8px;cursor:pointer}
+.stats-setting-row input {width:19px;height:19px;accent-color:var(--action)}
+.stats-setting-row div {display:flex;gap:4px;margin-inline-start:auto}
+#stats-display-preferences button:disabled {opacity:.5}
+#stats-default-chart {max-width:100%;border:1px solid var(--line)}
+
+/* 表格和趋势轴各自在卡片内滚动，避免长日期或大额把整个页面撑宽。 */
+.stats-summary {padding:10px 12px}
+.stats-table-scroll, .stats-chart-scroll {max-width:100%;overflow-x:auto;overscroll-behavior-inline:contain;padding:3px}
+.stats-summary-table,.stats-value-table {width:100%;border-collapse:collapse;font-size:.85rem;font-variant-numeric:tabular-nums}
+.stats-summary-table :is(th,td),.stats-value-table :is(th,td) {padding:7px 5px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line)}
+.stats-summary-table :is(th,td):first-child,.stats-value-table th:first-child {text-align:left}
+.stats-summary-table thead,.stats-value-table thead,.summary-average {color:var(--muted)}
+.stats-summary-table .summary-total {font-weight:700}
+.stats-summary-table button,.stats-value-table button,.stats-heat-highest button {
+  min-height:44px;padding:4px 5px;border-radius:6px;background:var(--soft);color:var(--accent);font:inherit;text-align:left;
+}
+.stats-summary-modes,.stats-chart-modes,.stats-trend-types,.stats-series-legend {display:flex;flex-wrap:wrap;gap:4px}
+.stats-summary-modes,.stats-chart-modes {margin-bottom:10px}
+.stats-summary-modes button,.stats-chart-modes button,.stats-trend-types button {font-size:.85rem}
+.stats-trend,.stats-module-card {padding:12px}
+.stats-trend-header {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+.stats-trend h2,.stats-module-card h2 {margin:0;font-size:1rem;line-height:1.5}
+.stats-module-card h2 {margin-bottom:8px}
+.stats-series-legend {gap:4px 12px;color:var(--muted);font-size:.8rem;margin-bottom:8px;font-variant-numeric:tabular-nums}
+.stats-series-legend span {display:inline-flex;align-items:center;gap:4px}
+.stats-series-legend i {width:.7em;height:.7em;border-radius:2px;background:var(--series-color)}
+.stats-series-expense {--series-color:var(--action)}
+.stats-series-income {--series-color:var(--stats-income,#226150)}
+.stats-series-legend .stats-series-income i,.stats-chart-markers .stats-series-income {border-radius:8px 8px 2px 2px}
+.stats-series-balance {--series-color:var(--accent)}
+.stats-trend-picked {min-height:44px;width:100%;margin:0 0 6px;padding:6px 8px;border-radius:10px;background:var(--soft);color:var(--ink);font:inherit;font-size:.8rem;text-align:left;overflow-wrap:anywhere}
+.stats-chart-axis {--plot-height:128px;position:relative;min-width:calc(var(--points) * 34px)}
+.stats-chart-cross-year {min-width:calc(var(--points) * 5.5em)}
+.stats-chart-axis::before {content:'';position:absolute;top:calc(var(--plot-height) * var(--zero-offset));left:0;right:0;border-top:1px solid var(--muted);pointer-events:none}
+.stats-line-path {position:absolute;inset:0 0 auto;width:100%;height:var(--plot-height);overflow:visible;pointer-events:none}
+.stats-line-path polyline {fill:none;stroke:var(--accent);stroke-width:2}
+.stats-chart-points {display:grid;grid-template-columns:repeat(var(--points),minmax(0,1fr));position:relative}
+.stats-chart-point {display:grid;gap:4px;min-width:0;padding:0;border-radius:7px;background:transparent;color:var(--muted);font:inherit;font-size:.73rem;text-align:center}
+.stats-chart-point.picked,.stats-chart-point:hover {background:var(--selected)}
+#stats .stats-chart-point:focus-visible,#stats .stats-heat-grid button:focus-visible {outline-offset:-2px}
+.stats-chart-markers {position:relative;height:var(--plot-height);display:flex;justify-content:center;gap:2px;border-inline-start:1px solid var(--line)}
+.stats-chart-markers i {position:relative;align-self:flex-end;bottom:var(--mark-bottom);background:var(--series-color);border-radius:3px}
+.stats-chart-markers .stats-bar-mark {width:26%;min-height:2px;height:var(--mark-height)}
+.stats-chart-markers .stats-line-mark {width:8px;height:8px;transform:translateY(50%);border-radius:50%}
+.stats-chart-markers .stats-negative-mark {background:var(--danger)}
+.stats-axis-label {min-height:1.4em;overflow-wrap:anywhere}
+.stats-trend-values {margin-top:12px}
+.stats-trend-values summary,.stats-heat-highest summary {min-height:44px;padding:10px 4px;color:var(--accent);cursor:pointer}
+
+/* 各月沿用同一颜色等级。符号和纹理同时区分范围外、零笔、净零和负值。 */
+.stats-heat-legend {display:flex;flex-wrap:wrap;gap:5px 10px;margin:8px 0;padding:0;list-style:none;color:var(--muted);font-size:.8rem}
+.stats-heat-legend li {display:flex;gap:5px;align-items:center}
+.stats-heat-legend i {display:inline-block;width:1em;height:1em;border:1px solid var(--line);border-radius:3px}
+.stats-heat-highest {padding:8px;border:1px solid var(--line);border-radius:10px;color:var(--ink);font-size:.9rem}
+.stats-heat-highest button {margin:3px}
+.stats-heat-inspect {min-height:2.8em;margin:6px 0;font-size:.85rem}
+.stats-heat-month {min-width:0;padding-block:8px;border-top:1px solid var(--line)}
+.stats-heat-month h3 {margin:0 0 4px;font-size:.9rem}
+.stats-heat-grid {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;font-variant-numeric:tabular-nums}
+.stats-heat-grid :is(button,span) {display:grid;place-items:center;min-width:0;min-height:34px;padding:0;border-radius:6px;font:inherit;font-size:.8rem}
+.stats-heat-grid .stats-heat-weekday {min-height:24px;color:var(--muted)}
+.stats-heat-grid [data-heat-state] {border:1px solid var(--line);color:var(--ink)}
+.stats-heat-grid button:hover {border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+:is([data-heat-state=outside],[data-legend-state=outside]) {background:repeating-linear-gradient(135deg,var(--surface) 0 3px,var(--line) 3px 4px)}
+:is([data-heat-state=empty],[data-legend-state=empty]) {background:var(--surface)}
+:is([data-heat-state=zero],[data-legend-state=zero]) {background:radial-gradient(circle at center,var(--line) 1px,var(--soft) 1px) 0 0/5px 5px}
+:is([data-heat-state=negative],[data-legend-state=negative]) {background:var(--soft);color:var(--danger);border-style:dashed!important}
+:is([data-heat-state=level-1],[data-legend-state=level-1]) {background:var(--selected)}
+:is([data-heat-state=level-2],[data-legend-state=level-2]) {background:#f1bf93;color:#332319}
+:is([data-heat-state=level-3],[data-legend-state=level-3]) {background:#b66840;color:#1c100a}
+:is([data-heat-state=level-4],[data-legend-state=level-4]) {background:#853f18;color:#fff7ef}
+.stats-heat-grid :is([data-heat-state=level-2],[data-heat-state=level-3]) {color:#1c100a}
+.stats-heat-grid [data-heat-state=level-4] {color:#fff7ef}
+.stats-heat-grid [data-heat-state=negative] {color:var(--danger)}
+
+.stats-dimension-list {display:grid;gap:0}
+.stats-dimension-row {display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:6px;width:100%;min-height:48px;padding:7px 5px;border:0;border-bottom:1px solid var(--line);background:none;color:var(--ink);font:inherit;text-align:left;overflow-wrap:anywhere}
+.stats-dimension-row:last-child {border-bottom:0}
+button.stats-dimension-row:hover {background:var(--soft)}
+.stats-dimension-row strong {max-width:44vi;color:var(--accent);font-variant-numeric:tabular-nums;text-align:right}
+.stats-dimension-row small,[data-stats-module=insights] small {display:block;color:var(--muted)}
+.stats-dimension-bar {display:block;height:5px;margin-top:5px;overflow:hidden;border-radius:3px;background:var(--line)}
+.stats-dimension-bar::after {content:'';display:block;width:var(--bar-width);height:100%;border-radius:inherit;background:var(--accent)}
+.stats-dimension-bar[data-sign=negative]::after {background:repeating-linear-gradient(135deg,var(--danger) 0 3px,transparent 3px 5px)}
+[data-stats-module=insights] p {margin:8px 0;line-height:1.6;overflow-wrap:anywhere}
+.stats-details-updated {color:var(--accent);overflow-wrap:anywhere}
+#stats #stats-type strong {white-space:normal;overflow-wrap:anywhere}
+.large-text #stats :is(.stats-summary-table,.stats-value-table,.stats-heat-grid button,.stats-heat-grid span) {font-size:1rem}
+.large-text .stats-heat-grid :is(button,span) {min-height:40px}
+@media (prefers-reduced-motion:reduce) {
+  #stats :is(.stats-chart-point,.stats-heat-grid button,.stats-dimension-row) {transition:none;animation:none}
+}

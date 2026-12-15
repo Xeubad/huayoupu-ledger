@@ -175,6 +175,7 @@ const StatisticsPeriod = (() => {
  }
  function bind(){
   restore();
+  StatisticsDisplay.bind();
   $('stats-type').querySelectorAll('button').forEach(button=>button.onclick=()=>{
    statsType=button.dataset.type;
    save();
@@ -185,19 +186,18 @@ const StatisticsPeriod = (() => {
   $('stats-prev').onclick=()=>move(-1);
   $('stats-next').onclick=()=>move(1);
  }
- function renderTrend(summary,range){
-  renderStatisticsTrend(summary,range,trendType);
+ function renderTrend(summary,range,scope){
   $('stats-trend').querySelectorAll('[data-trend-type]').forEach(button=>{
    const active=button.dataset.trendType===trendType;
    button.setAttribute('aria-pressed',String(active));
-   // 沿用本次摘要与筛选，只重画趋势，不重新读取或刷新页面其他卡片。
    button.onclick=()=>{
     if(active)return;
     trendType=button.dataset.trendType;
     save();
-    renderTrend(summary,range);
+    renderTrend(summary,range,scope);
    };
   });
+  renderStatisticsTrend(summary,range,trendType,scope);
  }
  // 助手结果卡“查看明细”：把卡片实际区间设成自定义范围，再重画统计页。
  function setCustom(from,through){
@@ -206,36 +206,231 @@ const StatisticsPeriod = (() => {
   if(typeof page!=='undefined'&&page==='stats')drawStats();
   return true;
  }
- return {get type(){return type},range,budgetMonth,render,label,buckets,bind,comparison,renderTrend,setCustom};
+ return {get type(){return type},today,range,budgetMonth,render,label,buckets,bind,comparison,renderTrend,setCustom};
 })();
 
-function statsRecords(range){
+const StatisticsDisplay=(()=>{
+ const defaults={overview:['summary','comparison','top'],trend:['chart'],structure:['categories','merchants','accounts'],
+  analysis:['insights','hours','weekdays','amountBands']};
+ const labels={summary:'账单汇总',comparison:'上期对比',top:'单笔排行',chart:'金额趋势',categories:'分类明细',
+  merchants:'商家排行',accounts:'账户排行',insights:'消费洞察',hours:'消费时段',weekdays:'一周消费',amountBands:'消费金额分布'};
+ const tabs={overview:'概览',trend:'趋势',structure:'结构',analysis:'分析'};
+ const chartModes={line:'折线',bar:'柱状',dual:'收支双柱',cumulative:'累计',table:'数值表',heatmap:'支出热力图'};
+ const storageKey='ledger.statistics.display.v1';
+ let preferences,active='overview',summaryMode='recent',current=null;
+ let midnightTimer=null,readFrame=null,pendingRead=null,pageHidden=false;
+ const fresh=()=>({order:Object.fromEntries(Object.entries(defaults).map(([tab,items])=>[tab,[...items]])),hidden:[],chart:'bar'});
+ function restore(){
+  preferences=fresh();
+  try{
+   const saved=JSON.parse(localStorage.getItem(storageKey));
+   if(!saved)return;
+   for(const [tab,items] of Object.entries(defaults)){
+    const order=saved.order?.[tab];
+    if(Array.isArray(order))preferences.order[tab]=[...new Set([...order.filter(id=>items.includes(id)),...items])];
+   }
+   if(Array.isArray(saved.hidden))preferences.hidden=saved.hidden.filter(id=>Object.prototype.hasOwnProperty.call(labels,id));
+   if(Object.prototype.hasOwnProperty.call(chartModes,saved.chart))preferences.chart=saved.chart;
+  }catch(_){/* 存储不可用时继续使用当前展示设置。 */}
+ }
+ function save(){try{localStorage.setItem(storageKey,JSON.stringify(preferences))}catch(_){}}
+ function render(){
+  const ready=statisticsHasBills(current?.summary?.totals)&&(!pendingRead||
+   current.scope.revision===pendingRead.revision&&current.scope.calendarDay===pendingRead.calendarDay&&statisticsScopeMatches(current.scope));
+  document.querySelectorAll('[data-stats-tab]').forEach(button=>{
+   const selected=button.dataset.statsTab===active;
+   button.classList.toggle('active',selected);
+   button.setAttribute('aria-pressed',String(selected));
+  });
+  $('stats-type').hidden=(!ready&&!pendingRead)||active==='trend';
+  document.querySelectorAll('[data-stats-panel]').forEach(panel=>{
+   const tab=panel.dataset.statsPanel;
+   panel.hidden=!ready||tab!==active;
+   let visible=0;
+   const previous=Array.from(panel.querySelectorAll('[data-stats-module]'),node=>node.dataset.statsModule);
+   const order=preferences.order[tab];
+   for(const id of order){
+    const module=panel.querySelector(`[data-stats-module="${id}"]`);
+    if(!module)continue;
+    if(previous.some((key,i)=>key!==order[i]))panel.append(module);
+    module.hidden=preferences.hidden.includes(id)||(id==='top'&&(!current?.direction||!current.summary?.top?.some(row=>row.direction===current.direction)));
+    if(!module.hidden)visible++;
+   }
+   let empty=panel.querySelector('.stats-panel-empty');
+   if(!empty){empty=document.createElement('p');empty.className='empty-state stats-panel-empty';empty.textContent='此栏暂无可显示的模块';}
+   panel.append(empty);
+   empty.hidden=visible>0;
+  });
+ }
+ function settings(scroll=0,focus){
+  const fields=Object.entries(preferences.order).map(([tab,items])=>`<fieldset><legend>${tabs[tab]}</legend>${items.map((id,i)=>
+   `<div class="stats-setting-row"><label><input type="checkbox" data-module-visible="${id}" ${preferences.hidden.includes(id)?'':'checked'}>${labels[id]}</label>
+    ${items.length>1?`<div><button type="button" data-move-module="${id}" data-offset="-1" aria-label="上移${labels[id]}" ${i===0?'disabled':''}>上移</button>
+    <button type="button" data-move-module="${id}" data-offset="1" aria-label="下移${labels[id]}" ${i===items.length-1?'disabled':''}>下移</button></div>`:''}</div>`).join('')}</fieldset>`).join('');
+  showSheet('统计显示设置',`<div id="stats-display-preferences">${fields}<label for="stats-default-chart">趋势图偏好</label>
+   <select id="stats-default-chart">${Object.entries(chartModes).map(([key,label])=>`<option value="${key}" ${key===preferences.chart?'selected':''}>${label}</option>`).join('')}</select>
+   <button type="button" id="stats-reset-display">恢复默认显示</button></div>`);
+  const content=$('sheet-content');content.scrollTop=scroll;
+  content.querySelectorAll('[data-module-visible]').forEach(input=>input.onchange=()=>{
+   const id=input.dataset.moduleVisible;
+   preferences.hidden=preferences.hidden.filter(key=>key!==id);
+   if(!input.checked)preferences.hidden.push(id);
+   save();render();
+  });
+  content.querySelectorAll('[data-move-module]').forEach(button=>button.onclick=()=>{
+   const id=button.dataset.moveModule, offset=Number(button.dataset.offset);
+   const order=Object.values(preferences.order).find(items=>items.includes(id));
+   const from=order.indexOf(id), next=from+offset;
+   if(next<0||next>=order.length)return;
+   [order[from],order[next]]=[order[next],order[from]];
+   save();render();
+   settings(content.scrollTop,`[data-move-module="${id}"][data-offset="${order[next+offset]?offset:-offset}"]`);
+  });
+  $('stats-default-chart').onchange=event=>setChart(event.target.value);
+  $('stats-reset-display').onclick=()=>{
+   preferences=fresh();save();render();redrawTrend();settings(content.scrollTop,'#stats-reset-display');
+  };
+  if(focus)content.querySelector(focus)?.focus({preventScroll:true});
+ }
+ function redrawTrend(){
+  if(!pendingRead&&active==='trend'&&current?.summary)StatisticsPeriod.renderTrend(current.summary,current.range,current.scope);
+ }
+ function setChart(mode){preferences.chart=mode;save();redrawTrend();}
+ function isVisible(){return page==='stats'&&!pageHidden&&document.visibilityState!=='hidden'}
+ function clearMidnight(){clearTimeout(midnightTimer);midnightTimer=null;}
+ function scheduleMidnight(){
+  clearMidnight();
+  if(!isVisible())return;
+  const now=new Date(Date.now());
+  const next=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1);
+  midnightTimer=setTimeout(refresh,next-now);
+ }
+ function pause(){
+  clearMidnight();
+  if(readFrame!==null)cancelAnimationFrame(readFrame);
+  readFrame=null;
+ }
+ function leave(){pause();pendingRead=null;}
+ function load(scope){
+  scheduleMidnight();
+  if(!native&&isVisible()){applyStatistics(scope,collectStatistics(scope));return}
+  if(readFrame!==null)cancelAnimationFrame(readFrame);
+  readFrame=null;
+  const status=$('stats-page-status');
+  if(!pendingRead){
+   status.textContent='正在加载统计…';status.hidden=false;
+   for(const metric of ['expense','income','balance'])$(`stats-${metric}`).textContent='—';
+  }
+  pendingRead=scope;
+  render();
+  refreshStatisticsDrill(scope);
+  if(!isVisible())return;
+  // 将加载提示绘制一帧，随后才调用会阻塞主线程的原生桥。
+  readFrame=requestAnimationFrame(()=>{
+   readFrame=requestAnimationFrame(()=>{
+    readFrame=null;
+    if(!isVisible()||pendingRead!==scope)return;
+    if(!statisticsScopeMatches(scope)||scope.calendarDay!==StatisticsPeriod.today()){drawStats();return}
+    const result=collectStatistics(scope);
+    if(!isVisible()||pendingRead!==scope)return;
+    if(!statisticsScopeMatches(scope)||scope.calendarDay!==StatisticsPeriod.today()){drawStats();return}
+    pendingRead=null;
+    applyStatistics(scope,result);
+   });
+  });
+ }
+ function bind(){
+  restore();
+  document.querySelectorAll('[data-stats-tab]').forEach(button=>button.onclick=()=>{
+   active=button.dataset.statsTab;
+   if(pendingRead||!needsRefresh()){
+    render();redrawTrend();
+   }else drawStats();
+  });
+  document.addEventListener('visibilitychange',()=>{if(isVisible())refresh(false);else pause()});
+  window.addEventListener('pagehide',()=>{pageHidden=true;pause()});
+  window.addEventListener('pageshow',()=>{pageHidden=false;refresh(false)});
+  $('stats-display-settings').onclick=()=>settings();
+ }
+ function show(summary,range,direction,scope){
+  if(!current||!['from','through','monthly'].every(key=>current.range[key]===range[key])||
+   current.scope.reimbursement!==scope.reimbursement||current.scope.period!==scope.period)summaryMode='recent';
+  current={summary,range,direction,scope};
+  render();redrawTrend();
+ }
+ function needsRefresh(){
+  return !current||current.scope.revision!==statisticsRevision()||
+   current.scope.calendarDay!==StatisticsPeriod.today()||!statisticsScopeMatches(current.scope);
+ }
+ function refresh(listChanged){
+  if(!isVisible())return;
+  if(listChanged||pendingRead||needsRefresh())drawStats();
+  else scheduleMidnight();
+ }
+ return {bind,show,load,leave,refresh,chartModes,labels,setChart,get summaryMode(){return summaryMode},
+  set summaryMode(mode){summaryMode=mode},get chart(){return preferences.chart}};
+})();
+
+function statsRecords(range,reimbursement){
  return records.filter(row=>{
   const day=localTime(row.occurredAt).slice(0,10);
   return row.state==='POSTED'&&day>=range.from&&day<=range.through&&
-   (!statsReimbursement||!!row.requiresReimbursement===(statsReimbursement==='required'))&&
+   (!reimbursement||!!row.requiresReimbursement===(reimbursement==='required'))&&
    (row.direction==='EXPENSE'||row.direction==='INCOME'&&statisticalAmount(row)>0);
  });
 }
-function readStatistics(range){
+const statisticsPreviewDimensions={merchants:'merchant',accounts:'account',hours:'hour',weekdays:'weekday',amountBands:'amountBand'};
+const statisticsPreviewAmountBands=[
+ [0,'negative','负净额'],[1,'zero','0 元'],[1000,'under10','大于 0 至不足 10 元'],[10000,'10to100','10 至不足 100 元'],
+ [50000,'100to500','100 至不足 500 元'],[100000,'500to1000','500 至不足 1000 元'],[Infinity,'atLeast1000','1000 元及以上']
+];
+// 浏览器预览的聚合和明细共享原生契约中的维度键。
+function statisticsPreviewDimension(row,type,accountNames){
+ switch(type){
+  case 'merchant': {
+   const label=row.merchant?.trim();
+   if(!label)return ['unfilled','未填写商家'];
+   const key=row.merchantKey?.trim()?`merchant:${row.merchantKey}`:`text:${label}`;
+   return [key,label];
+  }
+  case 'account':return accountNames.has(row.accountUid)?[`account:${row.accountUid}`,accountNames.get(row.accountUid)]:['unknown','未知账户'];
+  case 'hour': {
+   const hour=new Date(row.occurredAt).getHours();
+   return [String(hour),`${String(hour).padStart(2,'0')}:00`];
+  }
+  case 'weekday': {
+   const day=new Date(row.occurredAt).getDay()||7;
+   return [String(day),`周${'一二三四五六日'[day-1]}`];
+  }
+  case 'amountBand': {
+   const amount=statisticalAmount(row);
+   const [,key,label]=statisticsPreviewAmountBands.find(([upper])=>amount<upper);
+   return [key,label];
+  }
+ }
+}
+function statisticsPreviewAccounts(){return new Map(accounts.map(account=>[account.uid,account.name]));}
+function statisticsRecordOrder(a,b){return b.occurredAt-a.occurredAt||b.id-a.id;}
+function readStatistics(range,reimbursement=statsReimbursement,revision){
  if(native?.statisticsRange){
-  const response=JSON.parse(native.statisticsRange(range.from,range.through,range.monthly,statsReimbursement));
+  const response=JSON.parse(native.statisticsRange(range.from,range.through,range.monthly,reimbursement));
   if(!response.ok)throw Error(response.error);
+  if(revision&&Object.prototype.hasOwnProperty.call(response,'revision')&&response.revision!==revision)throw Error('账本版本已变化');
   return response.summary;
  }
  if(native)throw Error('统计读取失败');
- const totals={income:0,expense:0,incomeCount:0,expenseCount:0}, categories=new Map(), subcategories=new Map(), buckets=new Map();
-
- const rows=statsRecords(range), top=[];
+ const totals={income:0,expense:0,incomeCount:0,expenseCount:0};
+ const categories=new Map(), subcategories=new Map(), buckets=new Map(), dailyBuckets=new Map();
+ const dimensions=Object.entries(statisticsPreviewDimensions).map(([field,type])=>({field,type,groups:new Map()}));
+ const rows=statsRecords(range,reimbursement), top=[], accountNames=statisticsPreviewAccounts();
  const directories={expense:categoryGroups('expense',true),income:categoryGroups('income',true)};
  for(const row of rows){
   const type=row.direction==='INCOME'?'income':'expense', amount=statisticalAmount(row);
   totals[type]+=amount;totals[type+'Count']++;
-  const bucket=localTime(row.occurredAt).slice(0,range.monthly?7:10);
+  const day=localTime(row.occurredAt).slice(0,10),bucket=range.monthly?day.slice(0,7):day;
   // 排行按一级聚合；完整分类另存一份，点开一级时用来展开二级。
   const parent=categoryGroupingPath(directories[type],row.category);
-  for(const [groups,value] of [[categories,parent],[buckets,bucket]]){
-
+  for(const [groups,value] of [[categories,parent],[buckets,bucket],[dailyBuckets,day]]){
    const id=JSON.stringify([row.direction,value]);
    const entry=groups.get(id)||{direction:row.direction,name:value,key:value,amount:0,count:0};
    entry.amount+=amount;entry.count++;groups.set(id,entry);
@@ -243,64 +438,82 @@ function readStatistics(range){
   const subKey=JSON.stringify([row.direction,row.category]);
   const sub=subcategories.get(subKey)||{direction:row.direction,name:row.category,parent,amount:0,count:0};
   sub.amount+=amount;sub.count++;subcategories.set(subKey,sub);
-
+  for(const {type:dimension,groups} of dimensions){
+   const [key,label]=statisticsPreviewDimension(row,dimension,accountNames);
+   const id=JSON.stringify([row.direction,key]);
+   const entry=groups.get(id)||{direction:row.direction,key,label,amount:0,count:0,drill:{type:dimension,key}};
+   if(label<entry.label)entry.label=label;
+   entry.amount+=amount;entry.count++;groups.set(id,entry);
+  }
  }
- // 与原生查询保持同序：先按净额倒序，再按时间倒序。
+ // 与原生查询保持同序：净额、时间和 ID 依次倒序。
  for(const direction of ['EXPENSE','INCOME']){
   top.push(...rows.filter(row=>row.direction===direction)
-   .sort((a,b)=>statisticalAmount(b)-statisticalAmount(a)||b.occurredAt-a.occurredAt)
+   .sort((a,b)=>statisticalAmount(b)-statisticalAmount(a)||statisticsRecordOrder(a,b))
    .slice(0,6).map(row=>({id:row.id,merchant:row.merchant,category:row.category,note:row.note,
     amount:statisticalAmount(row),occurredAt:row.occurredAt,direction})));
  }
- return {totals,categories:[...categories.values()].sort((a,b)=>b.amount-a.amount),subcategories:[...subcategories.values()].sort((a,b)=>b.amount-a.amount),buckets:[...buckets.values()],top};
-
+ const compare=(a,b)=>a<b?-1:Number(a>b);
+ const bucketOrder=(a,b)=>compare(a.key,b.key)||compare(a.direction,b.direction);
+ return {totals,categories:[...categories.values()].sort((a,b)=>b.amount-a.amount),
+  subcategories:[...subcategories.values()].sort((a,b)=>b.amount-a.amount),
+  buckets:[...buckets.values()].sort(bucketOrder),dailyBuckets:[...dailyBuckets.values()].sort(bucketOrder),top,
+  ...Object.fromEntries(dimensions.map(({field,groups})=>[field,[...groups.values()].sort((a,b)=>b.amount-a.amount||
+   compare(a.direction,b.direction)||compare(a.key,b.key))]))};
 }
 function statisticsMoney(cents){return `${cents<0?'−':''}¥ ${money(Math.abs(cents||0))}`}
 const statisticsReimbursements={'':'全部',required:'需要报销',notRequired:'无需报销'};
 function statisticsRevision(){
  try{
   if(!native)return 'preview';
-  return String(native.statisticsRevision?native.statisticsRevision():dataRevision);
+  const revision=native.statisticsRevision?native.statisticsRevision():dataRevision;
+  return typeof revision==='string'?revision:'';
  }catch(_){return ''}
 }
+function statisticsTimeZone(){return Intl.DateTimeFormat().resolvedOptions().timeZone}
 function statisticsScopeMatches(scope){
  const range=StatisticsPeriod.range();
  return scope.period===StatisticsPeriod.type&&scope.metric===statsType&&scope.reimbursement===statsReimbursement&&
-  scope.range.from===range.from&&scope.range.through===range.through;
+  scope.range.from===range.from&&scope.range.through===range.through&&scope.timeZone===statisticsTimeZone()&&
+  (!scope.comparisonDay||scope.comparisonDay===StatisticsPeriod.today());
 }
 function statisticsSlice(range,totals,metric){
  const count=metric==='balance'?totals.incomeCount+totals.expenseCount:totals[metric+'Count'];
  return {from:range.from,through:range.through,amountCents:statisticsMetric(totals,metric),count};
 }
-function bindStatisticsAnalysis(range,totals,comparison,revision){
+function bindStatisticsAnalysis(scope,totals,comparison){
+ const {range,revision,calendarDay}=scope;
  const button=$('stats-analyze');
  const stable=revision&&revision===statisticsRevision();
  button.disabled=!stable||!comparison;
  button.onclick=null;
  AssistantScreen.refreshStatistics(!stable||!comparison);
  if(!stable){
+  $('stats-retry')?.remove();
   $('stats-compare-range').hidden=true;
   $('stats-change').innerHTML='账本版本已变化或暂不可用 <button type="button" id="stats-retry">重试</button>';
   $('stats-retry').onclick=drawStats;
  }
  if(button.disabled)return;
- const scope={period:StatisticsPeriod.type,metric:statsType,reimbursement:statsReimbursement,revision,range};
+ // 今日变化也可能改变对比截齐规则，单独记录分析预览的日期。
+ const analysisScope={...scope,comparisonDay:calendarDay};
  // 只在用户主动分析时提取聚合值，排除摘要中的商户、备注和单笔排行。
  button.onclick=()=>{
-  if(!statisticsScopeMatches(scope)||revision!==statisticsRevision()){
+  if(!statisticsScopeMatches(analysisScope)||revision!==statisticsRevision()){
    drawStats();
    AssistantScreen.refreshStatistics(true,true);
    return;
   }
   const {current,currentTotals,previous,prior,change}=comparison;
   AssistantScreen.showStatistics({
-   ...scope,definition:'按本地日期含首尾，仅计已入账账单。支出按净额，收入仅计正数，结余为收入减支出。',
+   ...analysisScope,definition:'按本地日期含首尾，仅计已入账账单。支出按净额，收入仅计正数，结余为收入减支出。',
    range:statisticsSlice(range,totals,scope.metric),
    comparison:{current:statisticsSlice(current,currentTotals,scope.metric),previous:statisticsSlice(previous,prior,scope.metric),change}
   });
  };
 }
 function drawPeriodStats(){
+ if(page!=='stats')return;
  const range=StatisticsPeriod.range();
  StatisticsPeriod.render(range);
  document.querySelectorAll('#stats-type button').forEach(button=>{
@@ -310,33 +523,75 @@ function drawPeriodStats(){
  document.querySelectorAll('#stats-reimbursement button').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.reimbursement===statsReimbursement)));
  $('stats-reimbursement-prefix').hidden=!!statsReimbursement;
  $('stats-reimbursement-value').textContent=statisticsReimbursements[statsReimbursement];
- const balance=statsType==='balance';
- const direction=balance?'':statsType==='income'?'INCOME':'EXPENSE';
- const name=statisticsMetricNames[statsType];
- $('analysis-label').textContent=balance?'本期结余':`${name}总计`;
- $('stats-label').textContent=`总${name}`;
- const revision=statisticsRevision();
- let summary;
- try {summary=readStatistics(range)} catch (_) {summary=null}
- const totals=summary?.totals;
- for(const metric of ['expense','income','balance']){
-  $(`stats-${metric}`).textContent=totals?statisticsMoney(statisticsMetric(totals,metric)):'—';
- }
- $('analysis-total').textContent=$(`stats-${statsType}`).textContent;
- $('stats-total').textContent=$('analysis-total').textContent;
- $('stats-count').textContent=totals&&!balance?`共 ${totals[statsType+'Count']} 笔`:'';
- document.querySelector('#stats .stats-chart').hidden=balance||!summary;
- $('stats-ranking-heading').hidden=$('ranking').hidden=balance||!summary;
- const comparison=drawStatisticsComparison(summary,range);
- bindStatisticsAnalysis(range,totals,comparison,revision);
- if(!balance&&summary)drawStatisticsCategories(summary,range,direction);
- // 结余视图下单笔排行混合收支没有意义，汇总表仍按收支两列展示。
- $('stats-top-heading').hidden=$('stats-top').hidden=balance||!summary;
- $('stats-summary-heading').hidden=$('stats-summary').hidden=!summary;
- if(!balance&&summary)drawStatisticsTop(summary,range,direction);
- if(summary)drawStatisticsSummary(summary,range);
- StatisticsPeriod.renderTrend(summary,range);
+ const scope={period:StatisticsPeriod.type,metric:statsType,reimbursement:statsReimbursement,revision:statisticsRevision(),range,
+  calendarDay:StatisticsPeriod.today(),timeZone:statisticsTimeZone()};
+ const analyze=$('stats-analyze');
+ analyze.disabled=true;analyze.onclick=null;
+ AssistantScreen.refreshStatistics();
+ StatisticsDisplay.load(scope);
 }
+function collectStatistics(scope){
+ const {range,reimbursement,revision}=scope;
+ let summary;
+ try{summary=readStatistics(range,reimbursement,revision)}catch(_){summary=null}
+ return {summary,comparison:readStatisticsComparison(summary,scope)};
+}
+function applyStatistics(scope,{summary,comparison}){
+ const {range,metric,revision}=scope;
+ const balance=metric==='balance',direction=balance?'':metric.toUpperCase();
+ const name=statisticsMetricNames[metric];
+ const stable=revision&&revision===statisticsRevision();
+ const status=$('stats-page-status');
+ const failure=!summary||!stable;
+ const empty=!failure&&!statisticsHasBills(summary.totals);
+ status.hidden=!failure&&!empty&&!!comparison;
+ status.textContent=failure?(stable?'统计读取失败 ':'账本版本已变化或暂不可用 '):empty?'本期暂无账单':'';
+ if(failure)summary=null;
+ const totals=summary?.totals;
+ const focusedSource=statisticsFocusSource(document.activeElement);
+ drawStatisticsComparison(comparison);
+ bindStatisticsAnalysis(scope,totals,comparison);
+ const retry=$('stats-retry');
+ if(retry){
+  if(!failure)status.append(document.createTextNode(`${empty?'。':''}上期对比读取失败 `));
+  status.append(retry);
+ }
+ StatisticsDisplay.show(summary,range,direction,scope);
+ if(!summary||empty){refreshStatisticsDrill();return}
+ for(const metric of ['expense','income','balance']) $(`stats-${metric}`).textContent=statisticsMoney(statisticsMetric(totals,metric));
+ $('analysis-label').textContent=balance?'本期结余':`${name}总计`;
+ $('analysis-total').textContent=$(`stats-${metric}`).textContent;
+ drawStatisticsSummary(summary,range,scope);
+ const structureDirection=direction||'EXPENSE';
+ const structureName=statisticsMetricNames[structureDirection.toLowerCase()];
+ $('stats-ranking-heading').textContent=`${structureName}分类明细`;
+ $('stats-label').textContent=`总${structureName}`;
+ $('stats-total').textContent=statisticsMoney(totals[structureDirection.toLowerCase()]);
+ $('stats-count').textContent=`共 ${totals[structureDirection.toLowerCase()+'Count']} 笔`;
+ drawStatisticsCategories(summary,range,structureDirection,scope);
+ if(direction)drawStatisticsTop(summary,direction,scope);
+ for(const key of ['merchants','accounts','hours','weekdays','amountBands']){
+  renderStatisticsDimension(summary,key,['merchants','accounts'].includes(key)?structureDirection:'EXPENSE',scope);
+ }
+ renderStatisticsInsights(summary,scope,comparison);
+ if(focusedSource&&!focusedSource.source.isConnected&&document.activeElement===document.body){
+  focusedSource.find()?.focus({preventScroll:true});
+ }
+ refreshStatisticsDrill();
+}
+function refreshStatisticsDrill(pendingScope){
+ if($('sheet').open&&(pendingScope||!sheetClosing))$('sheet-content').firstElementChild?._refreshStatistics?.(pendingScope);
+}
+function statisticsFocusSource(source){
+ const keys=['data-stats-drill','data-ranking-category','data-summary-drill','data-bucket','data-heat-date','data-table-date'];
+ const key=keys.find(key=>source?.hasAttribute(key));
+ if(!key)return null;
+ const container=source.parentElement?.closest('[id]');
+ const value=source.getAttribute(key);
+ const region=key==='data-heat-date'?(source.closest('.stats-heat-month')?'.stats-heat-month ':'.stats-heat-highest '):'';
+ return {source,find:()=>source.isConnected?source:container?.querySelector(`${region}[${key}="${CSS.escape(value)}"]`)};
+}
+function statisticsHasBills(totals){return Boolean(totals&&(totals.expenseCount>0||totals.incomeCount>0))}
 // 用分的整数比值取整，避免 29 / 200 * 100 在半入边界落到 14.5 以下。
 function statisticsChangePercent(delta,base){
  if(!Number.isSafeInteger(delta)||!Number.isSafeInteger(base)||base<=0)return NaN;
@@ -344,34 +599,39 @@ function statisticsChangePercent(delta,base){
  const rounded=(BigInt(Math.abs(delta))*100n+denominator/2n)/denominator;
  return Math.sign(delta)*Number(rounded);
 }
-function drawStatisticsComparison(summary,range){
- const change=$('stats-change'), dates=$('stats-compare-range');
- dates.hidden=true;
+function readStatisticsComparison(summary,{range,revision,reimbursement,metric}){
  try{
   if(!summary)throw Error();
   const {current,previous,label}=StatisticsPeriod.comparison(range);
   // 对比只用合计，按月汇总可避免长范围生成不需要的逐日数据。
-  const prior=readStatistics({...previous,monthly:true}).totals;
-  const currentTotals=current.through===range.through?summary.totals:readStatistics({...current,monthly:true}).totals;
-  const {amountCents:before,count}=statisticsSlice(previous,prior,statsType), after=statisticsMetric(currentTotals,statsType);
+  const priorSummary=readStatistics({...previous,monthly:true},reimbursement,revision);
+  const currentSummary=current.through===range.through?summary:readStatistics({...current,monthly:true},reimbursement,revision);
+  const prior=priorSummary.totals, currentTotals=currentSummary.totals;
+  const {amountCents:before,count}=statisticsSlice(previous,prior,metric), after=statisticsMetric(currentTotals,metric);
   const delta=after-before;
-  const percent=statsType==='balance'?null:statisticsChangePercent(delta,before);
+  const percent=metric==='balance'?null:statisticsChangePercent(delta,before);
   const difference=delta===0?'金额持平':`较${label}${delta>0?'增加':'减少'} ${Number.isSafeInteger(percent)?`${Math.abs(percent)}%`:statisticsMoney(Math.abs(delta))}`;
-  change.textContent=count?difference:'上期暂无账单';
-  dates.textContent=`${StatisticsPeriod.label(current)} 对比 ${StatisticsPeriod.label(previous)}`;
-  dates.hidden=false;
-  return {current,currentTotals,previous,prior,change:change.textContent};
- }catch(_){
+  return {current,currentTotals,currentSummary,previous,prior,priorSummary,change:count?difference:'上期暂无账单'};
+ }catch(_){return null}
+}
+function drawStatisticsComparison(comparison){
+ const change=$('stats-change'),dates=$('stats-compare-range');
+ dates.hidden=!comparison;
+ if(comparison){
+  change.textContent=comparison.change;
+  dates.textContent=`${StatisticsPeriod.label(comparison.current)} 对比 ${StatisticsPeriod.label(comparison.previous)}`;
+ }else{
   change.innerHTML='统计读取失败 <button type="button" id="stats-retry">重试</button>';
   $('stats-retry').onclick=drawStats;
  }
 }
 function statisticsMetric(totals,type){return type==='balance'?totals.income-totals.expense:totals[type]}
-function drawStatisticsCategories(summary,range,direction){
+function drawStatisticsCategories(summary,range,direction,scope){
  const ranked=(summary?.categories||[]).filter(row=>row.direction===direction);
- const total=ranked.reduce((sum,row)=>sum+row.amount,0);
+ const shareable=ranked.every(row=>row.amount>=0);
+ const total=shareable?ranked.reduce((sum,row)=>sum+row.amount,0):0;
  const visible=ranked.length>6?[...ranked.slice(0,5),{name:'其他分类',amount:ranked.slice(5).reduce((sum,row)=>sum+row.amount,0)}]:ranked;
- const percentage=row=>(row.amount/(total||1)*100).toFixed(0);
+ const percentage=row=>(total?row.amount/total*100:0).toFixed(0);
  let end=0;
  const displayName=row=>categoryLabel(row.name,direction).trim()||'未分类';
 
@@ -384,33 +644,29 @@ function drawStatisticsCategories(summary,range,direction){
   return `${chartColors[i]} ${start}% ${end}%`;
  }).join(',')+')':'var(--surface-2, #e6edf2)';
  $('donut-labels').innerHTML=statisticsDonutLabels(labels);
- $('chart-labels').innerHTML=visible.map((row,i)=>`<div class="legend-row"><i class="dot" style="background:${chartColors[i]}" aria-hidden="true"></i><span>${escapeText(displayName(row))}</span><span>${percentage(row)}%</span></div>`).join('')||'<span class="muted small">暂无分类数据</span>';
- $('ranking').innerHTML=ranked.map(row=>`<button type="button" data-ranking-category="${escapeText(row.name)}" class="category-row ranking-row">${categoryBadge(row.name,direction)}<span class="category-middle ranking-info"><span class="ranking-line"><span class="category-name">${escapeText(displayName(row))}</span><span class="percentage">${percentage(row)}%</span></span><span class="ranking-scale"><span class="ranking-bar" aria-hidden="true"><i style="width:${percentage(row)}%"></i></span><span class="ranking-meta">${row.count} 笔</span></span></span><span class="category-amount">${statisticsMoney(row.amount)}</span><span class="chevron" aria-hidden="true">›</span></button>`).join('')||'<div class="empty-state">本期暂无这类账单</div>';
+ $('chart-labels').innerHTML=visible.map((row,i)=>`<div class="legend-row"><i class="dot" style="background:${chartColors[i]}" aria-hidden="true"></i><span>${escapeText(displayName(row))}</span>${total?`<span>${percentage(row)}%</span>`:''}</div>`).join('')||'<span class="muted small">暂无分类数据</span>';
+ $('ranking').innerHTML=ranked.map(row=>`<button type="button" data-ranking-category="${escapeText(row.name)}" class="category-row ranking-row">${categoryBadge(row.name,direction)}<span class="category-middle ranking-info"><span class="ranking-line"><span class="category-name">${escapeText(displayName(row))}</span>${total?`<span class="percentage">${percentage(row)}%</span>`:''}</span><span class="ranking-scale"><span class="ranking-bar" aria-hidden="true"><i style="width:${percentage(row)}%"></i></span><span class="ranking-meta">${row.count} 笔</span></span></span><span class="category-amount">${statisticsMoney(row.amount)}</span><span class="chevron" aria-hidden="true">›</span></button>`).join('')||'<div class="empty-state">本期暂无这类账单</div>';
  $('ranking').querySelectorAll('[data-ranking-category]').forEach((button,index)=>{
   const row=ranked[index];
-  button.onclick=()=>openCategoryBreakdown(summary,row,range,direction);
+  button.onclick=()=>openCategoryBreakdown(summary,row,range,direction,scope);
  });
 }
-function openCategoryBreakdown(summary,row,range,direction){
+function openCategoryBreakdown(summary,row,range,direction,scope){
  const subs=(summary?.subcategories||[]).filter(item=>item.direction===direction&&item.parent===row.name).sort((a,b)=>b.amount-a.amount);
- // 只有一级本身（未细分）时没有可展开内容，直接进明细。
  const name=categoryLabel(row.name,direction);
- if(subs.length<2){showStatisticsDetails(name,range,direction,row.name,row.count,row.amount);return}
+ const all=()=>openStatisticsDrill(scope,range,direction,'categoryTree',row.name,name,row,updated=>
+  updated.categories?.find(item=>item.direction===direction&&item.name===row.name));
+ if(!subs.length||(subs.length===1&&subs[0].name===row.name)){all();return}
  const label=item=>item.name===item.parent?'未细分':categoryLabel(item.name,direction).split('/').pop();
  showSheet(`${name} · 二级分类`,
-  subs.map(item=>`<button class="sheet-row" data-breakdown="${escapeText(item.name)}"><span>${escapeText(label(item))}</span><span>${statisticsMoney(item.amount)} · ${item.count} 笔</span></button>`).join('')+
-  `<button class="sheet-row breakdown-all" data-breakdown-all><span>看「${escapeText(name)}」全部账单</span><span>${statisticsMoney(row.amount)}</span></button>`);
- document.querySelectorAll('[data-breakdown]').forEach(button=>{
-  const item=subs.find(value=>value.name===button.dataset.breakdown);
-  button.onclick=()=>{
-   const directOnly=item.name===item.parent;
-   const title=directOnly?`${name} · 未细分`:categoryLabel(item.name,direction);
-   closeSheet();
-   showStatisticsDetails(title,range,direction,item.name,item.count,item.amount,null,null,{directOnly});
-  };
+  subs.map(item=>`<button type="button" class="sheet-row" data-breakdown="${escapeText(item.name)}"><span>${escapeText(label(item))}</span><span>${statisticsMoney(item.amount)} · ${item.count} 笔</span></button>`).join('')+
+  `<button type="button" class="sheet-row breakdown-all" data-breakdown-all><span>看「${escapeText(name)}」全部账单</span><span>${statisticsMoney(row.amount)}</span></button>`);
+ $('sheet-content').querySelectorAll('[data-breakdown]').forEach((button,index)=>{
+  const item=subs[index],title=item.name===item.parent?`${name} · 未细分`:categoryLabel(item.name,direction);
+  button.onclick=()=>openStatisticsDrill(scope,range,direction,'categoryExact',item.name,title,item,updated=>
+   updated.subcategories?.find(candidate=>candidate.direction===direction&&candidate.name===item.name));
  });
- const all=document.querySelector('[data-breakdown-all]');
- if(all)all.onclick=()=>{closeSheet();showStatisticsDetails(name,range,direction,row.name,row.count,row.amount)};
+ $('sheet-content').querySelector('[data-breakdown-all]').onclick=all;
 }
 
 function statisticsDonutLabels(labels){
@@ -434,7 +690,7 @@ function statisticsDonutLabels(labels){
   }).join('');
  }).join('');
 }
-function drawStatisticsTop(summary,range,direction){
+function drawStatisticsTop(summary,direction,scope){
  const root=$('stats-top'), name=direction==='INCOME'?'收入':'支出';
  const rows=(summary?.top||[]).filter(row=>row.direction===direction);
  if(!rows.length){root.innerHTML=`<p class="empty-state">本期暂无${name}账单</p>`;return}
@@ -447,82 +703,192 @@ function drawStatisticsTop(summary,range,direction){
  }).join('');
  root.querySelectorAll('[data-top-record]').forEach(button=>{
   button.onclick=()=>{
+   if(scope.revision!==statisticsRevision()||!statisticsScopeMatches(scope))return;
    const anchor=button.getBoundingClientRect();
    // 打开失败时保持原列表，不做额外跳转。
    if(!openRecord(Number(button.dataset.topRecord),false,anchor,()=>drawStats()))button.focus({preventScroll:true});
   };
  });
 }
-function drawStatisticsSummary(summary,range){
- const root=$('stats-summary');
- const rows=new Map();
- for(const entry of summary?.buckets||[]){
-  const cell=rows.get(entry.key)||{expense:0,income:0};
-  if(entry.direction==='INCOME')cell.income+=entry.amount;else cell.expense+=entry.amount;
-  rows.set(entry.key,cell);
- }
- // 用完整桶列表补齐没有账单的区间，统计范围里的空缺也要显示为 0。
- const buckets=StatisticsPeriod.buckets(range).map(bucket=>({...bucket,...(rows.get(bucket.key)||{expense:0,income:0})}));
- const totals={expense:summary?.totals?.expense||0,income:summary?.totals?.income||0};
- // 均值按区间总天数（或总月数）平摊，和账单汇总的日期范围对齐；有账单的天数会让稀疏数据显得虚高。
- const average={expense:Math.round(totals.expense/buckets.length),income:Math.round(totals.income/buckets.length)};
- const balance=cell=>cell.income-cell.expense;
- const money=cell=>cell>0?`+${statisticsMoney(cell)}`:statisticsMoney(cell);
- const label=bucket=>range.monthly?`${Number(bucket.key.slice(5))}月`:`${Number(bucket.key.slice(5,7))}.${Number(bucket.key.slice(8))}`;
- const line=(name,cells,className='')=>`<tr${className?` class="${className}"`:''}><th scope="row">${name}</th><td>${statisticsMoney(cells.expense)}</td><td>${statisticsMoney(cells.income)}</td><td class="${balance(cells)<0?'negative':''}">${money(balance(cells))}</td></tr>`;
- root.innerHTML=`<table class="stats-summary-table"><thead><tr><th scope="col">日期</th><th scope="col">支出</th><th scope="col">收入</th><th scope="col">结余</th></tr></thead><tbody>${line('总计',totals,'summary-total')}${line(range.monthly?'月均':'日均',average,'summary-average')}${buckets.map(bucket=>line(label(bucket),bucket)).join('')}</tbody></table>`;
-}
-function renderStatisticsTrend(summary,range,metric){
- const root=$('stats-trend-content'),name=statisticsMetricNames[metric];
- const direction=metric==='balance'?'':metric.toUpperCase();
- $('stats-trend-title').textContent=`${name}趋势`;
- const entries=(summary?.buckets||[]).filter(bucket=>!direction||bucket.direction===direction);
- if(!entries.length){root.innerHTML=`<p class="empty-state">${summary?'暂无趋势数据':'趋势暂不可用'}</p>`;return}
- const lookup=new Map();
- for(const entry of entries){
-  const point=lookup.get(entry.key)||{amount:0,count:0};
-  point.amount+=(entry.direction==='EXPENSE'&&!direction?-1:1)*entry.amount;
-  point.count+=entry.count;
-  lookup.set(entry.key,point);
- }
- const buckets=StatisticsPeriod.buckets(range).map(bucket=>({...bucket,amount:0,count:0,...lookup.get(bucket.key)}));
- const positive=buckets.reduce((max,bucket)=>Math.max(max,bucket.amount),0);
- const negative=buckets.reduce((max,bucket)=>Math.max(max,-bucket.amount),0);
- const span=positive+negative||1,zero=negative/span*100;
- // 轴标签按约 6 个刻度稀疏显示，首尾必显，避免窄屏挤成一片。
- const step=Math.max(1,Math.ceil(buckets.length/6));
- const first=Math.max(0,buckets.findIndex(bucket=>bucket.amount));
- root.innerHTML=`<button type="button" class="stats-trend-picked" id="stats-trend-picked"></button><div class="stats-trend-points">${buckets.map((bucket,index)=>{
-  // 用同一标尺绘制正负值，零线随两个方向的最大金额移动。
-  const bottom=(negative+Math.min(bucket.amount,0))/span*100;
-  const amount=statisticsMoney(bucket.amount),date=StatisticsPeriod.label(bucket);
-  const text=range.monthly?`${Number(bucket.key.slice(5))}月`:`${Number(bucket.key.slice(8))}日`;
-  const show=index===0||index===buckets.length-1||index%step===0;
-  return `<button type="button" class="stats-trend-point" data-bucket="${bucket.key}" aria-label="${date} ${amount}" title="${amount}"><span class="stats-plot"><i class="${bucket.amount<0?'negative':''}" style="--size:${Math.abs(bucket.amount)/span*100}%;--bottom:${bottom}%" aria-hidden="true"></i></span><span class="stats-trend-label">${show?text:''}</span></button>`;
- }).join('')}</div><details class="stats-trend-values"><summary>查看趋势数值</summary><table><thead><tr><th scope="col">日期</th><th scope="col">${name}</th></tr></thead><tbody>${buckets.map(bucket=>`<tr><td>${StatisticsPeriod.label(bucket)}</td><td>${statisticsMoney(bucket.amount)}</td></tr>`).join('')}</tbody></table></details>`;
- const picked=$('stats-trend-picked');
- // 零线高度按绘图区 112px 换算成像素，交给滚动容器统一绘制，避免柱间断口。
- root.querySelector('.stats-trend-points').style.setProperty('--zero-px',`${112*zero/100}px`);
- const select=(index)=>{
-  const bucket=buckets[index];
-  picked.innerHTML=`<span>${StatisticsPeriod.label(bucket)}</span><b>${name} ${statisticsMoney(bucket.amount)}</b><i aria-hidden="true">›</i>`;
-  picked.onclick=()=>showStatisticsDetails(`${name}明细`,bucket,direction,null,bucket.count,bucket.amount);
-  root.querySelectorAll('.stats-trend-point').forEach((button,position)=>button.classList.toggle('picked',position===index));
+function drawStatisticsSummary(summary,range,scope){
+ const root=$('stats-summary'), totals=summary.totals;
+ const directions=['expense','income'].filter(key=>totals[key+'Count']>0);
+ const buckets=statisticsBuckets(summary.buckets,range);
+ const average=Object.fromEntries(directions.map(key=>[key,Math.round(totals[key]/buckets.length)]));
+ average.balance=Math.round(statisticsMetric(totals,'balance')/buckets.length);
+ const mode=StatisticsDisplay.summaryMode;
+ const valid=buckets.filter(bucket=>bucket.expenseCount+bucket.incomeCount>0);
+ const shown=(mode==='complete'?buckets:mode==='expanded'?valid:valid.slice(-5)).slice().reverse();
+ const crossYear=range.from.slice(0,4)!==range.through.slice(0,4);
+ const label=bucket=>crossYear?bucket.key:range.monthly?`${Number(bucket.key.slice(5))}月`:`${Number(bucket.key.slice(5,7))}.${Number(bucket.key.slice(8))}`;
+ const line=(name,cells,attributes)=>{
+  const balance=cells.balance??statisticsMetric(cells,'balance');
+  return `<tr ${attributes}><th scope="row">${name}</th>${directions.map(key=>`<td data-summary-metric="${key}">${statisticsMoney(cells[key])}</td>`).join('')}
+   <td data-summary-metric="balance" class="${balance<0?'negative':''}">${balance>0?'+':''}${statisticsMoney(balance)}</td></tr>`;
  };
- select(first);
- root.querySelectorAll('[data-bucket]').forEach((button,index)=>{
-  const bucket=buckets[index];
-  button.onclick=()=>{
-   select(index);
-   showStatisticsDetails(`${name}明细`,bucket,direction,null,bucket.count,bucket.amount);
-  };
+ const modes=[['recent','最近 5 个期间'],...(valid.length>5?[['expanded','展开']]:[]),['complete','完整周期']];
+ const controls=modes.map(([key,name])=>`<button type="button" data-summary-mode="${key}" aria-pressed="${mode===key}">${name}</button>`).join('');
+ root.innerHTML=`<div class="stats-summary-modes" role="group" aria-label="显示期间">${controls}</div><div class="stats-table-scroll"><table class="stats-summary-table">
+  <thead><tr><th scope="col">日期</th>${directions.map(key=>`<th scope="col">${statisticsMetricNames[key]}</th>`).join('')}<th scope="col">结余</th></tr></thead>
+  <tbody>${line('总计',totals,'class="summary-total"')}${line(range.monthly?'月均':'日均',average,'class="summary-average"')}${shown.map(bucket=>
+   line(bucket.expenseCount+bucket.incomeCount?`<button type="button" data-summary-drill="${bucket.key}" aria-label="${StatisticsPeriod.label(bucket)}账单明细">${label(bucket)}</button>`:label(bucket),
+    bucket,`data-summary-bucket="${bucket.key}"`)).join('')}</tbody></table></div>`;
+ root.querySelectorAll('[data-summary-mode]').forEach(button=>button.onclick=()=>{
+  const next=button.dataset.summaryMode;
+  if(next===mode)return;
+  StatisticsDisplay.summaryMode=next;drawStatisticsSummary(summary,range,scope);
+  root.querySelector(`[data-summary-mode="${next}"]`).focus({preventScroll:true});
+ });
+ const byKey=new Map(shown.map(bucket=>[bucket.key,bucket]));
+ root.querySelectorAll('[data-summary-drill]').forEach(button=>button.onclick=()=>{
+  const bucket=byKey.get(button.dataset.summaryDrill);
+  openStatisticsBucket(scope,bucket,directions.length===1?directions[0]:'balance');
  });
 }
-function showStatisticsDetails(title,range,direction,category,count,amount,loadPage,analysis,{directOnly=false}={}){
- const reimbursement=analysis?.reimbursement??statsReimbursement;
+function statisticsBuckets(entries,range){
+ const cells=new Map();
+ for(const entry of entries||[]){
+  const cell=cells.get(entry.key)||{expense:0,income:0,expenseCount:0,incomeCount:0};
+  const metric=entry.direction==='INCOME'?'income':'expense';
+  cell[metric]+=entry.amount;cell[metric+'Count']+=entry.count;
+  cells.set(entry.key,cell);
+ }
+ return StatisticsPeriod.buckets(range).map(bucket=>({...bucket,expense:0,income:0,expenseCount:0,incomeCount:0,...cells.get(bucket.key)}));
+}
+function renderStatisticsDimension(summary,key,direction,scope){
+ const root=document.querySelector(`[data-stats-dimension="${key}"]`);
+ const title=StatisticsDisplay.labels[key];
+ const rows=(summary[key]||[]).filter(row=>row.direction===direction&&row.count>0).slice().sort((a,b)=>b.amount-a.amount);
+ const available=Array.isArray(summary[key])&&(!native||typeof native.statisticsDimensionRecords==='function');
+ // 同组按净额绝对值比较，符号仍由金额文字和条形样式共同表达。
+ const compareAmounts=['hours','weekdays','amountBands'].includes(key);
+ const peak=compareAmounts?rows.reduce((max,row)=>Math.max(max,Math.abs(row.amount)),0):0;
+ const bar=row=>`<span class="stats-dimension-bar" aria-hidden="true" data-sign="${row.amount<0?'negative':row.amount>0?'positive':'zero'}" style="--bar-width:${peak?Math.abs(row.amount)/peak*100:0}%"></span>`;
+ const rowText=row=>`<span>${escapeText(row.label)}<small>${row.count} 笔</small>${compareAmounts?bar(row):''}</span><strong>${statisticsMoney(row.amount)}</strong>`;
+ root.innerHTML=`<h2>${title}</h2>`+(rows.length?`<div class="stats-dimension-list">${rows.map(row=>available&&row.drill?
+  `<button type="button" class="stats-dimension-row" data-stats-drill="${escapeText(JSON.stringify([key,row.drill.type,row.drill.key]))}">${rowText(row)}<i aria-hidden="true">›</i></button>`:
+  `<div class="stats-dimension-row">${rowText(row)}</div>`).join('')}</div>`:
+  `<p class="empty-state">${Array.isArray(summary[key])?'本期暂无这类账单':'当前版本暂无此维度数据'}</p>`);
+ root.querySelectorAll('.stats-dimension-row').forEach((button,index)=>{
+  if(button.tagName!=='BUTTON')return;
+  const row=rows[index],{type,key:drillKey}=row.drill;
+  button.onclick=()=>openStatisticsDrill(scope,scope.range,direction,type,drillKey,row.label,row,updated=>
+   updated[key]?.find(item=>item.direction===direction&&item.drill?.type===type&&item.drill.key===drillKey));
+ });
+}
+function renderStatisticsInsights(summary,scope,comparison){
+ const root=document.querySelector('[data-stats-module="insights"]');
+ const range=scope.range, totals=summary.totals;
+ const basis=`${StatisticsPeriod.label(range)} · ${statisticsReimbursements[scope.reimbursement]} · ${totals.expenseCount} 笔支出`;
+ const weekday={days:0,count:0,amount:0,active:0}, weekends={days:0,count:0,amount:0,active:0};
+ const daily=summary.dailyBuckets||(range.monthly?null:summary.buckets);
+ let contrast='当前版本暂无按日数据';
+ if(daily){
+  for(const day of statisticsBuckets(daily,{...range,monthly:false})){
+   const index=new Date(`${day.key}T00:00:00Z`).getUTCDay();
+   const group=index===0||index===6?weekends:weekday;
+   group.days++;group.count+=day.expenseCount;group.amount+=day.expense;
+   if(day.expenseCount)group.active++;
+  }
+  const mean=group=>group.days?Math.round(group.amount/group.days):null;
+  const describe=(name,group)=>`${name} ${group.days} 天、${group.count} 笔、${group.active} 个有效日${group.days?`，日均 ${statisticsMoney(mean(group))}`:''}`;
+  contrast=`${describe('周一至周五',weekday)}。${describe('周末',weekends)}。`;
+  if([weekday,weekends].every(statisticsSufficientSample)){
+   const left=weekday.amount*weekends.days,right=weekends.amount*weekday.days;
+   const percent=statisticsChangePercent(Math.abs(left-right),Math.min(left,right));
+   contrast+=left===right?'两侧日均持平。':`${left>right?'周一至周五':'周末'}日均较高${Number.isSafeInteger(percent)?`，高 ${percent}%`:''}。`;
+  }else contrast+='样本不足，暂不判断哪组日均较高。';
+ }
+ const hours=(summary.hours||[]).filter(row=>row.direction==='EXPENSE'&&row.count>0).slice().sort((a,b)=>b.count-a.count);
+ const busiest=hours.filter(row=>row.count===hours[0]?.count);
+ const time=busiest.length?`笔数最多的时段为 ${busiest.map(row=>escapeText(row.label)).join('、')}，各 ${busiest[0].count} 笔。`:'';
+ let change='';
+ if(comparison){
+  const {current,currentSummary,previous,priorSummary}=comparison;
+  const sample=(result,range,allowDailyFallback)=>{
+   const daily=result.dailyBuckets||(allowDailyFallback?result.buckets:null);
+   return {count:result.totals.expenseCount,amount:result.totals.expense,active:Array.isArray(daily)?
+    new Set(daily.filter(row=>row.direction==='EXPENSE'&&row.count>0&&row.key>=range.from&&row.key<=range.through).map(row=>row.key)).size:null};
+  };
+  const now=sample(currentSummary,current,currentSummary===summary&&!scope.range.monthly);
+  const prior=sample(priorSummary,previous,false);
+  const describe=(period,group)=>`${StatisticsPeriod.label(period)}（${statisticsMoney(group.amount)} · ${group.count} 笔${group.active===null?'':` · ${group.active} 个有效日`}）`;
+  let statement='本期和上一比较期样本不足，暂不判断变化。';
+  if([now,prior].every(statisticsSufficientSample)){
+   const delta=now.amount-prior.amount,percent=statisticsChangePercent(delta,prior.amount);
+   const changeText=`${delta>0?'增加':'减少'} ${statisticsMoney(Math.abs(delta))}${Number.isSafeInteger(percent)?`（${Math.abs(percent)}%）`:''}`;
+   statement=`支出较上一比较期${delta===0?'持平':changeText}。`;
+  }
+  change=`<p>${statement}<small>${describe(current,now)} 对比 ${describe(previous,prior)}</small></p>`;
+ }
+ root.innerHTML=`<h2>消费洞察</h2><p class="muted">${basis}</p><p>${contrast}</p>${time?`<p>${time}</p>`:''}${change}
+  <p class="muted">按本地日期统计。周末仅含周六和周日，日均按区间内实际天数计算。每侧至少 5 笔及 3 个有账单的有效日才判断差异。</p>`;
+}
+function statisticsSufficientSample(group){return group.count>=5&&group.active>=3}
+function openStatisticsBucket(scope,bucket,metric){
+ const direction=metric==='balance'?'':metric.toUpperCase();
+ const values={count:metric==='balance'?bucket.expenseCount+bucket.incomeCount:bucket[metric+'Count'],amount:statisticsMetric(bucket,metric)};
+ const range={from:bucket.from,through:bucket.through,monthly:false};
+ openStatisticsDrill(scope,range,direction,null,null,`${statisticsMetricNames[metric]}明细`,values,summary=>({
+  count:metric==='balance'?summary.totals.expenseCount+summary.totals.incomeCount:summary.totals[metric+'Count'],
+  amount:statisticsMetric(summary.totals,metric)
+ }),range);
+}
+function openStatisticsDrill(scope,range,direction,type,key,title,values,refreshValues,refreshRange=scope?.range??range){
+ if(scope&&(scope.revision!==statisticsRevision()||!statisticsScopeMatches(scope)))return;
+ const drill=type?{type,key}:null;
+ const category=type?.startsWith('category')?key:null;
+ showStatisticsDetails(title,range,direction,category,values.count,values.amount,null,null,{
+  directOnly:type==='categoryExact',scope,drill,refreshValues,refreshRange
+ });
+}
+function showStatisticsDetails(title,range,direction,category,count,amount,loadPage,analysis,
+ {directOnly=false,scope,drill,refreshValues,refreshRange}={}){
+ const reimbursement=analysis?.reimbursement??scope?.reimbursement??statsReimbursement;
+ const versioned=scope&&typeof native?.statisticsDimensionRecords==='function';
+ const panel=$('sheet'),content=$('sheet-content');
+ const source=scope&&(panel.open?panel._returnControl:lastControl);
+ const focusSource=statisticsFocusSource(source);
+ let revision=scope?.revision, updated=false, needsRefresh=false, refreshFailed=false;
  const groups=(direction?[direction]:['INCOME','EXPENSE']).map(direction=>({direction,rows:[],cursor:null,more:true,failed:false}));
+ const before=(left,right)=>left.occurredAt<right.occurredAt||left.occurredAt===right.occurredAt&&left.id<right.id;
+ const validCursor=cursor=>Number.isSafeInteger(cursor?.occurredAt)&&Number.isSafeInteger(cursor?.id)&&cursor.id>0;
+ function loadVersioned(group){
+  const {cursor}=group;
+  const result=JSON.parse(native.statisticsDimensionRecords(JSON.stringify({from:range.from,through:range.through,
+   reimbursement,direction:group.direction,drill,cursor,expectedRevision:revision})));
+  if(result.ok!==true)throw Error();
+  if(result.reset===true||result.revision!==revision||revision!==statisticsRevision())return false;
+  const {records,hasMore,nextCursor}=result;
+  if(!Array.isArray(records)||typeof hasMore!=='boolean'||records.some((row,index)=>{
+   const previous=index?records[index-1]:cursor;
+   return !validCursor(row)||row.direction!==group.direction||previous&&!before(row,previous);
+  }))throw Error();
+  const last=records[records.length-1];
+  if(hasMore&&(!validCursor(nextCursor)||!last||nextCursor.id!==last.id||nextCursor.occurredAt!==last.occurredAt))throw Error();
+  group.rows.push(...records);group.cursor=hasMore?nextCursor:null;group.more=hasMore;group.failed=false;
+  return true;
+ }
+ function refreshVersioned(){
+  needsRefresh=true;
+  for(const group of groups)Object.assign(group,{rows:[],cursor:null,more:true,failed:false});
+  try{
+   revision=statisticsRevision();
+   if(!revision||!statisticsScopeMatches(scope))throw Error();
+   const summary=readStatistics(refreshRange,reimbursement,revision);
+   if(revision!==statisticsRevision())throw Error();
+   const values=refreshValues(summary);
+   count=values?.count??0;amount=values?.amount??0;
+   for(const group of groups)if(!loadVersioned(group))throw Error();
+   needsRefresh=false;refreshFailed=false;updated=true;
+  }catch(_){refreshFailed=true}
+ }
  function load(group){
   try{
+   if(versioned){
+    if(needsRefresh||!loadVersioned(group))refreshVersioned();
+    return;
+   }
    let currentTotal=null;
    if(native || loadPage){
     const {occurredAt=0,id=0}=group.cursor||{};
@@ -548,18 +914,57 @@ function showStatisticsDetails(title,range,direction,category,count,amount,loadP
     if(loadPage&&Number.isFinite(result.amount)&&Number.isFinite(result.count))currentTotal={amount:result.amount,count:result.count};
    }else{
     const directory=categoryGroups(group.direction==='INCOME'?'income':'expense',true);
-    group.rows=statsRecords(range).filter(row=>row.direction===group.direction&&
-     (category===null||row.category===category||(!directOnly&&categoryGroupingPath(directory,row.category)===category)))
-     .sort((a,b)=>b.occurredAt-a.occurredAt||b.id-a.id);
+    const accountNames=statisticsPreviewAccounts();
+    group.rows=statsRecords(range,reimbursement).filter(row=>{
+     if(row.direction!==group.direction)return false;
+     if(category!==null)return row.category===category||(!directOnly&&categoryGroupingPath(directory,row.category)===category);
+     return !drill||statisticsPreviewDimension(row,drill.type,accountNames)?.[0]===drill.key;
+    }).sort(statisticsRecordOrder);
     group.more=false;
    }
    group.failed=false;
    if(currentTotal){count=currentTotal.count;amount=currentTotal.amount;}
   }catch(_){group.failed=true;group.scanning=false}
  }
+ function restoreSource(){
+  if(!scope)return;
+  const restored=focusSource?.find()||source;
+  panel._returnControl=restored?.getClientRects().length?restored:document.querySelector('[data-stats-tab][aria-pressed="true"]');
+ }
+ function bindRefresh(){
+  if(!scope)return;
+  restoreSource();
+  content.firstElementChild._refreshStatistics=pendingScope=>{
+   const loading=content.firstElementChild.hasAttribute('data-stats-detail-loading');
+   if(pendingScope){
+    if(revision===pendingScope.revision)return;
+    if(sheetClosing||!versioned||!statisticsScopeMatches(scope)){restoreSource();closeSheet(false);return}
+    if(loading)return;
+    // 先移除旧行与维度名称，等汇总读取完成后再重读明细。
+    showSheet('账单明细','<p class="sheet-copy" role="status" data-stats-detail-loading>正在加载统计…</p>');
+    bindRefresh();
+    return;
+   }
+   restoreSource();
+   if(!statisticsScopeMatches(scope)){closeSheet(false);return}
+   if(versioned&&(revision!==statisticsRevision()||refreshFailed||loading)){
+    refreshVersioned();
+    if(loading&&!refreshFailed&&!count){closeSheet(false);return}
+    render();
+   }
+  };
+ }
  function render(top=0){
   if(analysis&&(!statisticsScopeMatches(analysis)||statisticsRevision()!==analysis.revision)){
    AssistantScreen.refreshStatistics(true);
+   return;
+  }
+  if(scope&&!statisticsScopeMatches(scope)){closeSheet(false);return}
+  if(versioned&&revision!==statisticsRevision()&&!refreshFailed){refreshVersioned();top=0}
+  if(refreshFailed){
+   showSheet(title,'<p class="sheet-copy" role="status">账本已变化，暂时无法重读明细。</p><button type="button" id="stats-detail-retry" class="load-more-records">重新读取</button>');
+   bindRefresh();
+   $('stats-detail-retry').onclick=()=>{refreshVersioned();render()};
    return;
   }
   const sections=groups.map((group,index)=>{
@@ -569,9 +974,11 @@ function showStatisticsDetails(title,range,direction,category,count,amount,loadP
    const more=group.more?`<button type="button" ${groups.length===1?'id="category-more"':''} data-stats-more="${index}" class="load-more-records" ${group.scanning?'disabled':''}>${label}</button>`:'';
    return `<section class="stats-detail-section">${groups.length>1?`<h3>${name}</h3>`:''}<div class="category-detail-list">${rows||(!group.more?'<p class="empty-state">暂无账单</p>':'')}</div>${more}</section>`;
   }).join('');
-  showSheet(title,`<p class="sheet-copy" ${analysis?'data-analysis-details':''}>${StatisticsPeriod.label(range)} · ${count} 笔 · ${statisticsMoney(amount)}</p>${sections}`);
-  const content=$('sheet-content');content.scrollTop=top;
+  showSheet(title,`<p class="sheet-copy" ${analysis?'data-analysis-details':''}>${StatisticsPeriod.label(range)} · ${count} 笔 · ${statisticsMoney(amount)}</p>${updated?'<p class="stats-details-updated" role="status">账本已变化，已从第一页重读明细。</p>':''}${sections}`);
+  bindRefresh();content.scrollTop=top;
   content.querySelectorAll('[data-category-record]').forEach(button=>button.onclick=()=>{
+   if(!button.isConnected||sheetClosing)return;
+   if(versioned&&revision!==statisticsRevision()){render();return}
    const anchor=button.getBoundingClientRect(), previousTop=content.scrollTop, id=Number(button.dataset.categoryRecord);
    closeSheet(false);
    const reopen=()=>{
@@ -584,15 +991,19 @@ function showStatisticsDetails(title,range,direction,category,count,amount,loadP
    const group=groups[Number(button.dataset.statsMore)];
    function nextPage(){
     if(!button.isConnected||sheetClosing)return;
+    const before=revision, previousTop=content.scrollTop;
     load(group);
     // 连续整页都是子类时逐帧继续，退出或切换弹窗即停止。
     if(group.scanning&&button.disabled)requestAnimationFrame(nextPage);
-    else render(content.scrollTop);
+    else {
+     render(before===revision?previousTop:0);
+     content.querySelector(`[data-stats-more="${button.dataset.statsMore}"]`)?.focus({preventScroll:true});
+    }
    }
    if(group.scanning)requestAnimationFrame(nextPage);
    else button.onclick=nextPage;
   });
  }
- groups.forEach(load);
+ for(const group of groups){if(!versioned||(!group.cursor&&group.more))load(group);if(refreshFailed)break}
  render();
 }

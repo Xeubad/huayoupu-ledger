@@ -51,7 +51,7 @@ const AssistantScreen = (() => {
     if (!statistics && !requested) return;
     if (statistics && !statisticsScopeMatches(statistics)) {
       clearStatistics();
-    } else if (invalid || statistics.revision !== statisticsRevision()) {
+    } else if (invalid || (statistics && statistics.revision !== statisticsRevision())) {
       clearStatistics('数据已变化或暂不可用，请重新分析当前统计。');
     }
   }
@@ -116,7 +116,7 @@ const AssistantScreen = (() => {
       const month = StatisticsPeriod.budgetMonth(range);
       let budget;
       try {
-        budget = month.through === range.through ? range : statisticsSlice(month, readStatistics(month).totals, 'expense');
+        budget = month.through === range.through ? range : statisticsSlice(month, readStatistics(month, reimbursement, revision).totals, 'expense');
       } catch (_) { /* 整月读取失败时仍可查看已核对的商户与分类。 */ }
       refreshStatistics();
       if (statistics !== context) return;

@@ -14,6 +14,7 @@ function installNative() {
   window.LedgerNative = {
     revision: '1', calls: [], stops: [], asks: [], allowed: true, remember() {},
     snapshotFirst(month) {
+      if (this.listUnchanged) return json({unchanged: true});
       return json({month, records: [], ledgerView: {hasMore: false, summary: summary()},
         dataRevision: this.revision, viewKey: 'k', channels: {ocr: {enabled: true, permitted: true}},
         accounts: [], recognitionTasks: [], automatic: {enabled: false, applications: []}, captureHealth: {ready: true}});
@@ -89,10 +90,42 @@ async function check(browser, scenario) {
     await click('#stats-confirm');
   };
   await click('#ledger [aria-label="统计"]');
+  if (scenario === 'revision') {
+    await run({revision: 'snapshot-a:9', listUnchanged: true});
+    await page.evaluate(() => drawStats());
+    await click('#stats-analyze');
+    await click('#stats-interpret');
+    const oldConfirm = await page.locator('#stats-confirm').elementHandle();
+    assert.deepEqual(await calls(), []);
+    await run({revision: 'snapshot-b:1'});
+    await page.evaluate(() => LedgerUI.event('refresh'));
+    assert.equal(await page.locator('#stats-confirm').count(), 0, '独立统计版本变化应立即清除旧授权预览');
+    assert.match(await page.locator('#stats-analysis').innerText(), /重新分析/);
+    await oldConfirm.evaluate(button => button.click());
+    assert.deepEqual(await calls(), []);
+    await click('#stats-analyze');
+    await click('[data-statistics-source="range"]');
+    await run({revision: 'snapshot-c:1'});
+    await page.evaluate(() => LedgerUI.event('refresh'));
+    await page.locator('#sheet').waitFor({state: 'hidden'});
+    await click('#stats-analyze');
+    await start();
+    assert.deepEqual(await calls(), [{baseUrl: 'https://fake.invalid/v1', model: 'fake-model', consent: true,
+      revision: 'snapshot-c:1', metric: 'expense',
+      current: {from: '2024-03-01', through: '2024-03-29', amountCents: 1250, count: 3},
+      previous: {from: '2024-02-01', through: '2024-02-29', amountCents: 1000, count: 2}}]);
+    await run({revision: null});
+    await page.evaluate(() => LedgerUI.event('refresh'));
+    assert.equal(await page.locator('#stats-analyze').isDisabled(), true);
+    assert.deepEqual(await page.evaluate(() => LedgerNative.stops), ['1']);
+    assert.deepEqual(errors, []);
+    return;
+  }
   if (scenario === 'rounding') {
     for (const [half, percent] of [[229, 15], [171, -15]]) {
       await run({half});
       await page.evaluate(() => drawStats());
+      await page.waitForFunction(() => document.getElementById('stats-page-status').hidden);
       assert.match(await page.locator('#stats-change').innerText(), /15%/);
       await click('#stats-analyze');
       for (const correct of [false, true]) {
@@ -298,7 +331,7 @@ async function check(browser, scenario) {
 (async () => {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH});
   try {
-    const results = await Promise.allSettled(['chat', 'rounding', 'statistics'].map(key => check(browser, key)));
+    const results = await Promise.allSettled(['chat', 'rounding', 'statistics', 'revision'].map(key => check(browser, key)));
     const failures = results.filter(result => result.status === 'rejected');
     if (failures.length) throw new AggregateError(failures.map(result => result.reason));
     console.log('通过：离线授权预览、拒绝、两期分/笔/比例、降级、过期与迟到、会话隔离、预算与商户及分类明细。');

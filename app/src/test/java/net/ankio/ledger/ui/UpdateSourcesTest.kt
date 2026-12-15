@@ -1,138 +1,142 @@
 package net.ankio.ledger.ui
 
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import org.junit.Assert.*
 import org.junit.Test
-import java.io.IOException
-import java.net.SocketTimeoutException
-import java.net.URL
+import java.net.URI
+import java.time.Instant
 
 class UpdateSourcesTest {
-    private val release = ForkRelease("0.5.118-v6", 125, "update.apk", "a".repeat(64))
+    private val channel = UpdateChannel("Xeubad/huayoupu-ledger")
+    private val asset = UpdateResource.Apk("${channel.assetPrefix}v2.1.0/Shizhang.apk",
+        "/github-production-release-asset-2e65be/1/01234567-89ab-cdef-0123-456789abcdef")
+    private val now = Instant.parse("2026-12-15T00:00:00Z")
 
-    private class Memory : SourceHealth {
-        var host: String? = null
-        var remembered = 0
-        override fun last() = host
-        override fun remember(host: String) { this.host = host; remembered++ }
-    }
-
-    @Test fun directReleaseDecidesLatest() = runBlocking {
-        val sources = UpdateSources("https://github.com/example/ledger/releases")
-        val checked = sources.check(126) { source, address ->
-            if (source == UpdateSource.GITHUB) {
-                assertEquals("https://github.com/example/ledger/releases/latest/download/build-info.json", address)
-                release
-            } else throw SocketTimeoutException()
+    @Test fun eachPurposeAllowsOnlyItsCanonicalResourceAndRedirects() {
+        val policy = UpdateRoutePolicy(channel)
+        val start = policy.start(UpdateSource.GITHUB, UpdateResource.Manifest)
+        val raw = "https://raw.githubusercontent.com${channel.rawManifestRefPath}"
+        assertEquals(URI(raw), policy.redirect(UpdateSource.GITHUB, UpdateResource.Manifest, start, raw))
+        for (url in listOf(raw.replace("https:", "http:"), "$raw?x=1", raw.replace("shizhang-stable", "main"),
+            raw.replace("raw.githubusercontent.com", "raw.githubusercontent.com.evil.test"),
+            "https://release-assets.githubusercontent.com/github-production-release-asset-2e65be/1/foo")) {
+            assertThrows(UpdateTrustFailure::class.java) { policy.redirect(UpdateSource.GITHUB, UpdateResource.Manifest, start, url) }
         }
-        assertEquals(UpdateCheck.Latest, checked)
+        val download = policy.start(UpdateSource.GITHUB, asset)
+        assertThrows(UpdateTrustFailure::class.java) { policy.redirect(UpdateSource.GITHUB, asset, download, raw) }
+        assertThrows(UpdateTrustFailure::class.java) { policy.redirect(UpdateSource.GITHUB, asset, download, asset.url.replace("v2.1.0", "v2.0.0")) }
+        val cdn = "https://release-assets.githubusercontent.com/github-production-release-asset-2e65be/1/01234567-89ab-cdef-0123-456789abcdef?token=fixture"
+        assertEquals(URI(cdn), policy.redirect(UpdateSource.GITHUB, asset, download, cdn))
+        val objectsCdn = cdn.replace("release-assets.githubusercontent.com", "objects.githubusercontent.com")
+        assertEquals(URI(objectsCdn), policy.redirect(UpdateSource.GITHUB, asset, download, objectsCdn))
+        val currentCdn = cdn.replace("release-asset-2e65be/", "release-asset/")
+        assertThrows(UpdateTrustFailure::class.java) { policy.redirect(UpdateSource.GITHUB, asset, download, currentCdn) }
+        assertThrows(UpdateTrustFailure::class.java) {
+            policy.redirect(UpdateSource.GITHUB, asset, download, cdn.replace("01234567-89ab-cdef-0123-456789abcdef", "another-object"))
+        }
+        assertThrows(UpdateTrustFailure::class.java) {
+            policy.redirect(UpdateSource.GITHUB, asset, download, currentCdn.replace("release-asset/", "unrelated-object/"))
+        }
+        assertThrows(UpdateTrustFailure::class.java) { policy.redirect(UpdateSource.GITHUB, asset, URI(cdn), asset.url) }
+        val mirror = policy.start(UpdateSource.MIRROR_3W, asset)
+        assertThrows(UpdateTrustFailure::class.java) { policy.redirect(UpdateSource.MIRROR_3W, asset, mirror, cdn) }
     }
 
-    /** 不再等「所有镜像里最大的版本」：任意一路报出新版本就先采用，其余取消。 */
-    @Test fun firstMirrorWithNewerVersionWinsWithoutWaitingForSlowOnes() = runBlocking {
-        val sources = UpdateSources("https://github.com/example/ledger/releases")
-        val started = System.currentTimeMillis()
-        val checked = sources.check(124) { source, _ ->
-            when (source.host) {
-                "github.com" -> throw IOException()
-                "gh.3w.pm" -> { delay(50); release.copy(version = "0.5.119-v6", code = 126) }
-                else -> { delay(30_000); release }   // 慢源不该拖住结果
+    @Test fun preferenceAndPhaseFailureGateAllAcceleratorTraffic() = runBlocking {
+        var preference = UpdatePreference.UNDECIDED
+        val sources = UpdateSources({ preference }, { 1 }, { now })
+        val calls = mutableListOf<UpdateSource>()
+        val noProbes: suspend (UpdateSource) -> RouteSample = { calls.add(it); RouteSample(10, 5000) }
+        assertFalse(sources.canAccelerate())
+        assertNull(sources.probe(UpdatePhase.MANIFEST, 0, emptySet(), fetch = noProbes))
+        assertTrue(calls.isEmpty())
+        preference = UpdatePreference.DIRECT_ONLY
+        assertNull(sources.probe(UpdatePhase.MANIFEST, 0, emptySet(), fetch = noProbes))
+        assertTrue(calls.isEmpty())
+        preference = UpdatePreference.ACCELERATE
+        assertNotNull(sources.probe(UpdatePhase.MANIFEST, 0, emptySet(), fetch = noProbes))
+        assertTrue(calls.size in 1..2)
+        assertFalse(UpdateSource.GITHUB in calls)
+    }
+
+    @Test fun retryAfterAndNetworkReset() {
+        var clock = 0L
+        val sources = UpdateSources({ UpdatePreference.ACCELERATE }, { clock }, { now })
+        val phase = UpdatePhase.MANIFEST
+        val github = UpdateSource.GITHUB
+        sources.resetNetwork("network A")
+        val a = sources.generation()
+        sources.failed(phase, github, a, UpdateHttpFailure(429, "120"))
+        assertFalse(sources.available(phase, github, a))
+        assertTrue(sources.available(phase, UpdateSource.MIRROR_3W, a))
+        assertTrue(sources.available(UpdatePhase.APK, github, a))
+        sources.resetNetwork("network B")
+        val b = sources.generation()
+        assertTrue(sources.available(phase, github, b))
+        sources.failed(phase, github, a, UpdateHttpFailure(429, "600"))
+        assertTrue(sources.available(phase, github, b))
+        clock = 119_999
+        sources.resetNetwork("network A")
+        val returned = sources.generation()
+        assertFalse(sources.available(phase, github, returned))
+        clock++
+        assertTrue(sources.available(phase, github, returned))
+        sources.failed(phase, github, returned, UpdateHttpFailure(429, "broken"))
+        clock += 599_999
+        assertFalse(sources.available(phase, github, returned))
+        clock++
+        assertTrue(sources.available(phase, github, returned))
+        assertEquals(60_000L, retryAfterMillis("Tue, 15 Dec 2026 00:01:00 GMT", now))
+        assertEquals(0L, retryAfterMillis("Mon, 14 Dec 2026 00:01:00 GMT", now))
+    }
+
+    @Test fun githubAssetRedirectAllowsOpaqueIdOnlyInsideTheReleaseAssetPath() {
+        val policy = UpdateRoutePolicy(channel)
+        val asset = asset.copy(assetPath = "/github-production-release-asset/12345/opaque_Object-2026.12")
+        val start = policy.start(UpdateSource.GITHUB, asset)
+        val cdn = "https://release-assets.githubusercontent.com/github-production-release-asset/12345/opaque_Object-2026.12?token=fixture"
+        assertEquals(URI(cdn), policy.redirect(UpdateSource.GITHUB, asset, start, cdn))
+        for (url in listOf(cdn.replace("opaque_Object-2026.12", ".."), cdn.replace("opaque_Object-2026.12", "%2e%2e"),
+            cdn.replace("opaque_Object-2026.12", "a%2Fb"), cdn.replace("opaque_Object-2026.12", "a/b"),
+            cdn.replace("release-assets.githubusercontent.com", "release-assets.githubusercontent.com:443"))) {
+            assertThrows(UpdateTrustFailure::class.java) { policy.redirect(UpdateSource.GITHUB, asset, start, url) }
+        }
+    }
+
+    @Test fun slowThresholdRequiresTwoConsecutiveStrictlyLowWindows() {
+        val slow = UpdateSpeedWindow(0)
+        assertNull(slow.record(4999, 32_000))
+        assertNull(slow.record(5000, 32_000))
+        assertNull(slow.record(10000, 32_000 + 64 * 1024 * 5))
+        assertNull(slow.record(15000, 32_000 + 64 * 1024 * 5 + 1))
+        assertEquals(0L, slow.record(20000, 32_000 + 64 * 1024 * 5 + 2))
+    }
+
+    @Test fun lowSpeedProbeSelectsAFasterRouteEvenIfTheSlowerOneHasBetterLatency() = runBlocking {
+        val sources = UpdateSources({ UpdatePreference.ACCELERATE }, { 1 }, { now })
+        val faster = sources.probe(UpdatePhase.APK, 0, emptySet(), eligible = { it.bytesPerSecond > 48_000 }) {
+            if (it == UpdateSource.MIRROR_3W) RouteSample(2, 48_000) else RouteSample(2_000, 60_000)
+        }
+        assertEquals(UpdateSource.MIRROR_ORG, faster?.first)
+        assertNull(sources.probe(UpdatePhase.APK, 0, emptySet(), eligible = { it.bytesPerSecond > 48_000 }) { RouteSample(1, 48_000) })
+    }
+
+    @Test fun firstSuccessfulProbeCancelsStalledAlternative() = runBlocking {
+        val sources = UpdateSources({ UpdatePreference.ACCELERATE }, { 1 }, { now })
+        val slowStarted = CompletableDeferred<Unit>()
+        val slowStopped = CompletableDeferred<Unit>()
+        val best = sources.probe(UpdatePhase.APK, 0, emptySet()) {
+            if (it == UpdateSource.MIRROR_3W) {
+                slowStarted.await()
+                RouteSample(10, 100_000)
+            } else {
+                slowStarted.complete(Unit)
+                try { awaitCancellation() } finally { slowStopped.complete(Unit) }
             }
         }
-        assertEquals(UpdateCheck.Available(release.copy(version = "0.5.119-v6", code = 126)), checked)
-        assertTrue("应当远早于慢源超时", System.currentTimeMillis() - started < 2_000)
-    }
-
-    @Test fun staleMirrorsCannotConfirmLatest() = runBlocking {
-        val sources = UpdateSources("https://github.com/example/ledger/releases")
-        val checked = sources.check(125) { source, _ ->
-            when (source.host) {
-                "github.com" -> throw IOException()
-                else -> release   // 等于当前版本，镜像不算证据
-            }
-        }
-        assertEquals(UpdateCheck.Unconfirmed, checked)
-    }
-
-    @Test fun everySourceHangingFallsBackWithinBudget() = runBlocking {
-        val sources = UpdateSources("https://github.com/example/ledger/releases")
-        val started = System.currentTimeMillis()
-        val checked = sources.check(124) { _, _ -> delay(30_000); release }
-        assertEquals(UpdateCheck.Unconfirmed, checked)
-        val elapsed = System.currentTimeMillis() - started
-        assertTrue("检查应在 4 秒内收尾，实测 ${elapsed}ms", elapsed < 4_000)
-    }
-
-    @Test fun downloadStopsAtFirstHealthyMirrorAndRemembersIt() = runBlocking {
-        val memory = Memory()
-        val sources = UpdateSources("https://github.com/example/ledger/releases", memory)
-        val tried = mutableListOf<String>()
-        val downloaded = sources.download(release) { source, address ->
-            tried.add(source.host)
-            when (source.host) {
-                "gh-proxy.com" -> address
-                else -> throw SocketTimeoutException()
-            }
-        }
-        // 健康源命中即停：前三路里 gh-proxy.com 成功，后面不再试。
-        assertEquals(listOf("gh.3w.pm", "gh-proxy.org", "gh-proxy.com"), tried)
-        assertEquals(
-            "https://gh-proxy.com/https://github.com/example/ledger/releases/download/v0.5.118-v6/update.apk", downloaded)
-        assertEquals("gh-proxy.com", memory.host)
-    }
-
-    @Test fun directIsLastResortWhenEveryMirrorFails() = runBlocking {
-        val sources = UpdateSources("https://github.com/example/ledger/releases")
-        val tried = mutableListOf<String>()
-        val downloaded = sources.download(release) { source, address ->
-            tried.add(source.host)
-            if (source == UpdateSource.GITHUB) address else throw SocketTimeoutException()
-        }
-        assertEquals(
-            listOf("gh.3w.pm", "gh-proxy.org", "gh-proxy.com", "cors.isteed.cc", "ghfast.top", "github.com"), tried)
-        assertEquals("https://github.com/example/ledger/releases/download/v0.5.118-v6/update.apk", downloaded)
-    }
-
-    @Test fun rememberedSourceGoesFirst() = runBlocking {
-        val memory = Memory().apply { host = "gh-proxy.org" }
-        val sources = UpdateSources("https://github.com/example/ledger/releases", memory)
-        val tried = mutableListOf<String>()
-        sources.download(release) { source, address -> tried.add(source.host); address }
-        assertEquals(listOf("gh-proxy.org"), tried)
-    }
-
-    @Test fun cancellationStopsDownloadWithoutTryingOtherSources() = runBlocking {
-        val sources = UpdateSources("https://github.com/example/ledger/releases")
-        val tried = mutableListOf<String>()
-        val failure = runCatching {
-            sources.download(release) { source, _ ->
-                tried.add(source.host)
-                throw CancellationException()
-            }
-        }.exceptionOrNull()
-        assertTrue(failure is CancellationException)
-        assertEquals(listOf("gh.3w.pm"), tried)
-    }
-
-    @Test fun mirrorPathsAndRedirectsUseOnlyExpectedHttpsHosts() = runBlocking {
-        val sources = UpdateSources("https://github.com/example/ledger/releases")
-        var mirrorAddress: String? = null
-        sources.download(release) { source, address ->
-            mirrorAddress = address
-            assertTrue(source.allows(URL("https://release-assets.githubusercontent.com/asset")))
-            assertTrue(source.allows(URL("https://${source.host}/asset")))
-            assertFalse(source.allows(URL("http://${source.host}/asset")))
-            assertFalse(source.allows(URL("https://${source.host}:444/asset")))
-            assertFalse(source.allows(URL("https://user@${source.host}/asset")))
-            assertFalse(source.allows(URL("https://evil.example/asset")))
-            assertNull(URL(address).query)
-            address
-        }
-        assertEquals("https://gh.3w.pm/https://github.com/example/ledger/releases/download/v0.5.118-v6/update.apk", mirrorAddress)
+        assertEquals(UpdateSource.MIRROR_3W, best?.first)
+        assertTrue(slowStopped.isCompleted)
     }
 }

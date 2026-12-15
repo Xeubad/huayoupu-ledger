@@ -27,6 +27,7 @@
     --selected: #60381f;
     --accent: #ffc38d;
     --action: #ffc38d;
+    --stats-income: #9adbc5;
     --on-action: #3c3028;
     --danger: #ffac9b;
   }
@@ -229,16 +230,6 @@ body .category-grid button:focus-visible {outline-offset: -3px}
 }
 
 /* 我的 · 分类管理 */
-#category-management-entry {
-  display:flex; align-items:center; gap:14px; width:100%; padding:14px 18px; margin:0 0 16px;
-  background:var(--surface); color:var(--ink); border:1px solid var(--line); border-radius:20px;
-  font-size:17px; text-align:left;
-}
-#category-management-entry i {
-  display:grid; place-items:center; width:42px; height:42px; border-radius:15px;
-  background:var(--selected); color:var(--accent); border:1px solid var(--caramel);
-}
-#category-management-entry .chevron {margin-left:auto; color:var(--accent); font-size:24px}
 #sheet.category-sheet .sheet-heading {display:none}
 #sheet.category-sheet #sheet-content {padding:0; overflow:hidden}
 #category-manager {

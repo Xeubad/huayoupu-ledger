@@ -110,6 +110,7 @@ class MainActivity : Activity() {
             finish()
             return
         }
+        forkUpdate.restoreState(savedInstanceState)
         billReports.restore()
         nextImageRequest = savedInstanceState?.getInt("nextImageRequest", IMAGE_REQUEST) ?: IMAGE_REQUEST
         pendingImageRequest = savedInstanceState?.getInt("pendingImageRequest")?.takeIf { it > 0 }
@@ -533,6 +534,7 @@ class MainActivity : Activity() {
         super.onStop()
     }
     override fun onSaveInstanceState(outState: Bundle) {
+        forkUpdate.saveState(outState)
         outState.putInt("nextImageRequest", nextImageRequest)
         pendingImageRequest?.let { outState.putInt("pendingImageRequest", it) }
         imageTaskId?.let { outState.putLong("imageTaskId", it) }
@@ -1046,17 +1048,17 @@ class MainActivity : Activity() {
         sheet.action("清空调试日志") { ledger.executionLog.clear();sheet.dismiss();message("调试已停止，日志已清空") }
         sheet.action("关闭") { sheet.dismiss() };sheet.show()
     }
-    internal fun forkUpdateAutoEnabled(): Boolean = BuildConfig.UPDATE_REPOSITORY.isNotEmpty() && forkUpdate.autoCheckEnabled
+    internal fun forkUpdateOnline(): Boolean = forkUpdate.online
+    internal fun forkUpdateIsQa(): Boolean = forkUpdate.isDeviceSandbox
+    internal fun forkUpdateAutoEnabled(): Boolean = forkUpdate.autoCheckEnabled
 
     internal fun setForkUpdateAuto(enabled: Boolean) {
         forkUpdate.autoCheckEnabled = enabled
-        if (enabled) forkUpdate.check(manual = false)
     }
 
-    /** web 端「版本与更新」入口：联网构建去检查，离线构建直接打开导入。 */
-    internal fun openUpdateEntry() {
-        if (BuildConfig.UPDATE_REPOSITORY.isNotEmpty()) forkUpdate.check() else showAbout()
-    }
+    /** 「版本与更新」由原生界面负责，Web 只转发用户操作。 */
+    internal fun updateEntry() = forkUpdate.open()
+    internal fun openUpdateEntry() = updateEntry()
 
     fun showAbout(origin:android.graphics.RectF?=null,originRadius:Float?=null) {
         if(modelPage?.isClosing==true)modelPage?.dismiss(false)
@@ -1067,8 +1069,8 @@ class MainActivity : Activity() {
         // 构建时从发行说明取当前版本条目；官方包版本对不上时为空，不会显示这一节。
         sheet.notes(ReleaseNotes.parse(BuildConfig.RELEASE_NOTES))
         var afterDismiss:(()->Unit)?=null
-        if (BuildConfig.UPDATE_REPOSITORY.isNotEmpty()) {
-            sheet.action("检查更新") { afterDismiss={ forkUpdate.check() };sheet.dismiss() }
+        if (forkUpdateOnline()) {
+            sheet.action("版本与更新") { afterDismiss={ updateEntry() };sheet.dismiss() }
         }
         sheet.action("许可与第三方声明") { afterDismiss={ showLicenses() };sheet.dismiss() }
         sheet.onPageDismiss { if(!isFinishing&&!isDestroyed)afterDismiss?.invoke() }

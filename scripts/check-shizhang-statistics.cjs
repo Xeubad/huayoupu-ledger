@@ -70,11 +70,13 @@ async function check(browser) {
   await page.goto(entry);
   const click = selector => page.locator(selector).click();
   const text = selector => page.locator(selector).textContent();
+  const ready = () => page.locator('#stats-analyze:enabled').waitFor({state: 'visible'});
   const period = kind => click(`#stats-period [data-period="${kind}"]`);
   const context = () => page.evaluate(() => AssistantScreen.statisticsContext());
   const ledger = () => page.evaluate(() => [LedgerUI.getState().month, LedgerUI.getState().filter]);
   const original = await ledger();
   await click('#ledger [aria-label="统计"]');
+  await ready();
   assert.deepEqual(errors, []);
   assert.equal(await text('#stats-compare-range'), '2024-03-01 至 2024-03-29 对比 2024-02-01 至 2024-02-29');
   assert.ok(await page.evaluate(() => {
@@ -84,6 +86,7 @@ async function check(browser) {
   assert.equal(await context(), null);
   await click('#stats-reimbursement summary');
   await click('[data-reimbursement="required"]');
+  await ready();
   assert.doesNotMatch(await text('#stats-change'), /%|暂无/);
   await click('#stats-analyze');
   const report = await context();
@@ -127,16 +130,19 @@ async function check(browser) {
   assert.equal((await context()).range.amountCents, 50);
   await details('range', [5]);
   await page.evaluate(() => { LedgerNative.changeDuringRead = true; drawStats(); });
+  await page.locator('#stats-retry').waitFor({state: 'visible'});
   assert.equal(await context(), null);
   assert.ok(await page.locator('#stats-analyze').isDisabled());
   await click('#stats-retry');
   await click('#stats-analyze');
   assert.equal((await context()).revision, '3');
   await page.evaluate(() => { LedgerNative.fail = true; drawStats(); });
+  await page.locator('#stats-retry').waitFor({state: 'visible'});
   assert.equal(await context(), null);
   assert.ok(await page.locator('#stats-analyze').isDisabled());
   await page.evaluate(() => { LedgerNative.fail = false; });
   await click('#stats-retry');
+  await ready();
   assert.equal(await context(), null);
   await page.evaluate(() => { LedgerNative.revision = '4'; });
   await click('#stats-analyze');
@@ -181,6 +187,7 @@ async function check(browser) {
   await click('#stats-range');
   await page.selectOption('#stats-pick-year', '2008');
   await click('#stats-pick-apply');
+  await ready();
   assert.equal(await text('#stats-compare-range'), '2008-01-01 至 2008-12-31 对比 2007-01-01 至 2007-12-31');
   await period('month');
   await click('#stats-range');
@@ -191,6 +198,7 @@ async function check(browser) {
   assert.equal(await april.evaluate(option => option.disabled), false);
   await page.selectOption('#stats-pick-month', '02');
   await click('#stats-pick-apply');
+  await ready();
   assert.equal(await text('#stats-compare-range'), '2008-02-01 至 2008-02-29 对比 2008-01-01 至 2008-01-31');
   await period('week');
   assert.match(await text('#stats-month'), /2007-12-31.*2008-01-06/);
@@ -202,6 +210,7 @@ async function check(browser) {
   assert.match(await text('#stats-pick-error'), /早于/);
   await page.fill('#stats-pick-through', '2008-01-01');
   await click('#stats-pick-apply');
+  await ready();
   await fits();
   assert.equal(await text('#stats-compare-range'), '2007-12-31 至 2008-01-01 对比 2007-12-29 至 2007-12-30');
   assert.match(await text('#stats-change'), /暂无/);
@@ -269,6 +278,7 @@ async function checkPagedBreakdown(browser) {
     await click('#ledger [aria-label="统计"]');
     await click('#stats-reimbursement summary');
     await click('[data-reimbursement="required"]');
+    await click('[data-stats-tab="structure"]');
     await open('[data-breakdown="餐饮"]');
     assert.deepEqual(await ids(), [4], '未细分应跨过连续两页二级账单');
     assert.match(await page.locator('#sheet .sheet-copy').innerText(), /2 笔 · ¥ 2$/);

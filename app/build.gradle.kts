@@ -13,8 +13,9 @@ val forkRelease = providers.gradleProperty("ledgerFork").orNull == "true"
 val deviceSandbox = providers.gradleProperty("ledgerDeviceSandbox").orNull == "true"
 
 // 拾账独立维护 SemVer 与 Android 版本码；后续发版必须单调递增版本码。
-val appVersion = "2.0.0"
-val versionCodeValue = 20_000_000
+val appVersion = "2.1.0"
+val versionCodeValue = 20_100_000
+val signedUpdateChannel = forkRelease && !deviceSandbox
 
 val ledgerAbi = providers.gradleProperty("ledgerAbi").getOrElse("arm64-v8a")
 require(ledgerAbi in listOf("arm64-v8a", "x86_64")) { "Unsupported ledger ABI" }
@@ -70,7 +71,7 @@ android {
         val versionNameValue = appVersion
         versionCode = versionCodeValue
         versionName = versionNameValue
-        // 拾账尚无独立签名与更新渠道。自检还会读取仓库名，必须同时清空。
+        // 只有正式发行变体接入独立的签名清单，调试包和设备沙盒保持离线自检。
         buildConfigField("boolean", "ONLINE_UPDATE", "false")
         buildConfigField("String", "UPDATE_REPOSITORY", "\"\"")
         buildConfigField("String", "UPDATE_FEED", "\"\"")
@@ -98,13 +99,11 @@ android {
     }
     // Every variant consumes one generated copy: no duplicate asset overlays and no source rewriting.
     sourceSets.getByName("main").assets.directories.clear()
-    if (forkRelease) {
+    if (signedUpdateChannel) {
         sourceSets.getByName("release").manifest.srcFile("src/fork/AndroidManifest.xml")
     }
     if (deviceSandbox) {
         sourceSets.getByName("debug").manifest.srcFile("src/deviceSandbox/AndroidManifest.xml")
-    } else if (forkRelease) {
-        sourceSets.getByName("debug").manifest.srcFile("src/fork/AndroidManifest.xml")
     }
     buildTypes {
         debug {
@@ -116,6 +115,10 @@ android {
             manifestPlaceholders["cleartextTraffic"] = "true"
         }
         release {
+            if (signedUpdateChannel) {
+                buildConfigField("boolean", "ONLINE_UPDATE", "true")
+                buildConfigField("String", "UPDATE_REPOSITORY", "\"Xeubad/huayoupu-ledger\"")
+            }
             isDebuggable = false
             isJniDebuggable = false
             isMinifyEnabled = true
@@ -161,6 +164,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     // WebDAV 需要 PROPFIND 等 HttpURLConnection 不支持的请求方法；版本与 ADK 传递依赖保持一致。
     implementation("com.squareup.okhttp3:okhttp:5.3.2")
+    implementation("com.google.code.gson:gson:2.13.2")
     // 评估用：ADK Kotlin Android 核心与 OpenAI 兼容接入，验证依赖树能否在 AGP 9 下解析。
     implementation("com.google.adk:google-adk-kotlin-core-android:1.7.0") {
         // kxml2 与 Android 平台内置的 org.xmlpull.v1 / KXmlParser 重复，R8 会报 library/program class 冲突。
