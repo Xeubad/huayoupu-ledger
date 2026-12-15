@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@color/shizhang_coffee" />
-    <foreground android:drawable="@drawable/ic_shizhang_foreground" />
-    <monochrome android:drawable="@drawable/ic_ledger" />
+    <background android:drawable="@color/shizhang_caramel" />
+    <foreground android:drawable="@drawable/ic_shizhang_launcher_foreground" />
+    <monochrome android:drawable="@drawable/ic_shizhang_launcher_monochrome" />
 </adaptive-icon>
