@@ -77,7 +77,8 @@ function addNewCategory(type, directory){
  const path = owner ? categoryValue(owner, name) : name;
  // 写入已确认，读取失败时补齐刚创建的节点，避免再次提交。
  if (!categoryGroupFor(categoryGroups(type), path)) {
-  const custom = customCategories[type] ??= [];
+  if (customCategories[type] == null) customCategories[type] = [];
+  const custom = customCategories[type];
   if (!custom.some(item => item.name === name && (item.parent || '') === owner)) custom.push({name, parent:owner});
   categoryDisabled[type].delete(path);
   viewKey = '';

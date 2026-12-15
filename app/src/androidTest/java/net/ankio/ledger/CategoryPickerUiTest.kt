@@ -196,9 +196,8 @@ class CategoryPickerUiTest {
             val web = WebUiProbe(scenario)
             web.ready()
             web.run("go('settings');document.getElementById('category-management-entry').click()")
-            web.await("document.getElementById('category-manager')")
-            web.run("document.querySelector('[data-category-edit=餐饮]').click()")
-            web.await("document.getElementById('category-editor') && document.querySelectorAll('[data-icon-choice]').length>1")
+            openCategoryAction(web, "餐饮", "icon")
+            web.await("document.querySelectorAll('#category-editor [data-icon-choice]').length>1")
             // 候选数量与数据层一致，且每个图标都能从打包字体渲染出字形，防止只加数据忘了字体。
             assertTrue(web.value("""
                 (()=>{const buttons=Array.from(document.querySelectorAll('[data-icon-choice]'));
@@ -227,32 +226,21 @@ class CategoryPickerUiTest {
                 val web = WebUiProbe(scenario)
                 web.ready()
                 web.run("go('settings');document.getElementById('category-management-entry').click()")
-                web.await("document.getElementById('category-manager')")
-                web.run("""
-                    document.querySelector('[data-category-edit=交通]').click();
-                    document.getElementById('new-category-name').value='出行费用';
-                    document.querySelector('[data-icon-choice=gift]').click();
-                    document.getElementById('category-editor').requestSubmit();
-                    document.querySelector('[data-category-expand=交通]').click();
-                    document.querySelector('[data-category-edit="交通/打车"]').click();
-                    document.querySelector('[data-icon-choice=house]').click();
-                    document.getElementById('category-editor-back').click();
-                """.trimIndent())
+                renameBuiltIn(web, "交通", "出行费用")
+                setCategoryIcon(web, "交通", "gift")
+                web.run("document.querySelector('[data-category-expand=交通]').click()")
+                openCategoryAction(web, path, "icon")
+                web.run("document.querySelector('[data-icon-choice=house]').click()")
+                web.await("document.querySelector('[data-icon-choice=house][aria-pressed=true]')")
+                cancelIconEditor(web, path)
                 assertEquals(originalIcons.firstOrNull { it.direction == direction && it.path == path }?.icon,
                     app.store.categoryIcons().firstOrNull { it.direction == direction && it.path == path }?.icon)
-                web.run("""
-                    document.querySelector('[data-category-edit="交通/打车"]').click();
-                    document.querySelector('[data-icon-choice=house]').click();
-                    document.getElementById('new-category-name').value='网约车辆';
-                    document.getElementById('category-editor').requestSubmit();
-                """.trimIndent())
-                web.await("document.getElementById('category-manager')?.textContent.includes('网约车辆')")
-                web.run("""
-                    document.querySelector('[data-category-edit="交通/打车"]').click();
-                """.trimIndent())
+                renameBuiltIn(web, path, "网约车辆")
+                setCategoryIcon(web, path, "house")
+                openCategoryAction(web, path, "icon")
                 assertEquals("true", web.value("document.querySelector('[data-icon-choice=house]').getAttribute('aria-pressed')==='true'"))
                 capture(web, "category-management-icon-editor.png")
-                web.run("document.getElementById('category-editor-back').click()")
+                cancelIconEditor(web, path)
                 capture(web, "category-management-custom-icons.png")
                 scenario.recreate()
                 web.ready()
@@ -281,20 +269,19 @@ class CategoryPickerUiTest {
                 web.run("document.querySelector('[data-ranking-category=交通]').click()")
                 web.await("document.querySelector('[data-category-record=\"${posted.id}\"]') || document.querySelector('[data-breakdown=\"交通/打车\"]')")
                 web.run("closeSheet(false);beginManual();document.getElementById('manage-category').click()")
-                web.await("document.querySelector('[data-category-expand=交通]')?.textContent==='出行费用'")
-                web.run("document.querySelector('[data-category-type=income]').click()")
-                web.await("document.querySelector('[data-category-expand=职业收入]')")
-                web.run("closeSheet(false);document.querySelector('#category-grid [data-category-parent=交通]').click()")
+                web.await("document.querySelector('#category-manager [data-category-open=交通] span')?.textContent==='出行费用'")
+                web.run("document.querySelector('#category-manager [data-kind=income]').click()")
+                web.await("document.querySelector('#category-manager [data-kind=income][aria-pressed=true]') && document.querySelector('[data-category-expand=职业收入]')")
+                web.run("document.getElementById('category-back').click()")
+                web.await("manualOpen && !document.getElementById('sheet').open && !sheetClosing")
+                web.run("document.querySelector('#category-grid [data-category-parent=交通]').click()")
                 assertEquals("网约车辆", web.text("document.querySelector('#category-grid [data-category=\"交通/打车\"] span').textContent"))
                 assertEquals("true", web.value("!!document.querySelector('#category-grid [data-category-parent=交通] .fa-gift') && !!document.querySelector('#category-grid [data-category=\"交通/打车\"] .fa-house')"))
-                web.run("""
-                    document.getElementById('manage-category').click();
-                    document.querySelector('[data-category-expand=交通]').click();
-                    document.querySelector('[data-category-edit="交通/打车"]').click();
-                    document.querySelector('[data-icon-choice=""]').click();
-                    document.getElementById('category-editor').requestSubmit();
-                """.trimIndent())
-                web.await("document.querySelector('[data-category-edit=\"交通/打车\"]')?.parentElement.querySelector('.fa-taxi')")
+                web.run("document.getElementById('manage-category').click()")
+                web.await("document.querySelector('#category-manager [data-category-expand=交通]')")
+                web.run("document.querySelector('[data-category-expand=交通]').click()")
+                setCategoryIcon(web, path, "", "taxi")
+                assertEquals("网约车辆", web.text("document.querySelector('[data-category-open=\"$path\"] span').textContent"))
                 assertEquals(path, app.store.get(posted.id)!!.bill.category)
             }
         } finally {
@@ -306,6 +293,36 @@ class CategoryPickerUiTest {
             app.store.delete(posted.id)
             app.changed()
         }
+    }
+
+    private fun openCategoryAction(web: WebUiProbe, path: String, action: String) {
+        val row = "#category-manager [data-category-open=\"$path\"]"
+        web.await("document.querySelector('$row:enabled')")
+        web.run("document.querySelector('$row').click()")
+        web.await("document.querySelector('#category-manager #category-$action:enabled')")
+        web.run("document.getElementById('category-$action').click()")
+        web.await("document.querySelector('#category-manager #category-editor') && document.querySelector('#save-category:enabled')")
+    }
+
+    private fun renameBuiltIn(web: WebUiProbe, path: String, name: String) {
+        openCategoryAction(web, path, "rename")
+        web.run("document.getElementById('new-category-name').value='$name';document.getElementById('save-category').click()")
+        web.await("document.querySelector('[data-category-open=\"$path\"] span')?.textContent==='$name'")
+    }
+
+    private fun setCategoryIcon(web: WebUiProbe, path: String, choice: String, expected: String = choice) {
+        openCategoryAction(web, path, "icon")
+        web.run("document.querySelector('[data-icon-choice=\"$choice\"]').click()")
+        web.await("document.querySelector('[data-icon-choice=\"$choice\"][aria-pressed=true]')")
+        web.run("document.getElementById('save-category').click()")
+        web.await("document.querySelector('[data-category-open=\"$path\"] .fa-$expected')")
+    }
+
+    private fun cancelIconEditor(web: WebUiProbe, path: String) {
+        web.run("document.getElementById('category-editor-back').click()")
+        web.await("document.querySelector('#category-manager #category-icon')")
+        web.run("document.getElementById('category-back').click()")
+        web.await("document.querySelector('#category-manager [data-category-open=\"$path\"]')")
     }
 
     private fun open(web: WebUiProbe, type: String) {

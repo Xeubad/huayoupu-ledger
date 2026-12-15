@@ -48,13 +48,22 @@ class AccountIdentityCurrencyUiTest {
                     assertEquals("总资产(CNY)",web.text("document.querySelector('.asset-top>span').textContent.trim()"))
                     assertEquals("true",web.value("getComputedStyle(document.querySelector('#net-amount>small')).fontSize===getComputedStyle(document.querySelector('#net-amount')).fontSize"))
                 }
-                web.run("AccountExperience.open(${account.id})");web.await("page==='account-detail'");shot("account-detail")
+                web.run("AccountExperience.open(${account.id})")
+                web.await("page==='account-detail' && document.getElementById('account-month')")
+                web.run("document.getElementById('account-month').click()")
+                web.await("document.getElementById('account-month-picker')")
+                web.run("document.getElementById('account-month-picker').value='2026-11';document.getElementById('account-month-apply').click()")
+                web.await("!document.getElementById('sheet').open && !sheetClosing && document.getElementById('account-month').textContent.trim()==='2026年11月'")
+                val expenseRow = "#account-detail-rows [data-account-record=\"${expense.id}\"] strong"
+                val incomeRow = "#account-detail-rows [data-account-record=\"${income.id}\"] strong"
+                web.await("document.querySelector('$expenseRow') && document.querySelector('$incomeRow')")
+                shot("account-detail")
                 if(verify) {
                     assertTrue(web.text("document.querySelector('.account-detail-identity').textContent").contains(account.name))
                     assertTrue(web.text("document.querySelector('.account-detail-tags').textContent").contains("微信默认"))
                     assertEquals("true",web.value("(()=>{const a=document.querySelector('.account-detail-actions').getBoundingClientRect(),b=document.querySelector('.account-balance-line').getBoundingClientRect();return a.top<b.top && a.left>=b.right+7})()"))
-                    assertTrue(web.text("document.querySelector('#account-detail-rows').textContent").contains("− ¥ 54.69"))
-                    assertTrue(web.text("document.querySelector('#account-detail-rows').textContent").contains("+ ¥ 3,000"))
+                    assertEquals("− ¥ 54.69",web.text("document.querySelector('$expenseRow').textContent"))
+                    assertEquals("+ ¥ 3,000",web.text("document.querySelector('$incomeRow').textContent"))
                 }
                 web.run("AccountExperience.open(${long.id})");shot("account-detail-long")
                 if(verify)assertEquals("true",web.value("(()=>{const a=document.querySelector('.account-detail-identity').getBoundingClientRect(),b=document.querySelector('.account-detail-actions').getBoundingClientRect();return a.right<=b.left-7})()"))
