@@ -133,7 +133,7 @@ internal class PermissionSetupController(private val activity:MainActivity,
             if(!active)return@postDelayed
             if(net.ankio.ledger.capture.ScreenCaptureService.current!=null) { message="";render() }
             else {
-                message="页面识别连接已断开，请在无障碍设置里关闭再打开「花有谱」"
+                message="页面识别连接已断开，请在无障碍设置里关闭再打开「拾账」"
                 activity.setupRequestPermission(ChannelSettings.Channel.OCR)
                 render()
             }
@@ -195,10 +195,10 @@ internal class PermissionSetupController(private val activity:MainActivity,
     }
     private fun openAppInfo():Boolean=try {
         activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.fromParts("package",activity.packageName,null)));true
-    } catch(_:Exception) { message="请长按花有谱图标，进入应用信息，检查受限设置。";false }
+    } catch(_:Exception) { message="请长按拾账图标，进入应用信息，检查受限设置。";false }
     private fun openBackground(key:String):Boolean {
         if(key=="task_lock") {
-            message="请在最近任务中找到花有谱，按本机指引检查加锁；无此项可跳过"
+            message="请在最近任务中找到拾账，按本机指引检查加锁；无此项可跳过"
             if(net.ankio.ledger.capture.ScreenCaptureService.current?.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS)==true)return true
         }
         val intent=when {

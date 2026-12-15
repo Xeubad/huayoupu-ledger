@@ -46,8 +46,8 @@ class CaptureKeepAliveService : Service() {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.huayoupu_notification_small)
-            .setColor(getColor(R.color.huayoupu_coral))
+            .setSmallIcon(R.drawable.ic_shizhang_notification)
+            .setColor(getColor(R.color.shizhang_caramel))
             .setContentTitle("页面识别已启用")
             .setContentText("离开应用后继续识别支付页面")
             .setContentIntent(content)

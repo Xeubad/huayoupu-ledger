@@ -2,6 +2,12 @@ package net.ankio.ledger.core
 
 /** Applies before pixels are requested, for both automatic capture and accidental shakes. */
 object CapturePrivacy {
+    // 新旧应用、设备验收包和各自的 instrumentation 包可能同时安装。
+    private val ownPackages = setOf(
+        "asia.xeu.shizhang", "asia.xeu.shizhang.deviceqa",
+        "net.ankio.ledger", "net.ankio.ledger.deviceqa", "net.ankio.ledger.qa"
+    )
+    private val excludedSystemPackages = setOf("com.android.systemui", "com.android.settings", "android")
     private val sensitiveActivity=Regex("password|passwd|pwd|verification|verify|authentication|biometric|fingerprint|faceid|securekeyboard",RegexOption.IGNORE_CASE)
     private val sensitiveLabels=listOf("密码","验证码","安全验证","身份验证","指纹验证","人脸验证","面容验证","刷脸验证","指纹支付","刷脸支付","验证指纹","验证身份","确认支付","确认付款","立即付款")
     private val systemPackage = Regex("(?:^|[.])(?:inputmethod|keyboard|launcher|permissioncontroller)(?:[.]|$)",RegexOption.IGNORE_CASE)
@@ -20,6 +26,6 @@ object CapturePrivacy {
 
     /** Explicit user capture is application-independent; system/input surfaces stay excluded. */
     fun manualPackageAllowed(pkg:String?):Boolean = !pkg.isNullOrBlank() && pkg.contains('.') &&
-        pkg !in setOf("net.ankio.ledger","com.android.systemui","com.android.settings","android") &&
+        pkg.removeSuffix(".test") !in ownPackages && pkg !in excludedSystemPackages &&
         !systemPackage.containsMatchIn(pkg)
 }

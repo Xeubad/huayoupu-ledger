@@ -325,7 +325,7 @@ internal class ForkUpdate(private val activity: MainActivity) {
         }
         sheet?.dismiss()
         sheet = MintDialog(activity, "允许安装更新").apply {
-            content.addView(text("Android 需要允许花有谱安装更新包。开启后返回，系统会显示安装确认。", 14, MintDialog.MUTED))
+            content.addView(text("Android 需要允许拾账安装更新包。开启后返回，系统会显示安装确认。", 14, MintDialog.MUTED))
             action("前往系统设置", true) {
                 dismiss()
                 pendingInstall = apk

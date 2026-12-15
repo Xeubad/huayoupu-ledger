@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
+
+    <application android:label="拾账（测试）" tools:replace="android:label">
+        <!-- 合并清单时，目标 Activity 必须先于其分享别名声明。 -->
+        <activity android:name=".ui.MainActivity" />
+        <activity-alias android:name=".ShareRecognition" android:targetActivity=".ui.MainActivity"
+            android:label="拾账识别（测试）" tools:replace="android:label" />
+        <service android:name="com.google.android.accessibility.selecttospeak.SelectToSpeakService"
+            android:label="拾账（测试） · 页面识别" tools:replace="android:label" />
+    </application>
+</manifest>

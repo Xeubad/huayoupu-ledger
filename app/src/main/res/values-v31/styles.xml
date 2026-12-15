@@ -1,0 +1,6 @@
+<resources>
+    <style name="AppTheme" parent="ShizhangBase">
+        <item name="android:windowSplashScreenBackground">@color/shizhang_surface</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+    </style>
+</resources>

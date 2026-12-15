@@ -10,6 +10,7 @@ kotlin {
 }
 
 val forkRelease = providers.gradleProperty("ledgerFork").orNull == "true"
+val deviceSandbox = providers.gradleProperty("ledgerDeviceSandbox").orNull == "true"
 
 // 官方版号 + 自定义版号（xeu-V...）合成 versionName；versionCode 由两段推导，
 // 每次发版自动单调递增，不用手工改数字。
@@ -26,12 +27,6 @@ val versionCodeValue = run {
     official[1] * 1_000_000 + official[2] * 1_000 + custom[0] * 100 + custom[1] * 10 + custom[2]
 }
 
-// 应用内检查更新：fork 发行版默认开启，本机构建要显式 -PledgerOnlineUpdate=true。
-val onlineUpdate = providers.gradleProperty("ledgerOnlineUpdate").getOrElse(forkRelease.toString()).toBoolean()
-val updateFeed = providers.gradleProperty("ledgerUpdateFeed")
-    .getOrElse("https://github.com/Xeubad/huayoupu-ledger/releases/latest/download/build-info.json")
-require(updateFeed.startsWith("https://")) { "更新地址必须是 https：$updateFeed" }
-val updateMirrors = providers.gradleProperty("ledgerUpdateMirrors").getOrElse("")
 val ledgerAbi = providers.gradleProperty("ledgerAbi").getOrElse("arm64-v8a")
 require(ledgerAbi in listOf("arm64-v8a", "x86_64")) { "Unsupported ledger ABI" }
 
@@ -43,7 +38,7 @@ val releaseNotesText = providers.fileContents(
 
 fun releaseNotesLiteral(version: String): String {
     val lines = releaseNotesText.orNull?.lines() ?: return "\"\""
-    val start = lines.indexOfFirst { it.trim() == "## 花有谱 $version" }
+    val start = lines.indexOfFirst { it.trim() == "## 拾账 $version" }
     if (start < 0) return "\"\""
     // 标题和条目之间通常空一行，从第一条列表项开始，遇到空行结束。
     val section = lines.drop(start + 1)
@@ -79,7 +74,7 @@ android {
     // Keep the fixed Chinese interface available even when installed on an English device.
     bundle { language { enableSplit = false } }
     defaultConfig {
-        applicationId = "net.ankio.ledger"
+        applicationId = "asia.xeu.shizhang"
         minSdk = 30
         targetSdk = 36
         // Fork 发行版带自定义版号，官方版只留上游号。
@@ -89,16 +84,16 @@ android {
         val versionNameValue = appVersion
         versionCode = versionCodeValue
         versionName = versionNameValue
-        // 更新源随发行渠道固定，避免 fork 包误拉取官方签名的安装包。
-        buildConfigField("String", "UPDATE_REPOSITORY", "\"Xeubad/huayoupu-ledger\"")
+        // 拾账尚无独立签名与更新渠道。自检还会读取仓库名，必须同时清空。
+        buildConfigField("boolean", "ONLINE_UPDATE", "false")
+        buildConfigField("String", "UPDATE_REPOSITORY", "\"\"")
+        buildConfigField("String", "UPDATE_FEED", "\"\"")
+        buildConfigField("String", "UPDATE_MIRRORS", "\"\"")
+        buildConfigField("String", "UPDATE_PAGE", "\"\"")
         // 关于页展示当前版本更新日志；与发布脚本读同一份发行说明，缺失时留空即可。
         buildConfigField("String", "RELEASE_NOTES", releaseNotesLiteral(versionNameValue))
         buildConfigField("String", "LOCAL_OCR_ENGINE", "\"paddle-v6-tiny\"")
         buildConfigField("String", "LOCAL_OCR_LABEL", "\"PaddleOCR V6 Tiny\"")
-        buildConfigField("boolean", "ONLINE_UPDATE", onlineUpdate.toString())
-        buildConfigField("String", "UPDATE_FEED", "\"$updateFeed\"")
-        buildConfigField("String", "UPDATE_MIRRORS", "\"$updateMirrors\"")
-        buildConfigField("String", "UPDATE_PAGE", "\"https://github.com/zxbdzh/huayoupu-ledger/releases\"")
         testInstrumentationRunner = providers.gradleProperty("ledgerTestRunner").getOrElse("androidx.test.runner.AndroidJUnitRunner")
         ndk { abiFilters += ledgerAbi }
     }
@@ -118,11 +113,19 @@ android {
     // Every variant consumes one generated copy: no duplicate asset overlays and no source rewriting.
     sourceSets.getByName("main").assets.directories.clear()
     if (forkRelease) {
-        // 只有 fork 发行渠道需要联网检查和调用系统安装器。
-        listOf("debug", "release").forEach { sourceSets.getByName(it).manifest.srcFile("src/fork/AndroidManifest.xml") }
+        sourceSets.getByName("release").manifest.srcFile("src/fork/AndroidManifest.xml")
+    }
+    if (deviceSandbox) {
+        sourceSets.getByName("debug").manifest.srcFile("src/deviceSandbox/AndroidManifest.xml")
+    } else if (forkRelease) {
+        sourceSets.getByName("debug").manifest.srcFile("src/fork/AndroidManifest.xml")
     }
     buildTypes {
         debug {
+            if (deviceSandbox) {
+                // AGP 按最终 applicationId 生成对应的 .test 包和 instrumentation 目标。
+                applicationIdSuffix = ".deviceqa"
+            }
             // 调试包允许明文 HTTP，便于连接本机或局域网服务；发布包保持系统默认禁止。
             manifestPlaceholders["cleartextTraffic"] = "true"
         }

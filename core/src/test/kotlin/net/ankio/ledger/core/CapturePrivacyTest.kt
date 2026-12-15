@@ -4,6 +4,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CapturePrivacyTest {
+    @Test fun ownProductionQaAndInstrumentationPackagesCannotBeCaptured() {
+        val apps = listOf(
+            "asia.xeu.shizhang", "asia.xeu.shizhang.deviceqa",
+            "net.ankio.ledger", "net.ankio.ledger.deviceqa", "net.ankio.ledger.qa"
+        )
+        for (app in apps) {
+            for (pkg in listOf(app, "$app.test")) {
+                val page = PaymentPage(pkg, 8, "$pkg.OrderActivity", listOf("订单详情", "实付 ¥6.89"))
+                assertFalse(pkg, CapturePrivacy.manualPackageAllowed(pkg))
+                assertFalse(pkg, CapturePrivacy.manualAllowed(page))
+            }
+        }
+    }
+
+    @Test fun systemSurfacesStayExcludedAndUnrelatedPackagesRemainEligible() {
+        for (pkg in listOf("android", "com.android.settings", "com.android.systemui", "com.android.inputmethod.latin",
+                "com.example.keyboard", "com.example.launcher", "com.android.permissioncontroller")) {
+            assertFalse(pkg, CapturePrivacy.manualPackageAllowed(pkg))
+        }
+        assertTrue(CapturePrivacy.manualPackageAllowed("asia.xeu.shizhangother"))
+        assertTrue(CapturePrivacy.manualPackageAllowed("net.ankio.ledgerother"))
+    }
+
     @Test fun explicitShakeAcceptsReadOnlyThirdPartyPagesWithoutAnActivityTemplate() {
         for(pkg in listOf("com.xunmeng.pinduoduo","com.sankuai.meituan","com.taobao.idlefish","com.ss.android.ugc.aweme")) {
             val order=PaymentPage(pkg,8,"$pkg.OrderActivity",listOf("订单详情","实付 ¥6.89"))

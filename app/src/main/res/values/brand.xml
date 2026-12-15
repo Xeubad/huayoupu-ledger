@@ -1,1 +1,14 @@
-<resources><color name="huayoupu_coral">#EE7756</color></resources>
+<resources>
+    <color name="shizhang_cream">#FBF7F0</color>
+    <color name="shizhang_coffee">#3C3028</color>
+    <color name="shizhang_caramel">#C87842</color>
+    <!-- 旧通知图标调用方通过此资源核对整幅图的底色。 -->
+    <color name="huayoupu_coral">@color/shizhang_coffee</color>
+    <color name="shizhang_surface">@color/shizhang_cream</color>
+    <color name="shizhang_ink">@color/shizhang_coffee</color>
+    <color name="shizhang_secondary">#69554A</color>
+    <color name="shizhang_accent">#8C421C</color>
+    <color name="shizhang_selection">#F6E0CC</color>
+    <color name="shizhang_line">#DCCABD</color>
+    <bool name="shizhang_light_bars">true</bool>
+</resources>
