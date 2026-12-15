@@ -1,0 +1,1995 @@
+{
+  "commit": [
+    {
+      "events": [
+        "crash:afterRecordWrite",
+        "restart",
+        "restart"
+      ],
+      "expect": {
+        "checkAfterEachRestart": true,
+        "receiptCount": 0,
+        "state": "before",
+        "success": false
+      },
+      "id": "afterRecordWrite",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "crash:afterRecordWrite",
+        "restart",
+        "restart",
+        "replan",
+        "confirm",
+        "apply"
+      ],
+      "expect": {
+        "receiptCount": 1,
+        "restartStates": [
+          "before",
+          "before"
+        ],
+        "state": "after",
+        "successfulApplications": 1
+      },
+      "id": "afterRecordWrite-retry",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "crash:afterMediaPlacement",
+        "restart",
+        "restart"
+      ],
+      "expect": {
+        "checkAfterEachRestart": true,
+        "receiptCount": 0,
+        "state": "before",
+        "success": false
+      },
+      "id": "afterMediaPlacement",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "crash:afterMediaPlacement",
+        "restart",
+        "restart",
+        "replan",
+        "confirm",
+        "apply"
+      ],
+      "expect": {
+        "receiptCount": 1,
+        "restartStates": [
+          "before",
+          "before"
+        ],
+        "state": "after",
+        "successfulApplications": 1
+      },
+      "id": "afterMediaPlacement-retry",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "crash:afterConfigSave",
+        "restart",
+        "restart"
+      ],
+      "expect": {
+        "checkAfterEachRestart": true,
+        "receiptCount": 0,
+        "state": "before",
+        "success": false
+      },
+      "id": "afterConfigSave",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "crash:afterConfigSave",
+        "restart",
+        "restart",
+        "replan",
+        "confirm",
+        "apply"
+      ],
+      "expect": {
+        "receiptCount": 1,
+        "restartStates": [
+          "before",
+          "before"
+        ],
+        "state": "after",
+        "successfulApplications": 1
+      },
+      "id": "afterConfigSave-retry",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "crash:duringReconcile",
+        "restart",
+        "restart"
+      ],
+      "expect": {
+        "checkAfterEachRestart": true,
+        "receiptCount": 0,
+        "state": "before",
+        "success": false
+      },
+      "id": "duringReconcile",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "crash:duringReconcile",
+        "restart",
+        "restart",
+        "replan",
+        "confirm",
+        "apply"
+      ],
+      "expect": {
+        "receiptCount": 1,
+        "restartStates": [
+          "before",
+          "before"
+        ],
+        "state": "after",
+        "successfulApplications": 1
+      },
+      "id": "duringReconcile-retry",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "crash:afterReceiptBeforeCommit",
+        "restart",
+        "restart"
+      ],
+      "expect": {
+        "checkAfterEachRestart": true,
+        "receiptCount": 0,
+        "state": "before",
+        "success": false
+      },
+      "id": "afterReceiptBeforeCommit",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "crash:afterReceiptBeforeCommit",
+        "restart",
+        "restart",
+        "replan",
+        "confirm",
+        "apply"
+      ],
+      "expect": {
+        "receiptCount": 1,
+        "restartStates": [
+          "before",
+          "before"
+        ],
+        "state": "after",
+        "successfulApplications": 1
+      },
+      "id": "afterReceiptBeforeCommit-retry",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "inject:swapExpenseAndRefundNetKeepingSum",
+        "apply",
+        "restart",
+        "restart"
+      ],
+      "expect": {
+        "receiptCount": 0,
+        "reportReasonRequired": true,
+        "state": "before",
+        "success": false
+      },
+      "id": "swapExpenseAndRefundNetKeepingSum",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "inject:assetPlusOneCent",
+        "apply",
+        "restart",
+        "restart"
+      ],
+      "expect": {
+        "receiptCount": 0,
+        "reportReasonRequired": true,
+        "state": "before",
+        "success": false
+      },
+      "id": "assetPlusOneCent",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "inject:missingTransferSide",
+        "apply",
+        "restart",
+        "restart"
+      ],
+      "expect": {
+        "receiptCount": 0,
+        "reportReasonRequired": true,
+        "state": "before",
+        "success": false
+      },
+      "id": "missingTransferSide",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "inject:refundTotalPlusOneCent",
+        "apply",
+        "restart",
+        "restart"
+      ],
+      "expect": {
+        "receiptCount": 0,
+        "reportReasonRequired": true,
+        "state": "before",
+        "success": false
+      },
+      "id": "refundTotalPlusOneCent",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "inject:wrongMediaDigest",
+        "apply",
+        "restart",
+        "restart"
+      ],
+      "expect": {
+        "receiptCount": 0,
+        "reportReasonRequired": true,
+        "state": "before",
+        "success": false
+      },
+      "id": "wrongMediaDigest",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "inject:wrongConfigReadback",
+        "apply",
+        "restart",
+        "restart"
+      ],
+      "expect": {
+        "receiptCount": 0,
+        "reportReasonRequired": true,
+        "state": "before",
+        "success": false
+      },
+      "id": "wrongConfigReadback",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "change:sourceHash",
+        "apply"
+      ],
+      "expect": {
+        "receiptCount": 0,
+        "state": "atApplyEntry",
+        "success": false,
+        "targetWrites": 0
+      },
+      "id": "stale-sourceHash",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "change:targetRev",
+        "apply"
+      ],
+      "expect": {
+        "receiptCount": 0,
+        "state": "atApplyEntry",
+        "success": false,
+        "targetWrites": 0
+      },
+      "id": "stale-targetRev",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "change:targetHash",
+        "apply"
+      ],
+      "expect": {
+        "receiptCount": 0,
+        "state": "atApplyEntry",
+        "success": false,
+        "targetWrites": 0
+      },
+      "id": "stale-targetHash",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "change:decisionHash",
+        "apply"
+      ],
+      "expect": {
+        "receiptCount": 0,
+        "state": "atApplyEntry",
+        "success": false,
+        "targetWrites": 0
+      },
+      "id": "stale-decisionHash",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "change:freeBytes",
+        "apply"
+      ],
+      "expect": {
+        "receiptCount": 0,
+        "state": "atApplyEntry",
+        "success": false,
+        "targetWrites": 0
+      },
+      "id": "stale-freeBytes",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "crash:afterCommitBeforeReply",
+        "restart",
+        "restart",
+        "retrySamePlan"
+      ],
+      "expect": {
+        "extraDeltaCents": {
+          "A": 0,
+          "B": 0
+        },
+        "extraFiles": 0,
+        "extraLinks": 0,
+        "extraRecords": 0,
+        "extraTransfers": 0,
+        "originalReportRequired": true,
+        "receiptCount": 1,
+        "state": "after",
+        "successfulApplications": 1
+      },
+      "id": "postCommit",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "applyConcurrentlyTwice"
+      ],
+      "expect": {
+        "extraDeltaCents": {
+          "A": 0,
+          "B": 0
+        },
+        "extraFiles": 0,
+        "extraLinks": 0,
+        "extraRecords": 0,
+        "extraTransfers": 0,
+        "originalReportRequired": true,
+        "receiptCount": 1,
+        "state": "after",
+        "successfulApplications": 1
+      },
+      "id": "doubleClick",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "apply",
+        "retrySamePlan"
+      ],
+      "expect": {
+        "extraDeltaCents": {
+          "A": 0,
+          "B": 0
+        },
+        "extraFiles": 0,
+        "extraLinks": 0,
+        "extraRecords": 0,
+        "extraTransfers": 0,
+        "originalReportRequired": true,
+        "receiptCount": 1,
+        "state": "after",
+        "successfulApplications": 1
+      },
+      "id": "retrySamePlan",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "apply",
+        "reselectSameBytes",
+        "confirmIfNeeded",
+        "applyIfNeeded"
+      ],
+      "expect": {
+        "extraDeltaCents": {
+          "A": 0,
+          "B": 0
+        },
+        "extraFiles": 0,
+        "extraLinks": 0,
+        "extraRecords": 0,
+        "extraTransfers": 0,
+        "originalReportRequired": false,
+        "receiptCount": 1,
+        "state": "after",
+        "successfulApplications": 1
+      },
+      "id": "reselect",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "apply",
+        "reselectSameBytesAsAnotherName",
+        "confirmIfNeeded",
+        "applyIfNeeded"
+      ],
+      "expect": {
+        "extraDeltaCents": {
+          "A": 0,
+          "B": 0
+        },
+        "extraFiles": 0,
+        "extraLinks": 0,
+        "extraRecords": 0,
+        "extraTransfers": 0,
+        "originalReportRequired": false,
+        "receiptCount": 1,
+        "state": "after",
+        "successfulApplications": 1
+      },
+      "id": "rename",
+      "plan": "commitBase"
+    },
+    {
+      "events": [
+        "apply",
+        "retrySamePlan"
+      ],
+      "expect": {
+        "extraDeltaCents": {
+          "A": 0
+        },
+        "extraFiles": 0,
+        "extraRecords": 0,
+        "originalReportRequired": true,
+        "state": "existingAfter"
+      },
+      "id": "existingReplay",
+      "plan": "existing"
+    },
+    {
+      "events": [
+        "crash:afterConfigSave",
+        "invalidateRecoverySnapshot",
+        "restart",
+        "attemptWrite"
+      ],
+      "expect": {
+        "state": "locked",
+        "subsequentWriteAllowed": false,
+        "success": false
+      },
+      "id": "unknownRecovery",
+      "plan": "commitBase"
+    }
+  ],
+  "excluded": [
+    "credentials",
+    "permissions",
+    "authorizations",
+    "deletedRecords",
+    "recoveryDeadline"
+  ],
+  "inspect": [
+    {
+      "expect": {
+        "assetCents": null,
+        "merchantCount": null,
+        "missing": [
+          "monthlyBudgetCents",
+          "categoryOrder",
+          "resultPopup",
+          "merchantChoices",
+          "forgottenThrough",
+          "confirmedAliases",
+          "categoryArchive",
+          "merchantProfiles",
+          "histories",
+          "reimbursement",
+          "accounts",
+          "customCategories",
+          "transfers"
+        ],
+        "present": [
+          "records"
+        ],
+        "recordTotals": {
+          "POSTED.EXPENSE": [
+            1,
+            3000
+          ]
+        },
+        "transferCount": null,
+        "version": 1
+      },
+      "id": "v1",
+      "inputs": {},
+      "source": "v1"
+    },
+    {
+      "expect": {
+        "assetCents": 80000,
+        "merchantCount": null,
+        "missing": [
+          "monthlyBudgetCents",
+          "categoryOrder",
+          "resultPopup",
+          "merchantChoices",
+          "forgottenThrough",
+          "confirmedAliases",
+          "categoryArchive",
+          "merchantProfiles",
+          "histories",
+          "reimbursement",
+          "transfers"
+        ],
+        "present": [
+          "records",
+          "accounts",
+          "customCategories"
+        ],
+        "recordTotals": {
+          "POSTED.EXPENSE": [
+            1,
+            3000
+          ]
+        },
+        "transferCount": null,
+        "version": 2
+      },
+      "id": "v2",
+      "inputs": {},
+      "source": "v2"
+    },
+    {
+      "expect": {
+        "assetCents": 80000,
+        "merchantCount": null,
+        "missing": [
+          "monthlyBudgetCents",
+          "categoryOrder",
+          "resultPopup",
+          "merchantChoices",
+          "forgottenThrough",
+          "confirmedAliases",
+          "categoryArchive",
+          "merchantProfiles",
+          "histories",
+          "reimbursement",
+          "transfers"
+        ],
+        "present": [
+          "records",
+          "accounts",
+          "customCategories"
+        ],
+        "recordTotals": {
+          "POSTED.EXPENSE": [
+            1,
+            3000
+          ]
+        },
+        "transferCount": null,
+        "version": 3
+      },
+      "id": "v3",
+      "inputs": {},
+      "source": "v3"
+    },
+    {
+      "expect": {
+        "assetCents": 80000,
+        "merchantCount": null,
+        "missing": [
+          "monthlyBudgetCents",
+          "categoryOrder",
+          "resultPopup",
+          "merchantChoices",
+          "forgottenThrough",
+          "confirmedAliases",
+          "categoryArchive",
+          "merchantProfiles",
+          "histories",
+          "reimbursement",
+          "transfers"
+        ],
+        "present": [
+          "records",
+          "accounts",
+          "customCategories"
+        ],
+        "recordTotals": {
+          "POSTED.EXPENSE": [
+            1,
+            3000
+          ]
+        },
+        "transferCount": null,
+        "version": 4
+      },
+      "id": "v4",
+      "inputs": {},
+      "source": "v4"
+    },
+    {
+      "expect": {
+        "assetCents": 80000,
+        "merchantCount": null,
+        "missing": [
+          "monthlyBudgetCents",
+          "categoryOrder",
+          "resultPopup",
+          "merchantChoices",
+          "forgottenThrough",
+          "confirmedAliases",
+          "categoryArchive",
+          "merchantProfiles",
+          "histories",
+          "reimbursement",
+          "transfers"
+        ],
+        "present": [
+          "records",
+          "accounts",
+          "customCategories"
+        ],
+        "recordTotals": {
+          "POSTED.EXPENSE": [
+            1,
+            3000
+          ]
+        },
+        "transferCount": null,
+        "version": 5
+      },
+      "id": "v5",
+      "inputs": {},
+      "source": "v5"
+    },
+    {
+      "expect": {
+        "assetCents": 80000,
+        "merchantCount": null,
+        "missing": [
+          "monthlyBudgetCents",
+          "categoryOrder",
+          "resultPopup",
+          "merchantChoices",
+          "forgottenThrough",
+          "confirmedAliases",
+          "categoryArchive",
+          "merchantProfiles",
+          "histories",
+          "reimbursement",
+          "transfers"
+        ],
+        "present": [
+          "records",
+          "accounts",
+          "customCategories"
+        ],
+        "recordTotals": {
+          "POSTED.EXPENSE": [
+            1,
+            3000
+          ]
+        },
+        "transferCount": null,
+        "version": 6
+      },
+      "id": "v6",
+      "inputs": {},
+      "source": "v6"
+    },
+    {
+      "expect": {
+        "assetCents": 80000,
+        "merchantCount": null,
+        "missing": [
+          "monthlyBudgetCents",
+          "categoryOrder",
+          "resultPopup",
+          "merchantChoices",
+          "forgottenThrough",
+          "confirmedAliases",
+          "categoryArchive",
+          "merchantProfiles",
+          "histories",
+          "reimbursement",
+          "transfers"
+        ],
+        "present": [
+          "records",
+          "accounts",
+          "customCategories"
+        ],
+        "recordTotals": {
+          "POSTED.EXPENSE": [
+            1,
+            3000
+          ]
+        },
+        "transferCount": null,
+        "version": 7
+      },
+      "id": "v7",
+      "inputs": {},
+      "source": "v7"
+    },
+    {
+      "expect": {
+        "assetCents": 80000,
+        "merchantCount": null,
+        "missing": [
+          "monthlyBudgetCents",
+          "categoryOrder",
+          "resultPopup",
+          "merchantChoices",
+          "forgottenThrough",
+          "confirmedAliases",
+          "categoryArchive",
+          "merchantProfiles",
+          "histories",
+          "reimbursement"
+        ],
+        "present": [
+          "records",
+          "accounts",
+          "customCategories",
+          "transfers"
+        ],
+        "recordTotals": {
+          "POSTED.EXPENSE": [
+            1,
+            3000
+          ]
+        },
+        "transferCount": 0,
+        "version": 8
+      },
+      "id": "v8",
+      "inputs": {},
+      "source": "v8"
+    },
+    {
+      "expect": {
+        "assetCents": 80000,
+        "merchantCount": null,
+        "missing": [
+          "monthlyBudgetCents",
+          "categoryOrder",
+          "resultPopup",
+          "merchantChoices",
+          "forgottenThrough",
+          "confirmedAliases",
+          "categoryArchive",
+          "merchantProfiles",
+          "histories",
+          "reimbursement"
+        ],
+        "present": [
+          "records",
+          "accounts",
+          "customCategories",
+          "transfers"
+        ],
+        "recordTotals": {
+          "POSTED.EXPENSE": [
+            1,
+            3000
+          ]
+        },
+        "transferCount": 0,
+        "version": 9
+      },
+      "id": "v9",
+      "inputs": {},
+      "source": "v9"
+    },
+    {
+      "expect": {
+        "merchantCount": 0,
+        "missing": [
+          "monthlyBudgetCents",
+          "categoryOrder",
+          "resultPopup",
+          "merchantChoices",
+          "forgottenThrough",
+          "confirmedAliases",
+          "categoryArchive"
+        ],
+        "present": [
+          "merchantProfiles",
+          "histories",
+          "reimbursement",
+          "transfers"
+        ],
+        "version": 9
+      },
+      "id": "explicitEmpty",
+      "inputs": {},
+      "source": "explicitEmpty"
+    },
+    {
+      "expect": {
+        "assetCents": 80000,
+        "linkedNetCents": 60000,
+        "recordTotals": {
+          "POSTED.EXPENSE": [
+            1,
+            3000
+          ],
+          "POSTED.INCOME": [
+            1,
+            63000
+          ]
+        }
+      },
+      "id": "adjusted",
+      "inputs": {},
+      "source": "adjusted"
+    },
+    {
+      "expect": {
+        "recordTotals": {
+          "POSTED.EXPENSE": [
+            1,
+            7000
+          ]
+        },
+        "refunds": {
+          "count": 1,
+          "netCents": 7000,
+          "originalCents": 10000,
+          "refundedCents": 3000
+        }
+      },
+      "id": "refund",
+      "inputs": {},
+      "source": "refund"
+    },
+    {
+      "expect": {
+        "assetCents": 80000,
+        "liabilityCents": 12000,
+        "recordCount": 0,
+        "transfers": {
+          "amountCents": 4000,
+          "count": 1,
+          "fromEffect": -4000,
+          "fromUid": "A",
+          "toEffect": -4000,
+          "toUid": "B"
+        }
+      },
+      "id": "transfer",
+      "inputs": {},
+      "source": "transfer"
+    },
+    {
+      "expect": {
+        "liabilityCents": 12000,
+        "linkedNetCents": 3000
+      },
+      "id": "liability",
+      "inputs": {},
+      "source": "liability"
+    },
+    {
+      "expect": {
+        "duplicateRecords": 1,
+        "recordTotals": {
+          "POSTED.EXPENSE": [
+            1,
+            3000
+          ]
+        }
+      },
+      "id": "duplicateBill",
+      "inputs": {},
+      "source": "duplicateBill"
+    },
+    {
+      "expect": {
+        "assetCents": 80000,
+        "liabilityCents": 12000,
+        "media": {
+          "bytes": 164,
+          "duplicateReferences": 1,
+          "missing": 0,
+          "referencedBytes": 246,
+          "references": 3,
+          "uniqueFiles": 2
+        },
+        "merchantCount": null,
+        "missing": [
+          "monthlyBudgetCents",
+          "categoryOrder",
+          "resultPopup",
+          "merchantChoices",
+          "forgottenThrough",
+          "confirmedAliases",
+          "categoryArchive",
+          "merchantProfiles"
+        ],
+        "netAssetsCents": 68000,
+        "recordTotals": {
+          "POSTED.EXPENSE": [
+            2,
+            10000
+          ],
+          "POSTED.INCOME": [
+            1,
+            63000
+          ],
+          "REVIEW.EXPENSE": [
+            1,
+            900
+          ]
+        },
+        "refunds": {
+          "count": 1,
+          "netCents": 7000,
+          "originalCents": 10000,
+          "refundedCents": 3000
+        },
+        "transfers": {
+          "amountCents": 4000,
+          "count": 1,
+          "fromEffect": -4000,
+          "fromUid": "A",
+          "toEffect": -4000,
+          "toUid": "B"
+        },
+        "version": 9
+      },
+      "id": "oldMedia",
+      "inputs": {},
+      "source": "oldMedia"
+    },
+    {
+      "expect": {
+        "assetCents": 80000,
+        "liabilityCents": 12000,
+        "media": {
+          "bytes": 164,
+          "duplicateReferences": 1,
+          "missing": 0,
+          "referencedBytes": 246,
+          "references": 3,
+          "uniqueFiles": 2
+        },
+        "merchantCount": 1,
+        "missing": [],
+        "netAssetsCents": 68000,
+        "parameterCount": 15,
+        "present": [
+          "merchantProfiles",
+          "histories",
+          "reimbursement",
+          "accounts",
+          "transfers",
+          "attachmentManifest",
+          "categoryIcons",
+          "categoryNames",
+          "monthlyBudgetCents",
+          "categoryOrder",
+          "resultPopup",
+          "merchantChoices",
+          "forgottenThrough",
+          "confirmedAliases",
+          "categoryArchive"
+        ],
+        "recordTotals": {
+          "POSTED.EXPENSE": [
+            2,
+            10000
+          ],
+          "POSTED.INCOME": [
+            1,
+            63000
+          ],
+          "REVIEW.EXPENSE": [
+            1,
+            900
+          ]
+        },
+        "refunds": {
+          "count": 1,
+          "netCents": 7000,
+          "originalCents": 10000,
+          "refundedCents": 3000
+        },
+        "roundTripEqual": [
+          "customCategories",
+          "categoryOrder",
+          "categoryArchive",
+          "categoryNames",
+          "categoryIcons",
+          "monthlyBudgetCents",
+          "merchantProfiles",
+          "merchantChoices",
+          "forgottenThrough",
+          "confirmedAliases",
+          "resultPopup",
+          "records",
+          "histories",
+          "accounts",
+          "transfers",
+          "attachmentManifest",
+          "reimbursement"
+        ],
+        "selected": "C",
+        "transfers": {
+          "amountCents": 4000,
+          "count": 1,
+          "fromEffect": -4000,
+          "fromUid": "A",
+          "toEffect": -4000,
+          "toUid": "B"
+        },
+        "version": 10
+      },
+      "id": "candidate10",
+      "inputs": {},
+      "source": "candidate10"
+    },
+    {
+      "expect": {
+        "blocked": true,
+        "field": "records",
+        "issue": "CORRUPT",
+        "reason": "同一 UUID 对应不同内容"
+      },
+      "id": "conflictingBill",
+      "inputs": {},
+      "source": "conflictingBill"
+    },
+    {
+      "expect": {
+        "blocked": true,
+        "field": "version",
+        "issue": "UNSUPPORTED",
+        "reason": "未知版本"
+      },
+      "id": "future",
+      "inputs": {},
+      "source": "future"
+    },
+    {
+      "expect": {
+        "blocked": true,
+        "field": "images",
+        "issue": "CORRUPT",
+        "reason": "ZIP CRC 正确，图片 SHA-256 不符"
+      },
+      "id": "badHash",
+      "inputs": {},
+      "source": "badHash"
+    },
+    {
+      "expect": {
+        "blocked": true,
+        "field": "originals",
+        "issue": "CORRUPT",
+        "reason": "原件缺失"
+      },
+      "id": "missingOriginal",
+      "inputs": {},
+      "source": "missingOriginal"
+    },
+    {
+      "expect": {
+        "blocked": true,
+        "field": "archive",
+        "issue": "CORRUPT",
+        "reason": "清单条目重名"
+      },
+      "id": "duplicateEntry",
+      "inputs": {},
+      "source": "duplicateEntry"
+    },
+    {
+      "expect": {
+        "blocked": true,
+        "field": "records",
+        "issue": "CORRUPT",
+        "reason": "账单账户断链"
+      },
+      "id": "brokenAccount",
+      "inputs": {},
+      "source": "brokenAccount"
+    },
+    {
+      "expect": {
+        "blocked": true,
+        "field": "transfers",
+        "issue": "CORRUPT",
+        "reason": "转入方缺失"
+      },
+      "id": "brokenTransfer",
+      "inputs": {},
+      "source": "brokenTransfer"
+    },
+    {
+      "expect": {
+        "blocked": true,
+        "field": "transfers",
+        "issue": "CORRUPT",
+        "reason": "负债方向错误"
+      },
+      "id": "badSide",
+      "inputs": {},
+      "source": "badSide"
+    },
+    {
+      "expect": {
+        "blocked": true,
+        "field": "records",
+        "issue": "CORRUPT",
+        "reason": "退款净额不平"
+      },
+      "id": "badRefund",
+      "inputs": {},
+      "source": "badRefund"
+    },
+    {
+      "expect": {
+        "blocked": true,
+        "field": "currency",
+        "issue": "UNSUPPORTED",
+        "reason": "未知币种"
+      },
+      "id": "unknownCurrency",
+      "inputs": {},
+      "source": "unknownCurrency"
+    },
+    {
+      "expect": {
+        "blocked": true,
+        "field": "currency",
+        "issue": "UNSUPPORTED",
+        "reason": "非人民币"
+      },
+      "id": "foreignCurrency",
+      "inputs": {},
+      "source": "foreignCurrency"
+    },
+    {
+      "expect": {
+        "blocked": true,
+        "field": "attachmentManifest",
+        "issue": "CORRUPT",
+        "reason": "实际长度不符"
+      },
+      "id": "badLength",
+      "inputs": {},
+      "source": "badLength"
+    },
+    {
+      "expect": {
+        "blocked": true,
+        "field": "attachmentManifest",
+        "issue": "CORRUPT",
+        "reason": "声明图片长度超过 5 MiB"
+      },
+      "id": "overLimit",
+      "inputs": {},
+      "source": "overLimit"
+    },
+    {
+      "expect": {
+        "blocked": true,
+        "reason": "暂存空间不足"
+      },
+      "id": "noSpace",
+      "inputs": {
+        "freeBytes": 0
+      },
+      "source": "oldMedia"
+    }
+  ],
+  "plan": [
+    {
+      "decisions": [],
+      "expect": {
+        "complete": false,
+        "mode": "MERGE"
+      },
+      "id": "nonempty-review",
+      "source": "v1",
+      "target": "review"
+    },
+    {
+      "decisions": [],
+      "expect": {
+        "complete": false,
+        "mode": "MERGE"
+      },
+      "id": "nonempty-recycle",
+      "source": "v1",
+      "target": "recycle"
+    },
+    {
+      "decisions": [],
+      "expect": {
+        "complete": false,
+        "mode": "MERGE"
+      },
+      "id": "nonempty-asset",
+      "source": "v1",
+      "target": "asset"
+    },
+    {
+      "decisions": [],
+      "expect": {
+        "complete": false,
+        "mode": "MERGE"
+      },
+      "id": "nonempty-transferOnly",
+      "source": "v1",
+      "target": "transferOnly"
+    },
+    {
+      "decisions": [],
+      "expect": {
+        "complete": false,
+        "mode": "MERGE"
+      },
+      "id": "nonempty-protected",
+      "source": "v1",
+      "target": "protected"
+    },
+    {
+      "decisions": [],
+      "expect": {
+        "complete": false,
+        "mode": "MERGE"
+      },
+      "id": "nonempty-custom",
+      "source": "v1",
+      "target": "custom"
+    },
+    {
+      "decisions": [],
+      "expect": {
+        "accountSnapshotAvailable": false,
+        "complete": false
+      },
+      "id": "missingSnapshot",
+      "source": "v1",
+      "target": "empty"
+    },
+    {
+      "decisions": [
+        "A:snapshot:80000"
+      ],
+      "expect": {
+        "accounts": [
+          {
+            "afterCents": 80000,
+            "basis": "SNAPSHOT",
+            "beforeCents": null,
+            "confirmed": true,
+            "uid": "A"
+          }
+        ],
+        "keepMonthlyBudgetCents": 180000,
+        "mode": "MERGE"
+      },
+      "id": "legacyPreserve",
+      "source": "v9",
+      "target": "protected"
+    },
+    {
+      "decisions": [],
+      "expect": {
+        "canApply": false,
+        "needsConfirmation": [
+          "A"
+        ]
+      },
+      "id": "fullPending",
+      "source": "adjusted",
+      "target": "empty"
+    },
+    {
+      "decisions": [
+        "A:snapshot:80000"
+      ],
+      "expect": {
+        "accounts": [
+          {
+            "afterCents": 80000,
+            "basis": "SNAPSHOT",
+            "beforeCents": null,
+            "confirmed": true,
+            "uid": "A"
+          }
+        ],
+        "canApply": true,
+        "insertedRecords": 2,
+        "mode": "EMPTY"
+      },
+      "id": "full",
+      "source": "adjusted",
+      "target": "empty"
+    },
+    {
+      "decisions": [
+        "expense:skip"
+      ],
+      "expect": {
+        "canApply": false,
+        "needsConfirmation": [
+          "A"
+        ],
+        "snapshotEligible": false
+      },
+      "id": "partialPending",
+      "source": "adjusted",
+      "target": "protected"
+    },
+    {
+      "decisions": [
+        "expense:skip",
+        "A:manual:72000"
+      ],
+      "expect": {
+        "accounts": [
+          {
+            "afterCents": 72000,
+            "basis": "MANUAL",
+            "beforeCents": null,
+            "confirmed": true,
+            "uid": "A"
+          }
+        ],
+        "canApply": true,
+        "insertedRecords": 1
+      },
+      "id": "partialManual",
+      "source": "adjusted",
+      "target": "protected"
+    },
+    {
+      "decisions": [
+        "A:skipGroup"
+      ],
+      "expect": {
+        "accounts": [
+          {
+            "basis": "SKIP",
+            "uid": "A"
+          }
+        ],
+        "createdAccounts": 0,
+        "insertedRecords": 0
+      },
+      "id": "partialSkip",
+      "source": "adjusted",
+      "target": "protected"
+    },
+    {
+      "decisions": [
+        "expense:skip",
+        "A:manual:72000",
+        "expense:accept"
+      ],
+      "expect": {
+        "canApply": false,
+        "needsConfirmation": [
+          "A"
+        ],
+        "previousConfirmationValid": false
+      },
+      "id": "invalidate",
+      "source": "adjusted",
+      "target": "protected"
+    },
+    {
+      "decisions": [
+        "A:delta:-3000"
+      ],
+      "expect": {
+        "accounts": [
+          {
+            "afterCents": 47000,
+            "basis": "DELTA",
+            "beforeCents": 50000,
+            "confirmed": true,
+            "deltaCents": -3000,
+            "uid": "A"
+          }
+        ],
+        "canApply": true,
+        "insertedRecords": 1
+      },
+      "id": "existing",
+      "source": "v9",
+      "target": "asset"
+    },
+    {
+      "decisions": [],
+      "expect": {
+        "canApply": false,
+        "needsConfirmation": [
+          "A"
+        ]
+      },
+      "id": "existingUnconfirmed",
+      "source": "v9",
+      "target": "asset"
+    },
+    {
+      "decisions": [
+        "B:delta:3000"
+      ],
+      "expect": {
+        "accounts": [
+          {
+            "afterCents": 23000,
+            "basis": "DELTA",
+            "beforeCents": 20000,
+            "confirmed": true,
+            "deltaCents": 3000,
+            "uid": "B"
+          }
+        ],
+        "canApply": true
+      },
+      "id": "debtExpense",
+      "source": "liability",
+      "target": "debt"
+    },
+    {
+      "decisions": [
+        "A:delta:-3000"
+      ],
+      "expect": {
+        "canApply": false,
+        "reason": "低于 -99999999999 分"
+      },
+      "id": "overflow",
+      "source": "v9",
+      "target": "overflow"
+    },
+    {
+      "decisions": [],
+      "expect": {
+        "autoSkip": [
+          "expense"
+        ],
+        "insertedRecords": 0,
+        "unchangedCents": {
+          "A": 50000
+        }
+      },
+      "id": "same",
+      "source": "v9",
+      "target": "same"
+    },
+    {
+      "decisions": [
+        "A:delta:-3000"
+      ],
+      "expect": {
+        "accounts": [
+          {
+            "afterCents": 47000,
+            "basis": "DELTA",
+            "beforeCents": 50000,
+            "confirmed": true,
+            "deltaCents": -3000,
+            "uid": "A"
+          }
+        ],
+        "insertedRecords": 1
+      },
+      "id": "sameWithinSource",
+      "source": "duplicateBill",
+      "target": "asset"
+    },
+    {
+      "decisions": [],
+      "expect": {
+        "autoSkip": [],
+        "canApply": false,
+        "reason": "同 ID 异内容"
+      },
+      "id": "unresolved-changed",
+      "source": "v9",
+      "target": "changed"
+    },
+    {
+      "decisions": [],
+      "expect": {
+        "autoSkip": [],
+        "canApply": false,
+        "reason": "异 ID 同交易"
+      },
+      "id": "unresolved-similar",
+      "source": "v9",
+      "target": "similar"
+    },
+    {
+      "decisions": [],
+      "expect": {
+        "autoSkip": [],
+        "canApply": false,
+        "reason": "同名异账户"
+      },
+      "id": "unresolved-nameClash",
+      "source": "v9",
+      "target": "nameClash"
+    },
+    {
+      "decisions": [],
+      "expect": {
+        "autoSkip": [],
+        "canApply": false,
+        "reason": "命中已删标记"
+      },
+      "id": "unresolved-recycle",
+      "source": "v9",
+      "target": "recycle"
+    },
+    {
+      "decisions": [
+        "expense:keepDeleted",
+        "A:skipGroup"
+      ],
+      "expect": {
+        "createdAccounts": 0,
+        "deletedStillPresent": [
+          "expense"
+        ],
+        "insertedRecords": 0
+      },
+      "id": "preserveDeleted",
+      "source": "v9",
+      "target": "recycle"
+    },
+    {
+      "decisions": [
+        "A:map:otherAccount",
+        "otherAccount:delta:-3000"
+      ],
+      "expect": {
+        "accounts": [
+          {
+            "afterCents": 47000,
+            "basis": "DELTA",
+            "beforeCents": 50000,
+            "confirmed": true,
+            "deltaCents": -3000,
+            "uid": "otherAccount"
+          }
+        ],
+        "canApply": true,
+        "createdAccounts": 0
+      },
+      "id": "mapAccount",
+      "source": "v9",
+      "target": "nameClash"
+    },
+    {
+      "decisions": [
+        "expense:keepLocal"
+      ],
+      "expect": {
+        "insertedRecords": 0,
+        "retainedNote": "本地已改",
+        "unchangedCents": {
+          "A": 50000
+        }
+      },
+      "id": "keepLocal",
+      "source": "v9",
+      "target": "changed"
+    },
+    {
+      "decisions": [
+        "A:snapshot:80000",
+        "B:snapshot:12000"
+      ],
+      "expect": {
+        "canApply": false,
+        "unresolved": [
+          "category"
+        ]
+      },
+      "id": "conflict-category",
+      "source": "candidate10",
+      "target": "category"
+    },
+    {
+      "decisions": [
+        "A:snapshot:80000",
+        "B:snapshot:12000"
+      ],
+      "expect": {
+        "canApply": false,
+        "unresolved": [
+          "preference"
+        ]
+      },
+      "id": "conflict-preference",
+      "source": "candidate10",
+      "target": "preference"
+    },
+    {
+      "decisions": [],
+      "expect": {
+        "keepForgottenThrough": 1700000040000,
+        "learnedChoices": 0,
+        "revivedChoices": 0
+      },
+      "id": "forgotten",
+      "source": "candidate10",
+      "target": "forgotten"
+    },
+    {
+      "decisions": [
+        "A:delta:-7000"
+      ],
+      "expect": {
+        "accounts": [
+          {
+            "afterCents": 43000,
+            "basis": "DELTA",
+            "beforeCents": 50000,
+            "confirmed": true,
+            "deltaCents": -7000,
+            "uid": "A"
+          }
+        ],
+        "insertedRecords": 1
+      },
+      "id": "refundFresh",
+      "source": "refund",
+      "target": "asset"
+    },
+    {
+      "decisions": [],
+      "expect": {
+        "canApply": false,
+        "unresolved": [
+          "refund"
+        ]
+      },
+      "id": "refundConflict",
+      "source": "refund",
+      "target": "originalPayment"
+    },
+    {
+      "decisions": [
+        "refund:bindVerifiedOriginal",
+        "A:delta:3000"
+      ],
+      "expect": {
+        "accounts": [
+          {
+            "afterCents": 53000,
+            "basis": "DELTA",
+            "beforeCents": 50000,
+            "confirmed": true,
+            "deltaCents": 3000,
+            "uid": "A"
+          }
+        ],
+        "insertedRecords": 0,
+        "updatedRecords": 1
+      },
+      "id": "refundBound",
+      "source": "refund",
+      "target": "originalPayment"
+    },
+    {
+      "decisions": [],
+      "expect": {
+        "insertedRecords": 0,
+        "unchangedCents": {
+          "A": 53000
+        },
+        "updatedRecords": 0
+      },
+      "id": "refundAgain",
+      "source": "refund",
+      "target": "refunded"
+    },
+    {
+      "decisions": [
+        "A:delta:-4000",
+        "B:delta:-4000"
+      ],
+      "expect": {
+        "accounts": [
+          {
+            "afterCents": 46000,
+            "basis": "DELTA",
+            "beforeCents": 50000,
+            "confirmed": true,
+            "deltaCents": -4000,
+            "uid": "A"
+          },
+          {
+            "afterCents": 16000,
+            "basis": "DELTA",
+            "beforeCents": 20000,
+            "confirmed": true,
+            "deltaCents": -4000,
+            "uid": "B"
+          }
+        ],
+        "canApply": true,
+        "insertedTransfers": 1
+      },
+      "id": "bothSides",
+      "source": "transfer",
+      "target": "both"
+    },
+    {
+      "decisions": [
+        "A:delta:-4000"
+      ],
+      "expect": {
+        "canApply": false,
+        "needsConfirmation": [
+          "B"
+        ]
+      },
+      "id": "oneSide",
+      "source": "transfer",
+      "target": "both"
+    },
+    {
+      "decisions": [
+        "A:delta:-4000",
+        "B:snapshot:12000"
+      ],
+      "expect": {
+        "accounts": [
+          {
+            "afterCents": 46000,
+            "basis": "DELTA",
+            "beforeCents": 50000,
+            "confirmed": true,
+            "deltaCents": -4000,
+            "uid": "A"
+          },
+          {
+            "afterCents": 12000,
+            "basis": "SNAPSHOT",
+            "beforeCents": null,
+            "confirmed": true,
+            "uid": "B"
+          }
+        ],
+        "canApply": true,
+        "insertedTransfers": 1
+      },
+      "id": "mixedSides",
+      "source": "transfer",
+      "target": "asset"
+    },
+    {
+      "decisions": [
+        "A:snapshot:80000",
+        "B:skipGroup"
+      ],
+      "expect": {
+        "canApply": false,
+        "insertedTransfers": 0,
+        "needsConfirmation": [
+          "A"
+        ],
+        "previousConfirmationValid": false,
+        "snapshotEligible": false
+      },
+      "id": "skipSide",
+      "source": "transfer",
+      "target": "protected"
+    },
+    {
+      "decisions": [
+        "transfer:skip"
+      ],
+      "expect": {
+        "insertedTransfers": 0,
+        "unchangedCents": {
+          "A": 50000,
+          "B": 20000
+        }
+      },
+      "id": "skipBoth",
+      "source": "transfer",
+      "target": "both"
+    },
+    {
+      "decisions": [
+        "A:snapshot:80000",
+        "B:snapshot:12000"
+      ],
+      "expect": {
+        "accounts": [
+          {
+            "afterCents": 80000,
+            "basis": "SNAPSHOT",
+            "beforeCents": null,
+            "confirmed": true,
+            "uid": "A"
+          },
+          {
+            "afterCents": 12000,
+            "basis": "SNAPSHOT",
+            "beforeCents": null,
+            "confirmed": true,
+            "uid": "B"
+          }
+        ],
+        "canApply": true,
+        "insertedRecords": 4,
+        "insertedTransfers": 1
+      },
+      "id": "fullRich",
+      "source": "candidate10",
+      "target": "empty"
+    },
+    {
+      "decisions": [
+        "original:reuseVerified",
+        "monthlyBudgetCents:accept",
+        "resultPopup:accept",
+        "A:delta:49000",
+        "B:delta:-4000"
+      ],
+      "expect": {
+        "accounts": [
+          {
+            "afterCents": 99000,
+            "basis": "DELTA",
+            "beforeCents": 50000,
+            "confirmed": true,
+            "deltaCents": 49000,
+            "uid": "A"
+          },
+          {
+            "afterCents": 16000,
+            "basis": "DELTA",
+            "beforeCents": 20000,
+            "confirmed": true,
+            "deltaCents": -4000,
+            "uid": "B"
+          }
+        ],
+        "canApply": true,
+        "insertedRecords": 4,
+        "insertedTransfers": 1
+      },
+      "id": "commitBase",
+      "source": "candidate10",
+      "target": "shared"
+    }
+  ],
+  "readOnly": {
+    "learnedChoices": 0,
+    "onOpenCalls": 0,
+    "sameTargetHash": true,
+    "targetWrites": 0
+  },
+  "reportFields": [
+    "batchId",
+    "mode",
+    "missing",
+    "inserted",
+    "skipped",
+    "conflicts",
+    "accountDiffs",
+    "recordTotals",
+    "refunds",
+    "transfers",
+    "mediaChecks",
+    "status",
+    "reason"
+  ],
+  "states": {
+    "after": {
+      "balances": {
+        "A": 99000,
+        "B": 16000
+      },
+      "batchTotalsFromInspect": "candidate10",
+      "budgetCents": 250000,
+      "captureEnabled": false,
+      "imageRefs": 2,
+      "learnedChoices": 0,
+      "mediaFiles": 2,
+      "newFiles": 1,
+      "originalDigestUnchanged": true,
+      "originalLinks": [
+        "local",
+        "expense"
+      ],
+      "records": 5,
+      "selected": "C",
+      "targetTotals": {
+        "POSTED.EXPENSE": [
+          3,
+          13000
+        ],
+        "POSTED.INCOME": [
+          1,
+          63000
+        ],
+        "REVIEW.EXPENSE": [
+          1,
+          900
+        ]
+      },
+      "transfers": 1
+    },
+    "atApplyEntry": {
+      "equalsStateAfterExternalChange": true
+    },
+    "before": {
+      "balances": {
+        "A": 50000,
+        "B": 20000
+      },
+      "budgetCents": 180000,
+      "equalsTarget": "shared",
+      "imageRefs": 0,
+      "mediaFiles": 1,
+      "originalLinks": [
+        "local"
+      ],
+      "records": 1,
+      "selected": "A",
+      "transfers": 0
+    },
+    "existingAfter": {
+      "balances": {
+        "A": 47000
+      },
+      "mediaFiles": 0,
+      "records": 1,
+      "transfers": 0
+    },
+    "locked": {
+      "recoveryUncertain": true,
+      "writesBlocked": true
+    }
+  }
+}

@@ -1,0 +1,535 @@
+{
+  "ids": {
+    "A": "00000000-0000-0000-0000-000000000001",
+    "B": "00000000-0000-0000-0000-000000000002",
+    "expense": "00000000-0000-0000-0000-000000000005",
+    "income": "00000000-0000-0000-0000-000000000004",
+    "local": "00000000-0000-0000-0000-000000000009",
+    "missing": "00000000-0000-0000-0000-00000000000d",
+    "original": "00000000-0000-0000-0000-00000000000b",
+    "otherAccount": "00000000-0000-0000-0000-000000000003",
+    "otherTransfer": "00000000-0000-0000-0000-00000000000c",
+    "refund": "00000000-0000-0000-0000-000000000006",
+    "review": "00000000-0000-0000-0000-000000000007",
+    "similar": "00000000-0000-0000-0000-00000000000a",
+    "transfer": "00000000-0000-0000-0000-000000000008"
+  },
+  "targets": {
+    "asset": {
+      "accounts": [
+        {
+          "amountCents": 50000,
+          "description": "",
+          "includedInAssets": true,
+          "kind": "custom",
+          "name": "合成资产",
+          "type": "ASSET",
+          "uid": "00000000-0000-0000-0000-000000000001"
+        }
+      ]
+    },
+    "both": {
+      "accounts": [
+        {
+          "amountCents": 50000,
+          "description": "",
+          "includedInAssets": true,
+          "kind": "custom",
+          "name": "合成资产",
+          "type": "ASSET",
+          "uid": "00000000-0000-0000-0000-000000000001"
+        },
+        {
+          "amountCents": 20000,
+          "description": "",
+          "includedInAssets": true,
+          "kind": "custom",
+          "name": "合成负债",
+          "type": "LIABILITY",
+          "uid": "00000000-0000-0000-0000-000000000002"
+        }
+      ]
+    },
+    "category": {
+      "categoryNames": [
+        {
+          "direction": "EXPENSE",
+          "name": "本地餐费",
+          "path": "餐饮"
+        }
+      ]
+    },
+    "changed": {
+      "accounts": [
+        {
+          "amountCents": 50000,
+          "description": "",
+          "includedInAssets": true,
+          "kind": "custom",
+          "name": "合成资产",
+          "type": "ASSET",
+          "uid": "00000000-0000-0000-0000-000000000001"
+        }
+      ],
+      "records": [
+        {
+          "accountEffect": -3000,
+          "accountUid": "00000000-0000-0000-0000-000000000001",
+          "amount": 3000,
+          "category": "餐饮",
+          "direction": "EXPENSE",
+          "identities": [],
+          "merchant": "合成甲",
+          "note": "本地已改",
+          "occurredAt": 1700000005000,
+          "origin": "synthetic",
+          "reason": "",
+          "receivedAt": 1700000005000,
+          "reliable": true,
+          "requiresReimbursement": false,
+          "source": "MANUAL",
+          "state": "POSTED",
+          "tags": [],
+          "text": "",
+          "timeExplicit": true,
+          "transactionId": "synthetic-expense",
+          "uid": "00000000-0000-0000-0000-000000000005"
+        }
+      ]
+    },
+    "custom": {
+      "customCategories": {
+        "expense": [
+          {
+            "name": "本地组",
+            "parent": null
+          }
+        ],
+        "income": []
+      }
+    },
+    "debt": {
+      "accounts": [
+        {
+          "amountCents": 20000,
+          "description": "",
+          "includedInAssets": true,
+          "kind": "custom",
+          "name": "合成负债",
+          "type": "LIABILITY",
+          "uid": "00000000-0000-0000-0000-000000000002"
+        }
+      ]
+    },
+    "empty": {},
+    "forgotten": {
+      "forgottenThrough": [
+        {
+          "at": 1700000040000,
+          "direction": "EXPENSE",
+          "key": "合成甲"
+        }
+      ]
+    },
+    "nameClash": {
+      "accounts": [
+        {
+          "amountCents": 50000,
+          "description": "",
+          "includedInAssets": true,
+          "kind": "custom",
+          "name": "合成资产",
+          "type": "ASSET",
+          "uid": "00000000-0000-0000-0000-000000000003"
+        }
+      ]
+    },
+    "originalPayment": {
+      "accounts": [
+        {
+          "amountCents": 50000,
+          "description": "",
+          "includedInAssets": true,
+          "kind": "custom",
+          "name": "合成资产",
+          "type": "ASSET",
+          "uid": "00000000-0000-0000-0000-000000000001"
+        }
+      ],
+      "records": [
+        {
+          "accountEffect": -10000,
+          "accountUid": "00000000-0000-0000-0000-000000000001",
+          "amount": 10000,
+          "category": "餐饮",
+          "direction": "EXPENSE",
+          "identities": [],
+          "merchant": "合成甲",
+          "note": "",
+          "occurredAt": 1700000006000,
+          "origin": "synthetic",
+          "reason": "",
+          "receivedAt": 1700000006000,
+          "reliable": true,
+          "requiresReimbursement": false,
+          "source": "MANUAL",
+          "state": "POSTED",
+          "tags": [],
+          "text": "",
+          "timeExplicit": true,
+          "transactionId": "synthetic-refund",
+          "uid": "00000000-0000-0000-0000-000000000006"
+        }
+      ]
+    },
+    "overflow": {
+      "accounts": [
+        {
+          "amountCents": -99999999999,
+          "description": "",
+          "includedInAssets": true,
+          "kind": "custom",
+          "name": "合成资产",
+          "type": "ASSET",
+          "uid": "00000000-0000-0000-0000-000000000001"
+        }
+      ]
+    },
+    "preference": {
+      "merchantChoices": [
+        {
+          "at": 1700000031000,
+          "direction": "EXPENSE",
+          "key": "合成甲",
+          "path": "交通",
+          "source": "user"
+        }
+      ]
+    },
+    "protected": {
+      "monthlyBudgetCents": 180000
+    },
+    "recycle": {
+      "deletedRecords": [
+        {
+          "accountEffect": 0,
+          "accountUid": null,
+          "amount": 3000,
+          "category": "餐饮",
+          "direction": "EXPENSE",
+          "identities": [],
+          "merchant": "合成甲",
+          "note": "",
+          "occurredAt": 1700000005000,
+          "origin": "synthetic",
+          "reason": "",
+          "receivedAt": 1700000005000,
+          "reliable": true,
+          "requiresReimbursement": false,
+          "source": "MANUAL",
+          "state": "POSTED",
+          "tags": [],
+          "text": "",
+          "timeExplicit": true,
+          "transactionId": "synthetic-expense",
+          "uid": "00000000-0000-0000-0000-000000000005"
+        }
+      ]
+    },
+    "refunded": {
+      "accounts": [
+        {
+          "amountCents": 53000,
+          "description": "",
+          "includedInAssets": true,
+          "kind": "custom",
+          "name": "合成资产",
+          "type": "ASSET",
+          "uid": "00000000-0000-0000-0000-000000000001"
+        }
+      ],
+      "records": [
+        {
+          "accountEffect": -7000,
+          "accountUid": "00000000-0000-0000-0000-000000000001",
+          "amount": 7000,
+          "category": "餐饮",
+          "direction": "EXPENSE",
+          "identities": [],
+          "merchant": "合成甲",
+          "note": "",
+          "occurredAt": 1700000006000,
+          "origin": "synthetic",
+          "reason": "",
+          "receivedAt": 1700000006000,
+          "refund": {
+            "mode": "cumulative",
+            "originalAmountCents": 10000,
+            "provider": "wechat",
+            "refundId": null,
+            "refundedCents": 3000
+          },
+          "reliable": true,
+          "requiresReimbursement": false,
+          "source": "MANUAL",
+          "state": "POSTED",
+          "tags": [],
+          "text": "",
+          "timeExplicit": true,
+          "transactionId": "synthetic-refund",
+          "uid": "00000000-0000-0000-0000-000000000006"
+        }
+      ]
+    },
+    "review": {
+      "records": [
+        {
+          "accountEffect": 0,
+          "accountUid": null,
+          "amount": 900,
+          "category": "餐饮",
+          "direction": "EXPENSE",
+          "identities": [],
+          "merchant": "合成甲",
+          "note": "",
+          "occurredAt": 1700000007000,
+          "origin": "synthetic",
+          "reason": "",
+          "receivedAt": 1700000007000,
+          "reliable": true,
+          "requiresReimbursement": false,
+          "source": "MANUAL",
+          "state": "REVIEW",
+          "tags": [],
+          "text": "",
+          "timeExplicit": true,
+          "transactionId": "synthetic-review",
+          "uid": "00000000-0000-0000-0000-000000000007"
+        }
+      ]
+    },
+    "same": {
+      "accounts": [
+        {
+          "amountCents": 50000,
+          "description": "",
+          "includedInAssets": true,
+          "kind": "custom",
+          "name": "合成资产",
+          "type": "ASSET",
+          "uid": "00000000-0000-0000-0000-000000000001"
+        }
+      ],
+      "records": [
+        {
+          "accountEffect": -3000,
+          "accountUid": "00000000-0000-0000-0000-000000000001",
+          "amount": 3000,
+          "category": "餐饮",
+          "direction": "EXPENSE",
+          "identities": [],
+          "merchant": "合成甲",
+          "note": "",
+          "occurredAt": 1700000005000,
+          "origin": "synthetic",
+          "reason": "",
+          "receivedAt": 1700000005000,
+          "reliable": true,
+          "requiresReimbursement": false,
+          "source": "MANUAL",
+          "state": "POSTED",
+          "tags": [],
+          "text": "",
+          "timeExplicit": true,
+          "transactionId": "synthetic-expense",
+          "uid": "00000000-0000-0000-0000-000000000005"
+        }
+      ]
+    },
+    "shared": {
+      "accounts": [
+        {
+          "amountCents": 50000,
+          "description": "",
+          "includedInAssets": true,
+          "kind": "custom",
+          "name": "合成资产",
+          "type": "ASSET",
+          "uid": "00000000-0000-0000-0000-000000000001"
+        },
+        {
+          "amountCents": 20000,
+          "description": "",
+          "includedInAssets": true,
+          "kind": "custom",
+          "name": "合成负债",
+          "type": "LIABILITY",
+          "uid": "00000000-0000-0000-0000-000000000002"
+        }
+      ],
+      "mediaPaths": [
+        "originals/27adc0de6ef66badc8d14a50319ca98ec5afab340bfaf324be1203e18db61080.bin"
+      ],
+      "monthlyBudgetCents": 180000,
+      "records": [
+        {
+          "accountEffect": -3000,
+          "accountUid": "00000000-0000-0000-0000-000000000001",
+          "amount": 3000,
+          "category": "餐饮",
+          "direction": "EXPENSE",
+          "identities": [],
+          "merchant": "合成本地",
+          "note": "",
+          "occurredAt": 1700000009000,
+          "origin": "synthetic",
+          "reason": "",
+          "receivedAt": 1700000009000,
+          "reliable": true,
+          "requiresReimbursement": true,
+          "source": "MANUAL",
+          "state": "POSTED",
+          "tags": [],
+          "text": "",
+          "timeExplicit": true,
+          "transactionId": "synthetic-local",
+          "uid": "00000000-0000-0000-0000-000000000009"
+        }
+      ],
+      "reimbursement": {
+        "attachments": [
+          {
+            "amountCents": 3000,
+            "buyer": "",
+            "invoiceNumber": "",
+            "issueDate": "",
+            "kind": "payment",
+            "mime": "image/png",
+            "name": "synthetic.png",
+            "reviewed": false,
+            "sha256": "27adc0de6ef66badc8d14a50319ca98ec5afab340bfaf324be1203e18db61080",
+            "size": 82,
+            "taxId": "",
+            "uid": "00000000-0000-0000-0000-00000000000b"
+          }
+        ],
+        "claims": [],
+        "expenses": [
+          {
+            "differenceReason": "",
+            "materialsReviewed": false,
+            "purpose": "合成",
+            "recordUid": "00000000-0000-0000-0000-000000000009",
+            "requestedCents": 3000,
+            "unitRequirements": ""
+          }
+        ],
+        "items": [],
+        "links": [
+          {
+            "attachmentUid": "00000000-0000-0000-0000-00000000000b",
+            "recordUid": "00000000-0000-0000-0000-000000000009"
+          }
+        ],
+        "repayments": [],
+        "version": 1
+      },
+      "resultPopup": {
+        "A": {
+          "durationSeconds": 6,
+          "radiusDp": 32,
+          "size": "STANDARD",
+          "textSp": 16,
+          "widthPercent": 70
+        },
+        "B": {
+          "durationSeconds": 6,
+          "radiusDp": 20,
+          "size": "STANDARD",
+          "textSp": 16,
+          "widthPercent": 85
+        },
+        "C": {
+          "durationSeconds": 6,
+          "radiusDp": 16,
+          "size": "STANDARD",
+          "textSp": 16,
+          "widthPercent": 95
+        },
+        "selected": "A"
+      }
+    },
+    "similar": {
+      "accounts": [
+        {
+          "amountCents": 50000,
+          "description": "",
+          "includedInAssets": true,
+          "kind": "custom",
+          "name": "合成资产",
+          "type": "ASSET",
+          "uid": "00000000-0000-0000-0000-000000000001"
+        }
+      ],
+      "records": [
+        {
+          "accountEffect": -3000,
+          "accountUid": "00000000-0000-0000-0000-000000000001",
+          "amount": 3000,
+          "category": "餐饮",
+          "direction": "EXPENSE",
+          "identities": [],
+          "merchant": "合成甲",
+          "note": "",
+          "occurredAt": 1700000005000,
+          "origin": "synthetic",
+          "reason": "",
+          "receivedAt": 1700000005000,
+          "reliable": true,
+          "requiresReimbursement": false,
+          "source": "MANUAL",
+          "state": "POSTED",
+          "tags": [],
+          "text": "",
+          "timeExplicit": true,
+          "transactionId": "synthetic-expense",
+          "uid": "00000000-0000-0000-0000-00000000000a"
+        }
+      ]
+    },
+    "transferOnly": {
+      "accounts": [
+        {
+          "amountCents": 50000,
+          "description": "",
+          "includedInAssets": true,
+          "kind": "custom",
+          "name": "合成资产",
+          "type": "ASSET",
+          "uid": "00000000-0000-0000-0000-000000000001"
+        },
+        {
+          "amountCents": 20000,
+          "description": "",
+          "includedInAssets": true,
+          "kind": "custom",
+          "name": "合成负债",
+          "type": "LIABILITY",
+          "uid": "00000000-0000-0000-0000-000000000002"
+        }
+      ],
+      "transfers": [
+        {
+          "amountCents": 500,
+          "fromEffect": -500,
+          "fromUid": "00000000-0000-0000-0000-000000000001",
+          "note": "",
+          "occurredAt": 1700000020000,
+          "toEffect": -500,
+          "toUid": "00000000-0000-0000-0000-000000000002",
+          "uid": "00000000-0000-0000-0000-00000000000c"
+        }
+      ]
+    }
+  }
+}

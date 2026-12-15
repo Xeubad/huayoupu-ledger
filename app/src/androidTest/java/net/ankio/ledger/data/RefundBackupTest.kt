@@ -1,5 +1,6 @@
 package net.ankio.ledger.data
 
+import android.graphics.Bitmap
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import net.ankio.ledger.capture.ChannelSettings
@@ -8,10 +9,61 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class RefundBackupTest {
+    @Test fun migrationInterruptDuringRefundHistoryRollsBackAndAllowsRetry() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "refund-migration-${UUID.randomUUID()}"
+        val source = LedgerStore(context, "$name-source.db")
+        val target = LedgerStore(context, "$name-target.db")
+        val at = 1_792_302_196_000L
+        val original = ParsedBill(10000, Direction.EXPENSE, "合成商户", "交通", at, name, true, "", true)
+        fun image(color: Int): ByteArray {
+            val bitmap = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(color)
+            return ByteArrayOutputStream().also {
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                bitmap.recycle()
+            }.toByteArray()
+        }
+        val payment = image(android.graphics.Color.RED)
+        val refund = image(android.graphics.Color.BLUE)
+        try {
+            val capture = Capture(Source.OCR, "com.tencent.mm", "原付100.00", at)
+            source.ingest(capture, original, screenshot = payment)
+            source.ingest(capture.copy(text = "已退款63.46", receivedAt = at + 1000),
+                original.copy(amountCents = 3654, refund = RefundInfo("wechat", 10000, 6346)), screenshot = refund)
+            val output = ByteArrayOutputStream()
+            LedgerArchive.write(source, ChannelSettings(context), output)
+            val db = target.writableDatabase
+            db.execSQL("""CREATE TEMP TRIGGER interrupt_refund BEFORE INSERT ON capture_history
+                WHEN NEW.sequence=2 BEGIN SELECT RAISE(ABORT,'合成导入中断'); END""")
+            LedgerArchive.readMigration(output.toByteArray().inputStream(), context.cacheDir).use { prepared ->
+                assertThrows(android.database.sqlite.SQLiteException::class.java) { LedgerArchive.restore(target, prepared) }
+                target.requireEmptyForMigration()
+                val owners = setOf("ledger:$name-target.db:1", "ledger:$name-target.db:1:history:2")
+                assertTrue(ScreenshotStore.get(context).availableOwners(owners).isEmpty())
+                db.execSQL("DROP TRIGGER interrupt_refund")
+                assertEquals(1, LedgerArchive.restore(target, prepared))
+            }
+            val saved = target.all().single()
+            assertEquals(3654L, saved.bill.amountCents)
+            assertEquals(6346L, saved.bill.refund?.refundedCents)
+            assertArrayEquals(payment, target.historyScreenshot(saved.id, 1))
+            assertArrayEquals(refund, target.historyScreenshot(saved.id, 2))
+        } finally {
+            for (store in listOf(source, target)) {
+                store.all().forEach { store.delete(it.id) }
+                store.close()
+            }
+            context.deleteDatabase("$name-source.db")
+            context.deleteDatabase("$name-target.db")
+        }
+    }
+
     @Test fun restoreOnlyVisitsNewActiveRecordsAndKeepsHiddenRecordsDeleted() {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val name="restore-active-${UUID.randomUUID()}.db";val store=LedgerStore(context,name)

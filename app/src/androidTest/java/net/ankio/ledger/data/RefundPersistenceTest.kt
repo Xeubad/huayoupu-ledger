@@ -37,6 +37,141 @@ class RefundPersistenceTest {
     private fun ingestRefund(bill:ParsedBill=refund(),provider:String="wechat",at:Long=instant+60_000)=
         store.ingest(capture(provider,at,"合成成功退款页面"),bill,screenshot=second) as IngestResult.Saved
 
+    private fun manual(bill:ParsedBill, image:ByteArray=second) = store.ingest(
+        Capture(Source.IMAGE,"image","微信支付 合成付款页面",instant),bill,screenshot=image,requireReview=true)
+
+    @Test fun manualExactPaymentOnlyLocatesWithoutAddingEvidence() {
+        val original=payment()
+        val history=store.captureHistory(original.id)
+        assertEquals(IngestResult.DuplicateSkipped,manual(bill().copy(merchant="其他展示名称")))
+        assertEquals(original,store.get(original.id))
+        assertEquals(history,store.captureHistory(original.id))
+        assertArrayEquals(first,store.screenshot(original.id))
+    }
+
+    @Test fun automaticRecognitionCannotPromoteManualReviewOrAppendEvidence() {
+        val pending=(manual(bill()) as IngestResult.Saved).record
+        store.close();store=LedgerStore(context,database,images)
+        assertEquals(IngestResult.DuplicateSkipped,store.ingest(capture(),bill(),screenshot=first))
+        assertEquals(pending,store.get(pending.id))
+        assertEquals(RecordState.REVIEW,pending.state)
+        assertEquals(1,store.captureHistory(pending.id).size)
+        assertEquals(0L,pending.accountEffect)
+    }
+
+    @Test fun sameImageWithoutNumberLocatesReviewAndStartupDoesNotMergeSimilarImage() {
+        val old=store.ingest(capture(text="微信支付 合成付款页面"),bill(null),screenshot=first) as IngestResult.Saved
+        val pending=(manual(bill(null)) as IngestResult.Saved).record
+        assertEquals(old.record.id,pending.duplicateId)
+        assertEquals(IngestResult.DuplicateSkipped,manual(bill(null)))
+        assertTrue(store.reconcilePendingDuplicates().isEmpty())
+        assertEquals(pending,store.get(pending.id))
+        assertEquals(1,store.captureHistory(old.record.id).size)
+    }
+
+    @Test fun manualRefundCanOnlyUpdateOriginalAfterConfirmation() {
+        val old=payment()
+        val pending=(manual(refund()) as IngestResult.Saved).record
+        assertNull(store.netRefundPreview(pending))
+        assertEquals(IngestResult.DuplicateSkipped,manual(refund()))
+        assertEquals(IngestResult.DuplicateSkipped,store.ingest(capture(),refund(),screenshot=first))
+        assertTrue(store.reconcilePendingRefunds().isEmpty())
+        assertEquals(old,store.get(old.id))
+        assertEquals(RecordState.REVIEW,store.get(pending.id)?.state)
+        store.confirmRefund(pending.id,old.id)
+        val history=store.captureHistory(old.id)
+        assertEquals(IngestResult.DuplicateSkipped,manual(refund(),first))
+        assertEquals(history,store.captureHistory(old.id))
+        assertEquals(3654L,store.get(old.id)?.bill?.amountCents)
+    }
+
+    @Test fun confirmedImageNetRefundPostsOnceAndKeepsEvidence() {
+        val account=store.saveAccount(LedgerAccount(name="合成账户",amountCents=10000))
+        val pending=(manual(refund()) as IngestResult.Saved).record
+        val preview=requireNotNull(store.netRefundPreview(pending))
+        assertEquals(account.name,preview.getString("account"))
+        assertEquals(10000L,store.accounts().single().amountCents)
+        val token=preview.getString("token")
+        val posted=store.confirmNetRefund(pending.id,token)
+        assertEquals(pending.uid,posted.uid)
+        assertEquals(RecordState.POSTED,posted.state)
+        assertEquals(account.uid,posted.accountUid)
+        assertEquals(-3654L,posted.accountEffect)
+        assertTrue(runCatching { store.confirmNetRefund(pending.id,token) }.isFailure)
+        store.close();store=LedgerStore(context,database,images)
+        assertEquals(posted,store.all().single())
+        assertEquals(6346L,store.accounts().single().amountCents)
+        assertEquals("partial_refund",store.captureHistory(posted.id).single().kind)
+        assertArrayEquals(second,store.screenshot(posted.id))
+    }
+
+    @Test fun netPreviewRequiresReliableCumulativeEvidenceAndRejectsLateConflict() {
+        val pending=(manual(refund()) as IngestResult.Saved).record
+        val token=requireNotNull(store.netRefundPreview(pending)).getString("token")
+        for(incomplete in listOf(refund(mode="single",refundId="SINGLE"),refund().copy(timeExplicit=false),
+            refund().copy(transactionId=null),refund().copy(reliable=false),refund(provider="alipay"))) {
+            assertNull(store.netRefundPreview(pending.copy(bill=incomplete)))
+        }
+        val other=(manual(refund(2000),first) as IngestResult.Saved).record
+        assertNull(store.netRefundPreview(other))
+        assertTrue(runCatching { store.confirmNetRefund(pending.id,token) }.isFailure)
+        assertEquals(pending,store.get(pending.id))
+    }
+
+    @Test fun sharedFullRefundNeedsFreshConfirmationWhenDefaultAccountChanges() {
+        val pending=(store.ingest(Capture(Source.IMAGE,"share","微信支付",instant),
+            refund(10000),screenshot=second,requireReview=true) as IngestResult.Saved).record
+        val stale=requireNotNull(store.netRefundPreview(pending)).getString("token")
+        store.saveAccount(LedgerAccount(name="新账户",amountCents=10000))
+        assertTrue(runCatching { store.confirmNetRefund(pending.id,stale) }.isFailure)
+        val token=requireNotNull(store.netRefundPreview(pending)).getString("token")
+        assertEquals(0L,store.confirmNetRefund(pending.id,token).accountEffect)
+        assertEquals("full_refund",store.captureHistory(pending.id).single().kind)
+        assertEquals(10000L,store.accounts().single().amountCents)
+    }
+
+    @Test fun manualRefundWithoutOriginalCannotBecomeAutomaticNetPayment() {
+        val pending=(manual(refund()) as IngestResult.Saved).record
+        assertTrue(store.reconcilePendingRefunds().isEmpty())
+        assertEquals(IngestResult.DuplicateSkipped,store.ingest(capture(),refund()))
+        assertEquals(listOf(pending),store.all())
+        assertEquals(RecordState.REVIEW,pending.state)
+    }
+
+    @Test fun changedCumulativeRefundCannotUpdateOriginalWhileAnyScreenshotAwaitsConfirmation() {
+        val original = payment()
+        val firstReview = (manual(refund(1000)) as IngestResult.Saved).record
+        val secondReview = (manual(refund(2000), first) as IngestResult.Saved).record
+        assertNotEquals(firstReview.id, secondReview.id)
+        val before = store.all()
+        assertTrue(store.ingest(capture(), refund(3000)) is IngestResult.Skipped)
+        assertEquals(before, store.all())
+        assertEquals(1, store.captureHistory(original.id).size)
+        assertEquals(IngestResult.DuplicateSkipped, manual(refund(2000), first))
+    }
+
+    @Test fun changedSummaryCannotPostNetExpenseOrPromoteShareOnRestart() {
+        val prior = store.ingest(capture(), refund(1000), requireReview = true) as IngestResult.Saved
+        val shared = store.ingest(Capture(Source.IMAGE, "share", "微信支付", instant),
+            refund(2000), screenshot = second, requireReview = true) as IngestResult.Saved
+        store.close()
+        store = LedgerStore(context, database, images)
+        assertTrue(store.reconcilePendingRefunds().isEmpty())
+        assertTrue(store.ingest(capture(), refund(3000)) is IngestResult.Skipped)
+        assertTrue(store.ingest(capture(), bill()) is IngestResult.Skipped)
+        assertEquals(setOf(prior.record.id, shared.record.id), store.pending().map { it.id }.toSet())
+        assertTrue(store.posted(instant, instant + 1).isEmpty())
+        assertEquals(RecordState.POSTED, ingestRefund(refund().copy(transactionId = "OTHER-ORDER")).record.state)
+    }
+
+    @Test fun changedReasonDoesNotReleaseManualPaymentForAutomaticRefund() {
+        val pending = (manual(bill()) as IngestResult.Saved).record
+        store.writableDatabase.execSQL("UPDATE records SET reason='' WHERE id=?", arrayOf(pending.id))
+        assertEquals(IngestResult.DuplicateSkipped, store.ingest(capture(), bill()))
+        assertTrue(store.ingest(capture(), refund()) is IngestResult.Skipped)
+        assertEquals(RecordState.REVIEW, store.all().single().state)
+    }
+
     @Test fun bothProvidersUpdateSameIdentityAndKeepOriginalEditsAndTwoImagesAfterReopen() {
         for(provider in listOf("wechat","alipay")) {
             val original=payment(provider)
