@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -55,6 +56,11 @@ class OfficialRedirectTests(unittest.TestCase):
     url = f'https://github.com/{manifest.REPOSITORY}/releases/download/v2.0.0/synthetic.apk'
     location = 'https://release-assets.githubusercontent.com' + ASSET_PATH + '?sig=SYNTHETIC_ONLY'
 
+    def setUp(self):
+        tls = patch.object(manifest.ssl, 'SSLContext', autospec=True)
+        self.tls = tls.start()
+        self.addCleanup(tls.stop)
+
     def connection(self, http, status=302, locations=None):
         response = Mock(status=status)
         response.headers.get_all.return_value = [self.location] if locations is None else locations
@@ -66,7 +72,9 @@ class OfficialRedirectTests(unittest.TestCase):
         with patch('http.client.HTTPSConnection') as http:
             connection, response = self.connection(http)
             self.assertEqual(manifest.resolve_github_asset_path(self.url), ASSET_PATH)
-        self.assertEqual(http.call_args.args, ('github.com',))
+        self.tls.assert_called_once_with(ssl.PROTOCOL_TLS_CLIENT)
+        self.tls.return_value.load_verify_locations.assert_called_once_with(cafile=manifest.GITHUB_CA_FILE)
+        http.assert_called_once_with('github.com', timeout=10, context=self.tls.return_value)
         connection.request.assert_called_once_with('GET', self.url.removeprefix('https://github.com'),
                                                    headers={'User-Agent': 'Shizhang-Update-Signer/1'})
         response.headers.get_all.assert_called_once_with('Location')
@@ -105,6 +113,13 @@ class OfficialRedirectTests(unittest.TestCase):
         with patch('http.client.HTTPSConnection', side_effect=TimeoutError(self.location)):
             with self.assertRaises(manifest.ManifestError) as failure:
                 manifest.resolve_github_asset_path(self.url)
+        self.assertNotIn('SYNTHETIC_ONLY', str(failure.exception))
+
+    def test_missing_ca_bundle_stops_before_connecting(self):
+        self.tls.return_value.load_verify_locations.side_effect = FileNotFoundError('SYNTHETIC_ONLY')
+        with patch('http.client.HTTPSConnection') as http, self.assertRaises(manifest.ManifestError) as failure:
+            manifest.resolve_github_asset_path(self.url)
+        http.assert_not_called()
         self.assertNotIn('SYNTHETIC_ONLY', str(failure.exception))
 
     def test_production_preflight_checks_local_apk_before_resolving_fixed_asset(self):
