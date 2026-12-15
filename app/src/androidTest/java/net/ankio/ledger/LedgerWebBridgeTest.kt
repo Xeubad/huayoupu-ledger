@@ -8,9 +8,12 @@ import net.ankio.ledger.core.Direction
 import net.ankio.ledger.core.ParsedBill
 import net.ankio.ledger.core.RecordState
 import net.ankio.ledger.core.Source
+import net.ankio.ledger.data.CustomCategory
 import net.ankio.ledger.data.IngestResult
+import net.ankio.ledger.data.LedgerRecord
 import net.ankio.ledger.ui.LedgerWebBridge
 import net.ankio.ledger.ui.MainActivity
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -21,6 +24,61 @@ import java.util.UUID
 @RunWith(AndroidJUnit4::class)
 class LedgerWebBridgeTest {
     private val app get() = ApplicationProvider.getApplicationContext<LedgerApp>()
+
+    @Test fun customParentReturnsCompleteChildOrderInSnapshot() = withBridge { bridge ->
+        val parent = "排序${UUID.randomUUID()}"
+        val direction = Direction.EXPENSE
+        // 与 WebView 快照保持相同的加锁顺序，测试结束时回滚分类和位次。
+        synchronized(app.store) {
+            val db = app.store.writableDatabase
+            db.beginTransaction()
+            try {
+                assertTrue(app.store.addCategory(CustomCategory(parent, direction)))
+                for (name in listOf("甲", "乙", "丙")) {
+                    assertTrue(app.store.addCategory(CustomCategory(name, direction, parent)))
+                }
+                app.store.setCategoryDisabled(direction, "$parent/乙", true)
+                val order = JSONArray(listOf("丙", "乙", "甲")).toString()
+                assertTrue(JSONObject(bridge.saveCategoryOrder("EXPENSE", parent, order)).getBoolean("ok"))
+                val tree = JSONObject(bridge.snapshot()).getJSONObject("categoryTree").getJSONArray("expense")
+                val node = (0 until tree.length()).map { tree.getJSONObject(it) }.single { it.getString("name") == parent }
+                assertEquals(order, node.getJSONArray("childOrder").toString())
+                assertEquals(order, node.getJSONArray("children").toString())
+                assertFalse(JSONObject(bridge.deleteCategory(parent, "expense", "")).getBoolean("ok"))
+            } finally {
+                db.endTransaction()
+                app.changed()
+            }
+        }
+    }
+
+    @Test fun categoryPlansRoundTripUsingWebKeysAndStringRevisions() = withBridge { bridge ->
+        fun key(path: String) = JSONObject().put("direction", "EXPENSE").put("path", path)
+        fun confirm(plan: JSONObject): JSONObject {
+            assertTrue(plan.toString(), plan.getBoolean("ok"))
+            assertTrue(plan.get("rev") is String)
+            val request = JSONObject().put("planId", plan.getJSONObject("data").getString("planId"))
+                .put("expectedRev", plan.getString("rev"))
+            return JSONObject(bridge.applyChange(request.toString())).also { assertTrue(it.toString(), it.getBoolean("ok")) }
+        }
+        val original = "临时${UUID.randomUUID()}"
+        val replacement = "改名${UUID.randomUUID()}"
+        assertTrue(JSONObject(bridge.addCategory(original, "expense", "")).getBoolean("ok"))
+        val request = JSONObject().put("kind", "RENAME").put("sourceKey", key(original)).put("newName", replacement)
+        val rename = JSONObject(bridge.previewChange(request.toString()))
+        assertEquals(replacement, rename.getJSONObject("data").getJSONObject("mapping").getString(original))
+        assertEquals(confirm(rename).getString("rev"), confirm(rename).getString("rev"))
+
+        val filter = JSONObject().put("fromKey", key(replacement)).put("toKey", key("餐饮"))
+            .put("states", JSONArray().put("POSTED")).put("includeChildren", false)
+            .put("fromDate", JSONObject.NULL).put("throughDate", JSONObject.NULL)
+        val empty = JSONObject(bridge.previewBills(filter.toString())).getJSONObject("data")
+        assertEquals("", empty.getString("planId"))
+        assertTrue(empty.getJSONObject("blockers").length() > 0)
+        val deletion = JSONObject(bridge.deleteBlockers(key(replacement).toString()))
+        assertEquals("DELETE", deletion.getJSONObject("data").getString("kind"))
+        confirm(deletion)
+    }
 
     @Test fun saveEditSnapshotAndDeleteKeepTheRealRecordIdentity() = withBridge { bridge ->
         var id = 0L
@@ -120,6 +178,28 @@ class LedgerWebBridgeTest {
             assertNull(posted.duplicateId)
             assertEquals("", posted.reason)
         } finally { createdIds.forEach(app.store::delete) }
+    }
+
+    @Test fun restoredDuplicateRequiresConfirmationWithoutUsingOldLocalId() = withBridge { bridge ->
+        val now = System.currentTimeMillis()
+        val draft = LedgerRecord(capture = Capture(Source.OCR, "com.tencent.mm", "合成疑重", now),
+            bill = ParsedBill(1234, Direction.EXPENSE, "合成商户", "其他", now, null, true, "", true),
+            state = RecordState.REVIEW, reason = "疑似与已有账单重复，请核对后保存", duplicateId = 1L)
+        app.store.merge(listOf(draft))
+        val restored = app.store.all().single { it.uid == draft.uid }
+        try {
+            assertNull(restored.duplicateId)
+            val blocked = JSONObject(bridge.save(input(restored.id).toString()))
+            assertFalse(blocked.getBoolean("ok"))
+            assertTrue(blocked.getBoolean("duplicateRequired"))
+            assertEquals(restored, app.store.get(restored.id))
+            val accepted = JSONObject(bridge.save(input(restored.id).put("confirmDuplicate", true).toString()))
+            assertTrue(accepted.toString(), accepted.getBoolean("ok"))
+            val posted = app.store.get(restored.id)!!
+            assertEquals(draft.uid, posted.uid)
+            assertEquals(RecordState.POSTED, posted.state)
+            assertFalse(posted.requiresDuplicateConfirmation)
+        } finally { app.store.delete(restored.id) }
     }
 
     @Test fun incompleteCaptureRemainsVisibleAsNullableReviewInSnapshot() = withBridge { bridge ->

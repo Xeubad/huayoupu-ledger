@@ -160,12 +160,12 @@ html,body{height:100%;overscroll-behavior:none}body.native-app{background:var(--
 .sheet-heading>button{min-width:48px;min-height:48px}
 .accounts-heading button{min-width:48px;min-height:48px}
 @media(prefers-reduced-motion:no-preference){
- .screen.mobile-active{animation:page-settle .16s ease-out}
+ .screen.mobile-active>:not(.bottom-nav):not(.sr-only){animation:page-settle .18s ease-out}
  #account-bank-field:not([hidden]){animation:field-settle .14s ease-out both}
  #assets .account-row:active{transform:scale(.99);transition:transform .08s ease-out}
 }
 /* Keep fixed navigation viewport-bound when returning to a scrolled screen. */
-@keyframes page-settle{from{opacity:.65}to{opacity:1}}
+@keyframes page-settle{from{opacity:.65;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
 @keyframes field-settle{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:translateY(0)}}
 .delete-undo{position:fixed;z-index:1300;bottom:calc(105px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:flex;align-items:center;justify-content:space-between;gap:36px;min-width:190px;max-width:calc(100vw - 40px);padding:6px 8px 6px 20px;border-radius:24px;background:#173f37;color:#fff;box-shadow:0 6px 22px #163b3020;white-space:nowrap;font-size:14px}.delete-undo button{min-height:44px;min-width:64px;border:0;border-radius:20px;background:transparent;color:#b8f5dd;font-weight:700;font-size:14px}.delete-undo button:focus-visible{outline:2px solid #fff;outline-offset:-4px}.load-more-records{display:block;margin:20px auto;min-height:48px;padding:10px 24px;border:0;border-radius:24px;background:#e7f5ef;color:#277e69;font:inherit}.search-scope{font-size:13px;color:#748b83;margin:12px 4px}
 
@@ -193,10 +193,14 @@ html,body{height:100%;overscroll-behavior:none}body.native-app{background:var(--
 #sheet.capture-viewer{padding:0;overflow:hidden}
 /* The modal backdrop supplies depth throughout the surface morph. */
 #sheet,.fluid-surface{box-shadow:none}
-#sheet::backdrop{background:#23394c55;backdrop-filter:none;opacity:1;transition:opacity 420ms cubic-bezier(.2,.8,.2,1)}
-#sheet.sheet-closing::backdrop{opacity:0;transition-duration:280ms}
-#sheet.fluid-pending{visibility:hidden}
-#sheet.fluid-pending::backdrop{opacity:0;transition:none}
+#sheet::backdrop{background:#23394c55;backdrop-filter:none;opacity:1;transition:opacity 300ms cubic-bezier(.2,.8,.2,1)}
+#sheet.sheet-closing::backdrop{opacity:0;transition-duration:210ms}
+@media(prefers-reduced-motion:no-preference){
+ :root:not(.motion-off) #sheet.fluid-pending{visibility:hidden}
+ :root:not(.motion-off) #sheet.fluid-pending::backdrop{opacity:0;transition:none}
+}
+.motion-off *,.motion-off *:before,.motion-off *:after,.motion-off #sheet::backdrop{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+.ime-visible #manual-panel,.ime-visible #record-panel,.ime-visible #sheet[open]{bottom:var(--ime-bottom);max-height:var(--vvh)!important}
 @media(prefers-reduced-motion:reduce){#sheet::backdrop{transition:none}}
 .fluid-surface{position:fixed;pointer-events:none;background:#f9fbfd;z-index:-1}
 .fluid-active{isolation:isolate;will-change:clip-path}
@@ -252,56 +256,40 @@ input[inputmode="decimal"]:focus,.entry-number input:focus{outline:none;box-shad
 #sheet:not(.bill-receipt-screen) .report-footer{background:rgba(246,249,246,.8)}
 @media(prefers-reduced-transparency:reduce){#sheet:not(.bill-receipt-screen):not(.capture-viewer){background:#f9fcfb;backdrop-filter:none;-webkit-backdrop-filter:none}}
 
-/* 管理按钮与展开按钮各自保留完整触控区域，两级列表共用原有弹层滚动。 */
-.category-manager-row{padding-block:0;gap:8px}
-.category-manager-row>.sheet-row-label{flex:1;text-align:left}
-.category-manager-row .sheet-row-label>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.category-manager-row button,.category-manager-tools button{min-height:48px}
-.category-manager-row>button[data-category-edit],.category-manager-tools button{color:var(--primary,#268c76);padding:0 12px;flex:none;border-radius:12px;background:rgba(15,45,38,.06);font-size:13px;font-weight:600;white-space:nowrap}
-.category-manager-tools #category-create{background:var(--primary,#268c76);color:#fff}
-.category-manager-tools button[aria-pressed="true"]{background:#e6f4ef;color:#186b55;box-shadow:inset 0 0 0 1px #bfe2d6}
-#category-delete{color:#b35b62;min-height:44px;padding-inline:4px}
 .category-icon-picker{border:0;padding:0;margin:12px 0;min-inline-size:0}
 .category-icon-picker legend{padding:0;margin-bottom:8px;font-size:14px;color:var(--ink)}
 .category-icon-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
 .category-icon-grid button{min-height:48px;padding:4px 0;display:grid;place-content:center;justify-items:center;gap:3px;border:1px solid var(--line,#dce9e4);border-radius:8px;background:var(--surface,#fff);color:var(--ink);font-size:17px}
 .category-icon-grid button span{font-size:11px}
 .category-icon-grid button[aria-pressed="true"]{border-color:var(--primary,#268c76);color:var(--primary,#268c76);background:var(--mint-soft,#e6f6ef)}
-.category-manager-tools{display:flex;justify-content:flex-end}
-.category-manager-children{padding-inline-start:20px}
 
-/* 两步式记账：先整屏选分类，选中后才出现金额与键盘。
-   分类阶段把金额、导入、键盘都收起，宫格自己滚动；金额阶段则反过来只留金额区。 */
-#manual.stage-category .manual-amount,
-#manual.stage-category .manual-account-time,
-#manual.stage-category .entry-import,
-#manual.stage-category .entry-keyboard{display:none}
-#manual.stage-category .manual-body{overflow:hidden}
-#manual.stage-category .entry-categories{flex:1 1 auto;overflow-y:auto;padding-bottom:14px}
-#manual.stage-amount .entry-categories{display:none}
-#manual.stage-amount .entry-keyboard{margin-top:auto}
-#manual .manual-stage-hint{margin:0 4px 10px;font-size:12px;color:#8a9a95}
-#manual.stage-amount .manual-stage-hint{display:none}
-
-/* 金额阶段顶部留一枚分类胶囊：看清这次记到哪一类，点一下退回分类宫格。 */
-#manual .manual-stage-cat{display:none}
-#manual.stage-amount .manual-stage-cat{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;margin:0 4px 8px;padding:0 14px;min-height:34px;border:0;border-radius:999px;background:#e8f4ef;color:#186b55;font-size:13px;font-weight:600}
-#manual.stage-amount .manual-stage-cat:after{content:'›';opacity:.5;font-weight:400}
+/* 手动记账的分类单独滚动，较矮的屏幕还能滚动整个表单抵达键盘。 */
+#manual .manual-body{min-height:0;overflow:auto}
+#manual .category-grid{flex:1 0 142px;overflow:auto;padding-block:3px}
+#manual .manual-account-time{flex-shrink:0}
+.category-tools{display:flex;align-items:center;gap:6px;flex:none;margin:4px 0}
+.category-tools>span{flex:1;min-width:0;font-size:13px;font-weight:600;overflow-wrap:anywhere;color:#186b55}
+.category-tools button{min-height:42px;padding:0 7px;font-size:13px;font-weight:600;color:#186b55;background:#e7f5ef;border-radius:12px}
+.category-grid,.category-children{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:max-content;gap:7px;align-content:start}
+.category-children{grid-column:1/-1;padding:7px;border-radius:17px;background:#e9f4f1}
+.category-grid>.sheet-copy{grid-column:1/-1}
+.category-grid .category-choice{display:flex;position:relative;align-items:center;justify-content:center;flex-direction:column;gap:5px;border-radius:15px;background:#eff3f5;color:#384754;min-width:0;min-height:62px;padding:7px 3px;font-size:12px;line-height:1.3;overflow-wrap:anywhere}
+.category-grid .category-choice>span{max-width:100%;background:none;box-shadow:none;color:inherit}
+.category-choice>i{font-size:20px}
+.category-choice[aria-expanded]::after{content:"";position:absolute;top:9px;right:9px;width:5px;height:5px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(45deg)}
+.category-choice[aria-expanded="true"]::after{transform:translateY(3px) rotate(225deg)}
+.category-grid .category-choice[aria-expanded="true"]{box-shadow:inset 0 0 0 1.5px #459a83}
+.category-grid .category-child{min-height:50px;background:#fff;border-radius:11px}
+.category-child>i{font-size:15px}
+.category-grid .category-choice.active{background:#baf6df;color:#07513e;font-weight:700}
+.category-choice.active::before{content:"";position:absolute;left:8px;top:6px;width:4px;height:8px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.category-grid button:focus-visible,.category-tools button:focus-visible{outline:2px solid #186b55;outline-offset:-2px}
+@media(max-height:700px){#manual .category-choice{min-height:53px;gap:3px;padding:4px 2px}#manual .category-choice>i{font-size:17px}}
 
 /* 离屏账单行跳过布局、绘制与无障碍物化：真机 a11y 开时 60 行列表的重建从 ~40ms 降到 ~10ms。
    66px 是实测行高，auto 让浏览器记住每行真实高度，滚动条不抖。 */
 #entries .transactions .swipe-row{content-visibility:auto;contain-intrinsic-size:auto 66px}
 
-/* 分类管理：封存行淡一点，右侧开关保持可点。 */
-.category-manager-row.stored .sheet-row-label span{opacity:.5}
-.category-manager-row .category-store{min-height:32px;padding:0 10px;border-radius:10px;background:rgba(15,45,38,.06);font-size:12.5px;font-weight:500}
-.category-manager-row .category-store[aria-pressed="true"]{background:#e6f4ef;color:#186b55}
-.category-manager-tools{display:flex;gap:8px;flex-wrap:wrap}
-
-/* 分类管理：勾选框与上下移。 */
-.category-manager-row .category-pick{width:20px;height:20px;margin:0 6px 0 0;accent-color:#2a9d7f}
-.category-manager-row .category-move{min-height:28px;width:28px;padding:0;border-radius:8px;background:rgba(15,45,38,.06);font-size:13px;line-height:1}
-.category-manager-tools button[disabled]{opacity:.45}
 
 /* 自动检查更新只剩一行标题：按两行留的上下留白会把这一行撑得比邻居高，收紧到单行节奏。 */
 #update-auto-row{padding:14px 0 13px}

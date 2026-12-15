@@ -137,8 +137,8 @@ class NativeV2DataTest {
         }
         assertEquals(listOf(postedAccount), store.accounts())
         assertEquals(setOf(expense, income), store.customCategories().toSet())
-        store.deleteCategory(expense)
-        assertEquals(listOf(income), store.customCategories())
+        expectFailure { store.deleteCategory(expense) }
+        assertEquals(setOf(expense, income), store.customCategories().toSet())
         assertEquals(expense.name, store.get(bill.id)!!.bill.category)
         store.deleteAccount(edited.id)
         assertNull(store.getAccount(edited.id))

@@ -1,5 +1,6 @@
 package net.ankio.ledger.data
 
+import net.ankio.ledger.requireDeviceQaTarget
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import net.ankio.ledger.core.Money
@@ -12,7 +13,7 @@ class MonthlyBudgetTest {
     @Test fun recurringLimitSurvivesOwnerRecreationAndRejectsInvalidCents() {
         // The QA app has an Application; the instrumentation-only package does not.
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        org.junit.Assume.assumeTrue(context.packageName == "net.ankio.ledger.qa")
+        requireDeviceQaTarget(context)
         val budget = MonthlyBudget(context)
         val original = budget.cents()
         try {
