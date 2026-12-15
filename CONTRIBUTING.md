@@ -51,17 +51,14 @@ node scripts/dev-preview.cjs --rows 3000 --port 6000
 
 控制台执行 `LedgerNative.__noise()` 可模拟一次与账目无关的原生刷新（验证列表不被重建）。
 
-更新相关的构建与验证（默认产物不含 `INTERNET`，只有显式开关才带）：
+拾账的内置更新检查当前已关闭。准备好锁定的构建依赖后，可离线验证 JVM 测试、Android 测试编译及 ARM64 发布包：
 
 ```sh
-./gradlew :app:assembleDebug                          # 离线构建：导入更新包 + 校验
-./gradlew :app:assembleDebug -PledgerOnlineUpdate=true # 联网构建：多出"检查更新"与自动检查
-./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=net.ankio.ledger.update.UpdatePackageTest
-python3 -m unittest discover -s scripts/tests          # 含 update.json 生成与 notes 解析
-python3 scripts/release-manifest.py --check ci-artifacts/update.json
+./gradlew --offline :core:test :app:testDebugUnitTest :app:assembleDebugAndroidTest
+npm_config_offline=true ./gradlew --offline -PledgerFork=true :app:assembleRelease
 ```
 
-发布时 `scripts/release-manifest.py` 会按 APK 现算的 sha256 生成 `update.json`，`release.yml` 再核对 tag、versionCode、sha256、大小与下载地址；机制说明见 `docs/updates.md`。
+当前自动签名和发布任务已关闭。拾账使用独立签名，正式发布前须核对包名、版本、构建来源及签名，并公布正式 APK 的 SHA-256。版本说明维护在 `.github/FORK_RELEASE_NOTES.md` 和 `CHANGELOG.md`。
 
 Windows 使用 `gradlew.bat`，通过 `$env:PLAYWRIGHT_MODULE` 设置模块路径。新依赖须说明用途、许可和包体影响；原生库或模型更新须同步锁文件、通知、复现步骤与回归结果。
 

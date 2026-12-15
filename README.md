@@ -10,7 +10,7 @@
 
 <p align="center">Android 11+ · 离线 OCR · 本地账本 · GPL-3.0-only</p>
 
-<p align="center"><a href="https://github.com/zxbdzh/huayoupu-ledger/releases/latest">下载 Fork 版 APK</a> · <a href="https://github.com/AldenHe/huayoupu-ledger/releases/latest">官方版</a> · <a href="https://github.com/zxbdzh/huayoupu-ledger/actions/workflows/android.yml">构建与测试</a></p>
+<p align="center"><a href="https://github.com/Xeubad/huayoupu-ledger/releases/tag/v2.0.0">拾账 2.0.0（发行准备中）</a> · <a href="https://github.com/AldenHe/huayoupu-ledger/releases/latest">旧版花有谱上游</a> · <a href="https://github.com/Xeubad/huayoupu-ledger/actions/workflows/android.yml">构建与测试</a></p>
 
 ## 能做什么
 
@@ -39,11 +39,11 @@
 
 密码、验证、系统禁止截图或无法读取的页面会跳过；收款、红包领取和聊天消息不属于自动支出采集范围。[完整覆盖范围](.github/REFERENCE.md#自动记账覆盖范围)
 
-## 版本更新
+## 版本与安装
 
-[Fork 版更新说明](.github/FORK_RELEASE_NOTES.md) · [上游 0.5.114-v6 更新说明](.github/RELEASE_NOTES.md)
+拾账使用独立应用包名 `asia.xeu.shizhang`，与旧版花有谱并存安装；不会覆盖旧应用或复用其应用内更新通道。首个 `v2.0.0` 安装包与说明将固定发布在[拾账 2.0.0 发行页](https://github.com/Xeubad/huayoupu-ledger/releases/tag/v2.0.0)。**发行页尚未发布时，不要从 CI 临时包安装或卸载旧应用。**
 
-Fork 版会在打开应用时检查自己的 GitHub 发行版本，也可在「我的 → 关于花有谱」手动检查。首次从官方版切换时，请先导出完整备份，再卸载官方版、安装 Fork 版并恢复备份。
+安装拾账前，请在旧版导出并妥善保留原始完整 ZIP 备份及旧应用。当前拾账迁移入口仅支持预览，尚未开放写入；不要卸载旧版、不要把 ZIP 当作已成功恢复。待后续迁移写入门禁通过并另行说明后，再按步骤迁移。拾账 2.0.0 不依赖旧版内置更新器。
 
 ## 界面预览
 
