@@ -9,6 +9,6 @@ class MonthlyBudget(context: Context) {
     fun cents(): Long = preferences.getLong("expense_limit_cents", 0L)
     fun set(cents: Long) {
         require(cents in 0..Money.MAX_CENTS) { "月限额无效" }
-        check(preferences.edit().putLong("expense_limit_cents", cents).commit()) { "月限额保存失败，请重试" }
+        check(MigrationGate.process.write { preferences.edit().putLong("expense_limit_cents", cents).commit() }) { "月限额保存失败，请重试" }
     }
 }

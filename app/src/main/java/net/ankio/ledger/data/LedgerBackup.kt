@@ -20,6 +20,38 @@ data class ValidatedBackup(val records: List<LedgerRecord>, val channels: Map<Ch
 
 object LedgerBackup {
     const val MAX_BYTES = 16 * 1024 * 1024
+    internal const val MAX_RECORDS = 100_000
+    private const val MAX_PROFILES = 5_000
+
+    class ProfileLimitExceeded : IllegalArgumentException("商户档案超过 $MAX_PROFILES 份，无法完整备份或恢复")
+
+    private fun validateProfile(profile: MerchantProfile) {
+        require(profile.merchantKey.isNotBlank() && profile.merchantKey.length <= 128 &&
+            (profile.category.isNotBlank() || profile.category.isEmpty() && profile.source == MerchantProfiles.SOURCE_AUTO) &&
+            profile.category.length <= 1024 &&
+            profile.merchantName.length <= 1024 && profile.note.length <= 500) { "商户档案字段无效" }
+        BillTags.validate(profile.tags)
+    }
+
+    internal fun encodeMetadata(store: LedgerStore, records: List<LedgerRecord>, channels: ChannelSettings): JSONObject {
+        val profiles = JSONArray()
+        for (direction in Direction.entries) {
+            // 多读一份检测总量溢出，避免将截断后的备份报为成功。
+            val remaining = MAX_PROFILES - profiles.length()
+            val batch = store.recentProfiles(direction, limit = remaining + 1)
+            if (batch.size > remaining) throw ProfileLimitExceeded()
+            for (profile in batch) {
+                validateProfile(profile)
+                profiles.put(JSONObject().put("key", profile.merchantKey).put("direction", direction.name)
+                    .put("name", profile.merchantName).put("category", profile.category)
+                    .put("tags", JSONArray(profile.tags)).put("note", profile.note)
+                    .put("source", profile.source).put("updatedAt", profile.updatedAt))
+            }
+        }
+        return JSONObject(encode(records, channels, store.accounts(), store.customCategories(),
+            store.defaultAccount()?.uid, store.channelDefaultAccounts(), AccountTransfers(store).list(),
+            store.categoryRenames(), store.categoryIcons())).put("merchantProfiles", profiles)
+    }
 
     /** Shared by archive preflight and database restore; no database mutation is needed. */
     internal fun validateHistory(record:LedgerRecord, entries:List<RestoredCaptureHistory>) {
@@ -33,7 +65,14 @@ object LedgerBackup {
             require(entry.amountCents==null || entry.amountCents in 0..Money.MAX_CENTS)
             require(entry.refundedCents>=previousRefund)
             if(index==0)require(entry.kind in setOf("payment","refund_pending","partial_refund","full_refund"))
-            if(index==0 && entry.kind in setOf("payment","refund_pending")) Unit
+            if (index == 0 && entry.kind == "refund_pending") {
+                val summary = requireNotNull(record.bill.refund) { "待确认退款缺少汇总" }
+                require(record.state == RecordState.REVIEW && entry.amountCents == record.bill.amountCents &&
+                    entry.refundedCents == summary.refundedCents && entry.refundMode == summary.mode &&
+                    entry.refundId == summary.refundId && entry.refundAmountCents == summary.refundedCents) {
+                    "待确认退款历史与汇总不一致"
+                }
+            } else if(index==0 && entry.kind=="payment") Unit
             else if(entry.kind in setOf("payment_supplement","refund_supplement")) {
                 require(entry.refundedCents==previousRefund && entry.refundId==null && entry.refundAmountCents==null) { "补充截图不能改变退款金额" }
                 if(previousRefund>0) {
@@ -58,7 +97,7 @@ object LedgerBackup {
     }
     fun encode(store: LedgerStore, channels: ChannelSettings): String = synchronized(store) {
         val records=store.all()
-        val root=JSONObject(encode(records, channels, store.accounts(), store.customCategories(),store.defaultAccount()?.uid,store.channelDefaultAccounts(),AccountTransfers(store).list(),store.categoryRenames(),store.categoryIcons()))
+        val root = encodeMetadata(store, records, channels)
         val histories=JSONObject()
         val grouped=store.captureHistories()
         var imageBytes=0L
@@ -77,24 +116,16 @@ object LedgerBackup {
         val reimbursement=ReimbursementStore(store.reimbursementContext,store).backupMetadata()
         require(reimbursement.getJSONArray("attachments").length()==0) { "报销原件请使用完整 ZIP 备份" }
         root.put("reimbursement",reimbursement)
-        // 商户知识库也随备份走：换机或重装后不必重新训练一遍。
-        root.put("merchantProfiles",JSONArray().apply {
-            Direction.entries.forEach { direction ->
-                store.recentProfiles(direction, limit = 500).forEach { profile ->
-                    put(JSONObject().put("key", profile.merchantKey).put("direction", direction.name)
-                        .put("name", profile.merchantName).put("category", profile.category)
-                        .put("tags", JSONArray(profile.tags)).put("note", profile.note)
-                        .put("source", profile.source).put("updatedAt", profile.updatedAt))
-                }
-            }
-        })
         root.toString().also { require(it.toByteArray(Charsets.UTF_8).size<=MAX_BYTES) { "备份及截图超过 16 MB" } }
     }
 
     /** Only newly imported UUIDs receive history; restoring must not overwrite later local edits. */
     fun restore(store:LedgerStore,backup:ValidatedBackup,originalFiles:Map<String,java.io.File> = emptyMap(),restoreMedia:(LedgerRecord)->Unit={ record ->
         backup.histories[record.uid]?.let { store.restoreHistory(record.id,it) }
-    }):Int=synchronized(store) {
+    }):Int = restoreBatch(store, backup, originalFiles, null, restoreMedia)
+
+    internal fun restoreBatch(store: LedgerStore, backup: ValidatedBackup, originalFiles: Map<String, java.io.File>,
+                              migrationOwners: MutableList<String>?, restoreMedia: (LedgerRecord) -> Unit): Int = synchronized(store) {
         validateChannelDefaults(backup.channelDefaultAccounts,backup.accounts)
         val old=store.activeRecordIdsByUid()
         val hadAccounts=store.accounts().isNotEmpty()
@@ -103,6 +134,7 @@ object LedgerBackup {
         var successful=false
         db.beginTransaction()
         try {
+            if (migrationOwners != null) store.requireEmptyForMigration(db)
             val count=store.mergeRestored(backup.records,backup.accounts,backup.categories,backup.transfers)
             store.mergeCategoryRenames(backup.categoryRenames)
             store.mergeMerchantProfiles(backup.merchantProfiles)
@@ -114,16 +146,26 @@ object LedgerBackup {
             for((uid,id) in store.activeRecordIdsByUid())if(uid !in old)restoreMedia(requireNotNull(store.get(id)))
             backup.reimbursement?.let { ReimbursementStore(store.reimbursementContext,store).restoreMetadata(it,originalFiles,createdOriginals) }
             ReimbursementStore.validateStoredRelationships(db)
+            if (migrationOwners != null) {
+                if (count != backup.records.size) throw LegacyMigration.Mismatch()
+                LegacyMigration.reconcile(backup, store.all(), store.accounts(), AccountTransfers(store).list())
+            }
             db.setTransactionSuccessful();successful=true;count
         } catch(error:Throwable) {
             // ScreenshotStore uses a separate database. Release all imported owners while
             // the uncommitted history rows still identify them, before rolling back the batch.
-            store.activeRecordIdsByUid().filterKeys { it !in old }.values.forEach(store::releaseRestoredMedia)
+            if (migrationOwners == null) store.activeRecordIdsByUid().filterKeys { it !in old }.values.forEach(store::releaseRestoredMedia)
             throw error
         } finally {
             var ended=false
             try { db.endTransaction();ended=true } finally {
-                if(!successful || !ended) createdOriginals.forEach { check(!it.exists() || it.delete()) { "无法清理本次恢复的临时原件" } }
+                if (!successful || !ended) {
+                    try {
+                        migrationOwners?.forEach(store::releaseMigrationOwner)
+                    } finally {
+                        createdOriginals.forEach { check(!it.exists() || it.delete()) { "无法清理本次恢复的临时原件" } }
+                    }
+                }
             }
         }
     }
@@ -221,12 +263,17 @@ object LedgerBackup {
         return decodeMetadata(JSONObject(bytes.toString(Charsets.UTF_8)))
     }
 
-    /** Reuse the legacy schema validation for ZIP metadata, whose image bytes live separately. */
-    internal fun decodeMetadata(root: JSONObject): ValidatedBackup {
+    internal fun validatedVersion(root: JSONObject): Int {
         val version = root.get("version")
         require(root.get("format") == "simple-ledger" && version is Int && version in 1..9) { "备份格式或版本不支持" }
+        return version
+    }
+
+    /** Reuse the legacy schema validation for ZIP metadata, whose image bytes live separately. */
+    internal fun decodeMetadata(root: JSONObject): ValidatedBackup {
+        val version = validatedVersion(root)
         val array = root.getJSONArray("records")
-        require(array.length() <= 100_000) { "备份记录过多" }
+        require(array.length() <= MAX_RECORDS) { "备份记录过多" }
         val uids = mutableSetOf<String>()
         val records = (0 until array.length()).map { index ->
             val obj = array.getJSONObject(index)
@@ -242,6 +289,7 @@ object LedgerBackup {
             val uid = text("uid", 36)
             require(UUID.fromString(uid).toString() == uid && uids.add(uid)) { "账单标识错误或重复" }
             val amount = if (obj.isNull("amount")) null else integer("amount")
+            require(!obj.has("refund") || obj.optJSONObject("refund") != null) { "退款信息格式错误" }
             val refund=obj.optJSONObject("refund")?.let { r ->
                 fun cents(key:String):Long { val v=r.get(key);require(v is Long || v is Int);return (v as Number).toLong() }
                 RefundInfo(r.getString("provider"),cents("originalAmountCents"),cents("refundedCents"),
@@ -407,28 +455,30 @@ object LedgerBackup {
             }
         }
         // 老备份没有这一节：缺省为空，不回退也不报错。
-        val profiles = (root.optJSONArray("merchantProfiles") ?: JSONArray()).let { arr ->
-            require(arr.length() <= 5_000) { "商户档案过多" }
-            (0 until arr.length()).mapNotNull { index ->
-                val obj = arr.optJSONObject(index) ?: return@mapNotNull null
-                val key = obj.optString("key").takeIf { it.isNotBlank() && it.length <= 128 } ?: return@mapNotNull null
-                val direction = runCatching { Direction.valueOf(obj.optString("direction")) }.getOrNull()
-                    ?: return@mapNotNull null
-                val category = obj.optString("category").takeIf { it.isNotBlank() && it.length <= 120 }
-                    ?: return@mapNotNull null
-                val tags = (obj.optJSONArray("tags") ?: JSONArray()).let { list ->
-                    (0 until minOf(list.length(), 20)).mapNotNull { i -> list.optString(i).takeIf { it.isNotBlank() && it.length <= 40 } }
+        val profiles = if (!root.has("merchantProfiles")) emptyList() else {
+            val entries = requireNotNull(root.optJSONArray("merchantProfiles")) { "商户档案格式错误" }
+            if (entries.length() > MAX_PROFILES) throw ProfileLimitExceeded()
+            val seen = mutableSetOf<Pair<String, Direction>>()
+            (0 until entries.length()).map { index ->
+                val obj = requireNotNull(entries.optJSONObject(index)) { "商户档案格式错误" }
+                fun text(field: String, default: String? = null): String {
+                    if (!obj.has(field) && default != null) return default
+                    return requireNotNull(obj.opt(field) as? String) { "商户档案字段无效：$field" }
                 }
+                val key = text("key")
+                val direction = Direction.valueOf(text("direction"))
+                require(seen.add(key to direction)) { "商户档案重复" }
+                val tags = if (obj.has("tags")) BillTags.decode(obj.getJSONArray("tags").toString()) else emptyList()
                 MerchantProfile(
                     merchantKey = key,
                     direction = direction,
-                    merchantName = obj.optString("name").take(120),
-                    category = category,
+                    merchantName = text("name", ""),
+                    category = text("category"),
                     tags = tags,
-                    note = obj.optString("note").take(500),
-                    source = obj.optString("source").ifBlank { MerchantProfiles.SOURCE_USER },
+                    note = text("note", ""),
+                    source = text("source", MerchantProfiles.SOURCE_USER).ifBlank { MerchantProfiles.SOURCE_USER },
                     updatedAt = obj.optLong("updatedAt", 0L),
-                )
+                ).also(::validateProfile)
             }
         }
         return ValidatedBackup(records, channels, accounts, categories,histories,reimbursement,defaultAccountUid,channelDefaultAccounts,transfers,renames,icons,profiles)
