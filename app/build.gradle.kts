@@ -12,20 +12,9 @@ kotlin {
 val forkRelease = providers.gradleProperty("ledgerFork").orNull == "true"
 val deviceSandbox = providers.gradleProperty("ledgerDeviceSandbox").orNull == "true"
 
-// 官方版号 + 自定义版号（xeu-V...）合成 versionName；versionCode 由两段推导，
-// 每次发版自动单调递增，不用手工改数字。
-val officialVersion = "0.5.114"
-val xeuVersion = "xeu-V1.0.8"
-require(Regex("""xeu-V\d+\.\d+\.\d+""").matches(xeuVersion)) { "自定义版号格式无效：$xeuVersion" }
-val appVersion = "$officialVersion-$xeuVersion"
-val versionCodeValue = run {
-    val official = officialVersion.split('.').mapNotNull(String::toIntOrNull)
-    val custom = xeuVersion.removePrefix("xeu-V").split('.').mapNotNull(String::toIntOrNull)
-    require(official.size == 3 && custom.size == 3) { "版号必须是三段数字：$appVersion" }
-    require(official[1] in 0..999 && official[2] in 0..999) { "官方版号超出 versionCode 推导范围：$officialVersion" }
-    require(custom.all { it in 0..9 }) { "自定义版号每段只能是一位数字：$xeuVersion" }
-    official[1] * 1_000_000 + official[2] * 1_000 + custom[0] * 100 + custom[1] * 10 + custom[2]
-}
+// 拾账独立维护 SemVer 与 Android 版本码；后续发版必须单调递增版本码。
+val appVersion = "2.0.0"
+val versionCodeValue = 20_000_000
 
 val ledgerAbi = providers.gradleProperty("ledgerAbi").getOrElse("arm64-v8a")
 require(ledgerAbi in listOf("arm64-v8a", "x86_64")) { "Unsupported ledger ABI" }
@@ -77,10 +66,7 @@ android {
         applicationId = "asia.xeu.shizhang"
         minSdk = 30
         targetSdk = 36
-        // Fork 发行版带自定义版号，官方版只留上游号。
-        // 本仓自己发版，两种构建都用完整版号（0.5.114-xeu-V1.0.2）：
-        // 一是 release.yml 的 tag 校验要求 tag 与 versionName 一致，二是更新清单里的
-        // 文件名要能对上，凭 officialVersion 单独一段会丢掉自定义版号。
+        // 各构建变体统一使用拾账版本号，发行标签应与 versionName 对应。
         val versionNameValue = appVersion
         versionCode = versionCodeValue
         versionName = versionNameValue
