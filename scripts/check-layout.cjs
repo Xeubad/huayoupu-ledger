@@ -97,9 +97,9 @@ const plant=count=>{
  try{
   for(const viewport of [{width:406,height:849},{width:360,height:740},{width:320,height:640}]){
    for(const count of [0,120]){
-    const page=await browser.newPage({viewport}),errors=[];
+    const page=await browser.newPage({viewport,offline:true}),errors=[];
     page.on('pageerror',error=>errors.push(error.message));
-    await page.route('https://**',route=>route.abort());
+    await page.route(/^https?:/,route=>route.abort());
     await page.addInitScript(plant,count);
     await page.goto(pathToFileURL(path.join(webRoot,'index.html')).href);
     const where=`${viewport.width}x${viewport.height} rows=${count}`;
@@ -116,18 +116,59 @@ const plant=count=>{
     await page.evaluate(()=>beginManual());
     await page.waitForFunction(()=>!document.querySelector('#manual-panel')._morph);
     await audit('manual');
-    // The number pad must stay reachable: it is the field the user types into.
-    // Two-stage entry: the number pad only exists after a category is picked, so the
-    // category screen is measured first (it must not slice the grid) and then the pad.
-    assert.equal(await page.locator('#manual-panel .entry-keyboard').isVisible(),false,
-      'manual panel must not show the number pad before a category is picked');
-    // 有二级的分类点了只展开二级，得挑一个没有二级的才会进金额阶段。
- await page.evaluate(()=>{const pick=[...document.querySelectorAll('#category-grid .category-choice')].find(b=>/购物/.test(b.textContent));pick.click()});
+    // One form, not two stages. A small viewport may scroll vertically; the whole
+    // keypad need not fit at once, but every key must be reachable without panning.
+    const panel=page.locator('#manual-panel'),grid=panel.locator('#category-grid');
+    const pad=panel.locator('.entry-keyboard'),amount=panel.locator('#manual-amount');
+    const key=name=>(name==='保存'?panel:pad).getByRole('button',{name,exact:true});
+    const onePage=async label=>{
+     for(const control of [amount,panel.locator('#manual-note'),grid,pad,key('保存')]){
+      assert(await control.isVisible(),`${where} ${label}: hidden ${control}`);
+     }
+     const wide=await page.locator('html, body, #manual-panel, #manual-panel .manual-panel-content, #manual, #manual-form, #category-grid, #manual-panel .entry-keyboard').evaluateAll(nodes=>
+      nodes.filter(n=>{
+       const r=n.getBoundingClientRect();
+       return n.scrollWidth>n.clientWidth+1||r.left < -1||r.right>innerWidth+1;
+      }).map(n=>[n.id||n.className||n.tagName,n.clientWidth,n.scrollWidth]));
+     assert.deepEqual(wide,[],`${where} ${label}: horizontal overflow ${JSON.stringify(wide)}`);
+    };
+    const reachable=async control=>{
+     // Trial clicks perform normal scrolling, enabled and hit-target checks without
+     // submitting the fixture. Reject scrollIntoView rescue through overflow:hidden.
+     await control.scrollIntoViewIfNeeded({timeout:3000});
+     await control.click({trial:true,timeout:3000});
+     const visible=await control.evaluate(el=>{
+      const r=el.getBoundingClientRect();
+      if(r.top < -1||r.bottom>innerHeight+1||r.left < -1||r.right>innerWidth+1)return false;
+      for(let p=el.parentElement;p;p=p.parentElement){
+       const style=getComputedStyle(p),box=p.getBoundingClientRect();
+       if(Math.abs(p.scrollLeft)>1||(/hidden|clip/.test(style.overflowY)&&p.scrollTop>1))return false;
+       if(style.overflowY!=='visible'&&(r.top<box.top-1||r.bottom>box.bottom+1))return false;
+      }
+      return true;
+     });
+     assert(visible,`${where}: clipped or unreachable ${control}`);
+    };
+    assert(await pad.isHidden());
+    assert(await key('保存').isDisabled());
+    await amount.click();
+    await onePage('before category');
+    await reachable(key('8'));
+    await key('8').click();
+    assert.equal(await amount.inputValue(),'8',`${where}: keypad must work before selection`);
+    const shopping=grid.getByRole('button',{name:'购物',exact:true});
+    await reachable(shopping);
+    await shopping.click();
+    assert.equal(await shopping.getAttribute('aria-pressed'),'true',`${where}: category click did not select 购物`);
     await page.waitForTimeout(260);
     await audit('manual amount');
-    const pad=await page.locator('#manual-panel .entry-keyboard').boundingBox();
-    assert(pad,'manual panel must keep its number pad once a category is picked');
-    assert(pad.y+pad.height<=await page.evaluate(()=>innerHeight)+1,'number pad must stay inside the viewport');
+    await onePage('after category');
+    const saveBox=await key('保存').boundingBox(),padBox=await pad.boundingBox();
+    assert(saveBox.y+saveBox.height<=padBox.y+1&&saveBox.y>=0&&padBox.y+padBox.height<=viewport.height+1,where);
+    assert.equal(await amount.inputValue(),'8',`${where}: category reset amount`);
+    for(const name of [...'1234567890','00','.','删除一位','保存'])await reachable(key(name));
+    await key('2').click();
+    assert.equal(await amount.inputValue(),'82',`${where}: keypad stopped responding after selection`);
     await page.evaluate(()=>closeManual(false));
 
     await page.evaluate(()=>AccountExperience.choose('选择支出账户','',()=>{},true,'不关联账户'));

@@ -13,6 +13,22 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class FluidMotionUiTest {
+    @Test fun keyboardSwitchAndRapidBackKeepFocus() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val web=WebUiProbe(scenario);web.ready()
+            web.run("go('ledger');document.querySelector('#ledger .nav-add').click();$('manual-amount').click();$('manual-note').focus()")
+            if(web.value("document.documentElement.classList.contains('motion-off')")=="true") {
+                assertEquals("true",web.value("!$('manual-panel')._morph&&!document.querySelector('.fluid-surface')"))
+            }
+            web.await("!$('manual-panel')._morph")
+            assertEquals("true",web.value("document.activeElement===$('manual-note')&&document.querySelector('#manual .entry-keyboard').hidden"))
+            web.run("$('manual-amount').click();manualKey('8');document.querySelector('#manual .entry-keyboard button').focus();LedgerUI.back()")
+            web.await("document.activeElement===$('manual-amount')&&$('manual-amount').value==='8'")
+            web.run("LedgerUI.back();document.querySelector('#ledger .nav-add').click();LedgerUI.back()")
+            web.await("$('manual-panel').hidden&&!document.querySelector('.fluid-surface')")
+            assertEquals("true",web.value("document.activeElement===document.querySelector('#ledger .nav-add').closest('button')"))
+        }
+    }
     @Test fun plusPanelsKeepOneFullScreenShadeAndRevealContentsAfterExpansion() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val web=WebUiProbe(scenario);web.ready()
@@ -24,8 +40,8 @@ class FluidMotionUiTest {
                 val panel=if(kind=="manual") "manual-panel" else "sheet"
                 web.run(if(kind=="manual") "document.querySelector('#ledger [aria-label=\"添加记账\"]').click()" else "go('assets');$('add-account').click()")
                 web.await("!$('${panel}').classList.contains('fluid-pending')")
-                if(web.value("matchMedia('(prefers-reduced-motion: reduce)').matches")=="false") {
-                    web.run("{const p=$('${panel}');[p._morph,p._shape,p._fade,...(p._contentAnimations||[])].filter(Boolean).forEach(a=>{a.pause();a.currentTime=150})}")
+                if(web.value("document.documentElement.classList.contains('motion-off')")=="false") {
+                    web.run("{const p=$('${panel}');[p._morph,p._shape,p._fade,...(p._contentAnimations||[])].filter(Boolean).forEach(a=>{a.pause();a.currentTime=a.effect.getTiming().duration*.35})}")
                     assertEquals("$kind must use its backdrop without a moving shadow", "none",web.text("getComputedStyle($('${panel}')._surface).boxShadow"))
                     val content=if(kind=="manual") "document.querySelector('.manual-panel-content')" else "$('sheet-content')"
                     assertEquals("$kind must not reveal clipped fields during early expansion", "0",web.value("Number(getComputedStyle($content).opacity)"))
@@ -69,7 +85,7 @@ class FluidMotionUiTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val web=WebUiProbe(scenario);web.ready()
             web.run("""
-                go('settings');window.__shade={values:[],done:false,reduced:matchMedia('(prefers-reduced-motion: reduce)').matches};settingsHelp();
+                go('settings');window.__shade={values:[],done:false,reduced:document.documentElement.classList.contains('motion-off')};settingsHelp();
                 __shade.pending=Number(getComputedStyle($('sheet'),'::backdrop').opacity);
                 function sampleShade(){
                   const value=Number(getComputedStyle($('sheet'),'::backdrop').opacity);__shade.values.push(value);
@@ -86,7 +102,7 @@ class FluidMotionUiTest {
             web.await("!$('sheet').open")
             web.run("settingsHelp()")
             web.await("!!$('sheet')._morph")
-            web.run("[$('sheet')._morph,$('sheet')._fade,$('sheet')._shape,...($('sheet')._contentAnimations||[])].filter(Boolean).forEach(a=>{a.pause();a.currentTime=150})")
+            web.run("[$('sheet')._morph,$('sheet')._fade,$('sheet')._shape,...($('sheet')._contentAnimations||[])].filter(Boolean).forEach(a=>{a.pause();a.currentTime=a.effect.getTiming().duration*.35})")
             assertEquals("The changing panel background must not become translucent", "true",web.value("getComputedStyle($('sheet')).opacity==='1'&&getComputedStyle($('sheet')._surface).opacity==='1'"))
             assertEquals("Contents keep their separate fade", "true",web.value("Number(getComputedStyle($('sheet').querySelector('.sheet-heading')).opacity)>0&&Number(getComputedStyle($('sheet').querySelector('.sheet-heading')).opacity)<1"))
             web.run("closeSheet(false)")
@@ -98,7 +114,7 @@ class FluidMotionUiTest {
             web.run("""
                 refresh=()=>render();ledgerView=null;
                 records=[1,2].map(id=>({id,_detailsLoaded:true,state:'POSTED',source:'OCR',amountCents:1558,occurredAt:Date.now(),direction:'EXPENSE',merchant:'动画验证'+id,category:'餐饮美食'}));render();go('ledger');
-                window.__motion={reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,enter:[],exit:[]};openRecord(1);
+                window.__motion={reduced:document.documentElement.classList.contains('motion-off'),enter:[],exit:[]};openRecord(1);
                 // Check rendered intermediate styles at controlled animation times.
                 // A loaded emulator can skip every rAF in a short real-time exit;
                 // the browser regression separately samples unpaused live frames.

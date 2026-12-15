@@ -2,7 +2,13 @@
 const AccountExperience=(()=>{
  let detail=null;
  const icon=(name)=>`<i class="fa-solid fa-${name}" aria-hidden="true"></i>`;
- const parse=value=>{const result=JSON.parse(value);if(!result.ok)throw Error(result.error||'操作失败，请重试');return result};
+ const parse=value=>{
+  const result=JSON.parse(value);
+  if(result.ok)return result;
+  const error=Error(result.error||'操作失败，请重试');
+  error.balanceConflict=result.balanceConflict===true;
+  throw error;
+ };
  const find=uid=>accounts.find(a=>a.uid===uid);
  const symbol=a=>`<span class="account-app-symbol">${accountSymbol(a?.kind||'custom')}</span>`;
  const fmt=cents=>assetsHidden?'****':cents<0?signedMoney(Math.abs(cents)):'¥ '+money(cents);
@@ -37,6 +43,7 @@ const AccountExperience=(()=>{
  }
  function edit(id=0){
   const a=accounts.find(a=>a.id===id)||{id:0,name:'',description:'',amountCents:0,type:'ASSET',kind:'alipay',includedInAssets:true};
+  const baseline=id?{uid:a.uid,expectedAmountCents:a.amountCents}:{};
   const nameLimit=20;
   const bank=!!accountBank(a.kind)||a.kind==='bank';
   showSheet(id?'编辑账户':'添加新账户',`<form id="account-form" class="reference-account-form" novalidate>
@@ -68,9 +75,19 @@ const AccountExperience=(()=>{
   $('account-name').onblur=validateName;$('account-name').oninput=()=>{updateNameCount();if(nameTooLong()||$('account-name').getAttribute('aria-invalid')==='true')validateName()};updateNameCount();
   $('account-amount').onblur=validate;
   $('account-form').onsubmit=e=>{e.preventDefault();if(!validateName()){$('account-name').focus();return}if(!validate()){$('account-amount').focus();return}try{
-   const kind=$('account-kind').value;parse(native.saveAccount(JSON.stringify({id:a.id,name:$('account-name').value,kind:kind==='bank'?$('account-bank').value:kind,type:kind==='bank'?$('account-type').value:id?a.type:'ASSET',amount:$('account-amount').value,description:$('account-description').value,includedInAssets:$('account-included').checked})));
+   const kind=$('account-kind').value;parse(native.saveAccount(JSON.stringify({id:a.id,...baseline,name:$('account-name').value,kind:kind==='bank'?$('account-bank').value:kind,type:kind==='bank'?$('account-type').value:id?a.type:'ASSET',amount:$('account-amount').value,description:$('account-description').value,includedInAssets:$('account-included').checked})));
    closeSheet();refresh();assets();if(id&&detail)renderDetail();notify('账户已保存');
-  }catch(error){if(['账户名称已存在，请使用其他名称','账户名称最多 20 个字符'].includes(error.message)){nameError(error.message);$('account-name').focus()}else notify(error.message||'保存失败，内容已保留')}};
+  }catch(error){
+   if(error.balanceConflict){
+    refresh();
+    $('account-amount-error').textContent=error.message;
+    $('account-amount-error').hidden=false;
+    $('account-amount').setAttribute('aria-invalid','true');
+    $('account-amount-error').scrollIntoView({block:'nearest'});
+   }else if(['账户名称已存在，请使用其他名称','账户名称最多 20 个字符'].includes(error.message)){
+    nameError(error.message);$('account-name').focus();
+   }else notify(error.message||'保存失败，内容已保留');
+  }};
  }
  function open(id){
   const a=accounts.find(a=>a.id===id);if(!a){notify('账户已不存在');return}
