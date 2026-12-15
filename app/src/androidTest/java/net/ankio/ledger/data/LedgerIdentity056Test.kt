@@ -23,6 +23,33 @@ class LedgerIdentity056Test {
     private fun bill(id:String?)=ParsedBill(2250,Direction.EXPENSE,"测试店铺","购物",now,id,true,"",true)
     @After fun cleanup() { store.all().forEach { store.delete(it.id) };store.close();context.deleteDatabase(name) }
 
+    @Test fun upgradeWithExistingMerchantTablesPreservesChoicesOriginAndRevision() {
+        val row = (store.ingest(capture("订单编号 TBORDER0001"), bill("TBORDER0001")) as IngestResult.Saved).record
+        val db = store.writableDatabase
+        db.execSQL("""INSERT INTO merchant_choice([key],direction,path,source,seq,mode,forgotThrough,merchantName)
+            VALUES('合成商户','EXPENSE','购物','MANUAL',1,'SET',0,'保留名称')""")
+        fun snapshot(database: android.database.sqlite.SQLiteDatabase) = database.rawQuery("""
+            SELECT edit_revision, writeKind, o.eligible, o.seq, m.merchantName, m.path, m.seq, g.seq
+            FROM records r JOIN record_origin o ON r.uid=o.recordUid
+            CROSS JOIN merchant_choice m CROSS JOIN choice_generation g WHERE r.uid=? AND m.[key]='合成商户'
+        """, arrayOf(row.uid)).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            List(cursor.columnCount) { cursor.getString(it) }
+        }
+        val before = snapshot(db)
+        assertEquals("LOCAL", before[1])
+        db.version = 21
+        store.close()
+        LedgerStore(context, name).use { upgraded ->
+            val current = upgraded.writableDatabase
+            assertEquals(LedgerStore.DATABASE_VERSION, current.version)
+            assertEquals(row, upgraded.get(row.id))
+            assertEquals(before, snapshot(current))
+            current.execSQL("UPDATE records SET note=? WHERE uid=?", arrayOf("合成修改", row.uid))
+            assertEquals(before.first().toLong() + 1, snapshot(current).first().toLong())
+        }
+    }
+
     @Test fun cooccurringScopedIdsLinkTaobaoAndAlipayAndPersistAcrossReopen() {
         val first=(store.ingest(capture("订单编号 TBORDER0001"),bill("TBORDER0001"),screenshot=byteArrayOf(1)) as IngestResult.Saved).record
         val bridge=store.ingest(capture("淘宝订单号 TBORDER0001\n支付宝交易号 APTRADE0001","com.eg.android.AlipayGphone"),bill("APTRADE0001"),screenshot=byteArrayOf(2)) as IngestResult.Saved
@@ -78,7 +105,7 @@ class LedgerIdentity056Test {
         db.execSQL("DROP TABLE records");db.execSQL("ALTER TABLE records_v7 RENAME TO records")
         db.execSQL("DROP TABLE record_identities");db.execSQL("DROP TABLE record_deletions");db.version=7;store.close()
         LedgerStore(context,name).use { upgraded->
-            assertEquals(21,upgraded.readableDatabase.version)
+            assertEquals(LedgerStore.DATABASE_VERSION,upgraded.readableDatabase.version)
             assertEquals(original.uid,upgraded.get(original.id)!!.uid)
             assertEquals(2,upgraded.get(original.id)!!.identities.size)
             assertEquals(original.id,upgraded.matchingIdentity(capture("订单编号 TBORDER0001"),bill("TBORDER0001"))!!.id)

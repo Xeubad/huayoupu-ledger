@@ -10,17 +10,19 @@ import org.json.JSONObject
 internal class MerchantKnowledge(private val store: LedgerStore) {
     companion object {
         fun create(db: SQLiteDatabase) {
-            db.execSQL("ALTER TABLE merchant_choice ADD COLUMN merchantName TEXT NOT NULL DEFAULT ''")
-            db.execSQL("""UPDATE merchant_choice SET merchantName=COALESCE((SELECT merchant_name FROM merchant_profiles
-                WHERE merchant_key=merchant_choice.[key] AND direction=merchant_choice.direction),'')""")
-            db.execSQL("""CREATE TABLE record_origin(recordUid TEXT PRIMARY KEY NOT NULL, originalSource TEXT NOT NULL,
+            if (db.addColumnIfMissing("merchant_choice", "merchantName", "TEXT NOT NULL DEFAULT ''")) {
+                db.execSQL("""UPDATE merchant_choice SET merchantName=COALESCE((SELECT merchant_name FROM merchant_profiles
+                    WHERE merchant_key=merchant_choice.[key] AND direction=merchant_choice.direction),'')""")
+            }
+            db.execSQL("""CREATE TABLE IF NOT EXISTS record_origin(recordUid TEXT PRIMARY KEY NOT NULL, originalSource TEXT NOT NULL,
                 writeKind TEXT NOT NULL, eligible INTEGER NOT NULL, seq INTEGER NOT NULL, merchantKey TEXT)""")
-            db.execSQL("CREATE INDEX origin_merchant ON record_origin(merchantKey)")
-            db.execSQL("""CREATE TRIGGER remove_origin AFTER DELETE ON records BEGIN
+            db.execSQL("CREATE INDEX IF NOT EXISTS origin_merchant ON record_origin(merchantKey)")
+            db.execSQL("""CREATE TRIGGER IF NOT EXISTS remove_origin AFTER DELETE ON records BEGIN
                 DELETE FROM record_origin WHERE recordUid=OLD.uid; END""")
-            db.execSQL("CREATE TABLE merchant_receipt(opId TEXT PRIMARY KEY NOT NULL, payloadHash TEXT NOT NULL, result TEXT NOT NULL)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS merchant_receipt(opId TEXT PRIMARY KEY NOT NULL, payloadHash TEXT NOT NULL, result TEXT NOT NULL)")
             // 旧库无法追溯批量导入和本地写入的先后，保留关联查询，不作为新证据。
-            db.rawQuery("SELECT uid,source,merchant FROM records", null).use { c ->
+            db.rawQuery("""SELECT uid,source,merchant FROM records WHERE NOT EXISTS
+                (SELECT 1 FROM record_origin WHERE recordUid=records.uid)""", null).use { c ->
                 while (c.moveToNext()) db.execSQL("INSERT INTO record_origin VALUES(?,?,'LEGACY',0,0,?)",
                     arrayOf(c.getString(0), c.getString(1), MerchantNames.key(c.getString(2))))
             }

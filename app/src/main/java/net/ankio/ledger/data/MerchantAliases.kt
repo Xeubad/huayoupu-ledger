@@ -23,10 +23,10 @@ internal fun canLink(alias: String, brand: String, branchIsBrand: Boolean, brand
 
 internal object MerchantAliases {
     fun create(db: SQLiteDatabase) {
-        db.execSQL("""CREATE TABLE merchant_alias(aliasKey TEXT NOT NULL,brandKey TEXT NOT NULL,
+        db.execSQL("""CREATE TABLE IF NOT EXISTS merchant_alias(aliasKey TEXT NOT NULL,brandKey TEXT NOT NULL,
             direction TEXT NOT NULL,confirmedSeq INTEGER NOT NULL CHECK(confirmedSeq>0),
             PRIMARY KEY(aliasKey,direction),CHECK(aliasKey<>brandKey))""")
-        db.execSQL("CREATE INDEX alias_brand ON merchant_alias(brandKey,direction)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS alias_brand ON merchant_alias(brandKey,direction)")
     }
 
     fun resolve(db: SQLiteDatabase, key: String, direction: Direction): AliasMatch? =

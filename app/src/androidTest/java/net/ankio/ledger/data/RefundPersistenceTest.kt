@@ -70,7 +70,9 @@ class RefundPersistenceTest {
     }
 
     @Test fun manualRefundCanOnlyUpdateOriginalAfterConfirmation() {
+        store.saveAccount(LedgerAccount(name="合成账户",amountCents=10000))
         val old=payment()
+        assertEquals(0L,store.accounts().single().amountCents)
         val pending=(manual(refund()) as IngestResult.Saved).record
         assertNull(store.netRefundPreview(pending))
         assertEquals(IngestResult.DuplicateSkipped,manual(refund()))
@@ -78,11 +80,16 @@ class RefundPersistenceTest {
         assertTrue(store.reconcilePendingRefunds().isEmpty())
         assertEquals(old,store.get(old.id))
         assertEquals(RecordState.REVIEW,store.get(pending.id)?.state)
+        assertEquals(2,store.all().size)
+        assertEquals(1,store.captureHistory(old.id).size)
+        assertEquals(0L,store.accounts().single().amountCents)
         store.confirmRefund(pending.id,old.id)
         val history=store.captureHistory(old.id)
         assertEquals(IngestResult.DuplicateSkipped,manual(refund(),first))
         assertEquals(history,store.captureHistory(old.id))
         assertEquals(3654L,store.get(old.id)?.bill?.amountCents)
+        assertEquals(old.id,store.all().single().id)
+        assertEquals(6346L,store.accounts().single().amountCents)
     }
 
     @Test fun confirmedImageNetRefundPostsOnceAndKeepsEvidence() {
@@ -337,7 +344,7 @@ class RefundPersistenceTest {
         db.execSQL("DROP TABLE records");db.execSQL("ALTER TABLE legacy_records RENAME TO records")
         db.execSQL("DROP TABLE capture_history")
         db.version=6;store.close();store=LedgerStore(context,database,images)
-        assertEquals(21,store.readableDatabase.version);assertEquals(original,store.get(original.id))
+        assertEquals(LedgerStore.DATABASE_VERSION,store.readableDatabase.version);assertEquals(original,store.get(original.id))
         assertEquals(1,store.captureHistory(original.id).size);assertArrayEquals(first,store.historyScreenshot(original.id,1))
         assertEquals(1,images.stats().getInt("count"))
     }

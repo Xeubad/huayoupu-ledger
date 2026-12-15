@@ -253,12 +253,12 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     }
 
     private fun addManualMerchantFlag(db: SQLiteDatabase) {
-        db.execSQL("ALTER TABLE records ADD COLUMN manual_merchant INTEGER CHECK(manual_merchant IN (0,1))")
+        db.addColumnIfMissing("records", "manual_merchant", "INTEGER CHECK(manual_merchant IN (0,1))")
     }
 
     // 任务库独立提交。账单绑定随扣款提交，即使任务更新失败，换操作号也不能重复入账。
     private fun createTaskBindings(db: SQLiteDatabase) {
-        db.execSQL("""CREATE TABLE task_posting(taskId INTEGER PRIMARY KEY,
+        db.execSQL("""CREATE TABLE IF NOT EXISTS task_posting(taskId INTEGER PRIMARY KEY,
             recordId INTEGER NOT NULL, recordUid TEXT NOT NULL)""")
     }
 
@@ -397,7 +397,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         val id=bill.transactionId ?: return false
         if(TransactionIdentities.reservedPrimary(capture,id))return true
         val claimed=TransactionIdentities.from(capture,bill).filter { it.value==id }
-        return claimed.isNotEmpty() && claimed.none { it.scope==DuplicateDetector.identityScope(capture) }
+        return claimed.isNotEmpty() && claimed.none { it.scope==TransactionIdentities.scope(capture) }
     }
     private fun persistIdentities(db:SQLiteDatabase,id:Long,ids:List<TransactionIdentity>) {
         val valid=ids.distinct();require(valid.groupBy { it.scope }.all { (_,items)->items.size==1 }) { "交易标识冲突" }
@@ -449,7 +449,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         val candidates = query("direction=? AND (amount=? OR refund_original=?)$scope",
             arrayOf(direction.name, gross.toString(), gross.toString()))
         val incoming = TransactionIdentities.from(capture, bill)
-        val provider = DuplicateDetector.identityScope(capture)
+        val provider = TransactionIdentities.scope(capture)
         val primary = bill.transactionId?.takeUnless { it.isBlank() || primaryIssuerConflictsWithCapture(capture, bill) }
         val fingerprint by lazy { image?.let { bytes ->
             java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
@@ -462,7 +462,8 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             if (refund != null && !old.includesRefund(refund)) return@singleOrNull false
             if (refund == null && old.bill.refund != null && old.state != RecordState.POSTED) return@singleOrNull false
             val sameIdentity = incoming.any { it in old.identities } ||
-                (primary != null && primary == old.bill.transactionId && provider != null && provider == DuplicateDetector.identityScope(old.capture))
+                (primary != null && primary == old.bill.transactionId && provider != null && provider == TransactionIdentities.scope(old.capture) &&
+                    !primaryIssuerConflictsWithCapture(old.capture, old.bill))
             sameIdentity || (image != null && (primary == null || old.bill.transactionId.isNullOrBlank() || primary == old.bill.transactionId) &&
                 screenshots.fingerprint(imageOwner(old.id)) == fingerprint)
         }
@@ -960,7 +961,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             BillTags.validate(record.tags)
             require(BillTags.LEGACY_REIMBURSEMENT !in record.tags) { "请使用是否报销属性，不要创建报销标签" }
             val amount = record.bill.amountCents
-            val previous = if (record.id == 0L) null else requireNotNull(get(record.id)) { "账单已不存在，请刷新后重试" }
+            val previous = if (record.id == 0L) null else checkNotNull(get(record.id)) { "账单已不存在，请刷新后重试" }
             if (request != null) {
                 require(request.recordUid == previous?.uid && request.expectedRev == (previous?.revision ?: 0L)) { "账单已变更，请重新打开" }
                 require(previous == null || previous.state == RecordState.POSTED || previous.state == RecordState.REVIEW) { "账单不可编辑" }

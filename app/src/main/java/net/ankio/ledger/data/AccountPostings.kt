@@ -8,24 +8,26 @@ import net.ankio.ledger.core.PaymentApps
 import net.ankio.ledger.core.RecordState
 import net.ankio.ledger.core.Source
 
+internal fun SQLiteDatabase.addColumnIfMissing(table: String, column: String, definition: String): Boolean {
+    rawQuery("PRAGMA table_info($table)", null).use { cursor ->
+        while (cursor.moveToNext()) if (cursor.getString(1).equals(column, ignoreCase = true)) return false
+    }
+    execSQL("ALTER TABLE $table ADD COLUMN $column $definition")
+    return true
+}
+
 /** Runs inside LedgerStore's transaction. Stored effects make every reversal idempotent. */
 internal object AccountPostings {
     fun create(db:SQLiteDatabase) {
-        fun add(table:String,column:String,definition:String) {
-            val exists=db.rawQuery("PRAGMA table_info($table)",null).use { c->
-                var found=false;while(c.moveToNext())if(c.getString(1)==column)found=true;found
-            }
-            if(!exists)db.execSQL("ALTER TABLE $table ADD COLUMN $column $definition")
-        }
-        add("records","account_uid","TEXT")
-        add("records","account_effect","INTEGER NOT NULL DEFAULT 0")
+        db.addColumnIfMissing("records","account_uid","TEXT")
+        db.addColumnIfMissing("records","account_effect","INTEGER NOT NULL DEFAULT 0")
         // Keep the legacy nonnegative base, allowing an overdraft in its signed adjustment.
-        add("accounts","balance_adjustment","INTEGER NOT NULL DEFAULT 0")
-        add("accounts","included_in_assets","INTEGER NOT NULL DEFAULT 1 CHECK(included_in_assets IN (0,1))")
+        db.addColumnIfMissing("accounts","balance_adjustment","INTEGER NOT NULL DEFAULT 0")
+        db.addColumnIfMissing("accounts","included_in_assets","INTEGER NOT NULL DEFAULT 1 CHECK(included_in_assets IN (0,1))")
         db.execSQL("CREATE INDEX IF NOT EXISTS records_account_time ON records(account_uid,occurred_at DESC,id DESC)")
         db.execSQL("CREATE TABLE IF NOT EXISTS account_preferences(singleton INTEGER PRIMARY KEY CHECK(singleton=1),default_uid TEXT)")
-        add("account_preferences","wechat_uid","TEXT")
-        add("account_preferences","alipay_uid","TEXT")
+        db.addColumnIfMissing("account_preferences","wechat_uid","TEXT")
+        db.addColumnIfMissing("account_preferences","alipay_uid","TEXT")
     }
 
     private val channelColumns=mapOf("wechat" to "wechat_uid","alipay" to "alipay_uid")

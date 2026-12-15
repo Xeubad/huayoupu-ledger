@@ -7,20 +7,20 @@ import net.ankio.ledger.core.RecordState
 
 internal object MerchantChoiceStore {
     fun create(db: SQLiteDatabase) {
-        db.execSQL("ALTER TABLE records ADD COLUMN edit_revision INTEGER NOT NULL DEFAULT 0")
-        db.execSQL("""CREATE TRIGGER record_revision AFTER UPDATE ON records
+        db.addColumnIfMissing("records", "edit_revision", "INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS record_revision AFTER UPDATE ON records
             WHEN NEW.edit_revision=OLD.edit_revision BEGIN
             UPDATE records SET edit_revision=OLD.edit_revision+1 WHERE id=NEW.id;
             END""")
-        db.execSQL("""CREATE TABLE merchant_choice(
+        db.execSQL("""CREATE TABLE IF NOT EXISTS merchant_choice(
             [key] TEXT NOT NULL, direction TEXT NOT NULL, path TEXT NOT NULL, source TEXT NOT NULL,
             seq INTEGER NOT NULL, mode TEXT NOT NULL, forgotThrough INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY([key],direction))""")
-        db.execSQL("CREATE TABLE choice_generation(id INTEGER PRIMARY KEY CHECK(id=1), seq INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS choice_generation(id INTEGER PRIMARY KEY CHECK(id=1), seq INTEGER NOT NULL)")
         // 普通编辑也要防重，但不能产生手选学习记录。
-        db.execSQL("""CREATE TABLE save_receipt(opId TEXT PRIMARY KEY NOT NULL, payloadHash TEXT NOT NULL,
+        db.execSQL("""CREATE TABLE IF NOT EXISTS save_receipt(opId TEXT PRIMARY KEY NOT NULL, payloadHash TEXT NOT NULL,
             recordId INTEGER NOT NULL, recordUid TEXT NOT NULL)""")
-        db.execSQL("""CREATE TABLE choice_receipt(opId TEXT PRIMARY KEY NOT NULL, payloadHash TEXT NOT NULL,
+        db.execSQL("""CREATE TABLE IF NOT EXISTS choice_receipt(opId TEXT PRIMARY KEY NOT NULL, payloadHash TEXT NOT NULL,
             recordUid TEXT NOT NULL, seq INTEGER NOT NULL, changed INTEGER NOT NULL, learned INTEGER NOT NULL)""")
     }
 
