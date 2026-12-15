@@ -130,11 +130,13 @@ Manifest 不声明 `READ_SMS` / `RECEIVE_SMS`，没有注册通知监听服务�
 
 ## 安装与快速开始
 
-需要 **Android 11 或更新版本的 ARM64 手机**。在 [最新 Release](https://github.com/Xeubad/huayoupu-ledger/releases/latest) 下载安装 APK（改名后文件前缀为 `Huayoupu-Ledger-`，历史版本为 `Huiming-Ledger-`）；同页提供 SHA-256 校验值和对应源码。也可[自行从源码构建](#从源码构建)。
+需要 **Android 11 或更新版本的 ARM64 手机**。请从[拾账 v2.1.0 固定发行页](https://github.com/Xeubad/huayoupu-ledger/releases/tag/v2.1.0)下载正式签名的 ARM64 APK，同页提供 APK 的 SHA-256 校验文件和对应标签的 GitHub 源码归档。也可[自行从源码构建](#从源码构建)。
 
-1. **安装应用**：下载安装 APK；打开花有谱即可手动记录收支。从本地调试版切换时，若系统提示签名不一致，请先导出完整备份，再卸载旧版、安装并恢复备份。
+旧花有谱使用固定标签下的 [V1.0.8 APK](https://github.com/Xeubad/huayoupu-ledger/releases/download/v0.5.114-xeu-V1.0.8/Huayoupu-Ledger-0.5.114-xeu-V1.0.8-arm64-v8a.apk)、[APK 校验文件](https://github.com/Xeubad/huayoupu-ledger/releases/download/v0.5.114-xeu-V1.0.8/Huayoupu-Ledger-0.5.114-xeu-V1.0.8-arm64-v8a.apk.sha256)与[源码 ZIP](https://github.com/Xeubad/huayoupu-ledger/releases/download/v0.5.114-xeu-V1.0.8/Huayoupu-Ledger-source.zip)。
+
+1. **安装应用**：下载安装 APK，打开拾账即可手动记录收支。从旧花有谱换用拾账时，先导出完整 ZIP 备份，并保留旧应用。拾账与旧花有谱可以并存。从拾账的本地调试版切换时，若系统提示签名不一致，请先导出完整备份，再卸载调试版、安装正式版并恢复备份。
 2. **开启自动记账**：进入「我的」，在「支付自动识别」中开启需要的微信或支付宝开关。
-3. **完成授权引导**：按应用指引开启「花有谱 · 页面识别」，按需检查后台运行设置；电池优化状态在返回应用后自动刷新，自启动与最近任务加锁显示上次人工确认，可重新打开设置并标为待检查。不同系统的入口可能不同。
+3. **完成授权引导**：按应用指引开启「拾账 · 页面识别」，按需检查后台运行设置；电池优化状态在返回应用后自动刷新，自启动与最近任务加锁显示上次人工确认，可重新打开设置并标为待检查。不同系统的入口可能不同。
 4. **确认第一笔**：在支持的支付成功页停留，看到「已记账」后，返回首页核对金额、商户与日期。
 5. **补记漏单**：需要时另行开启「摇一摇识别」，打开单笔账单详情摇动手机；或点击底部「+」导入截图、手动记账。
 
@@ -212,25 +214,18 @@ Debug 安装包输出到 `app/build/outputs/apk/debug/`。模拟器使用 `-Pled
 bash ./gradlew -PledgerPython=python3 -PledgerAbi=arm64-v8a :app:assembleRelease
 ```
 
-本地 `assembleRelease` 默认输出 `*-unsigned.apk`，需要自行签名后安装。官方 GitHub Actions 在受信任的 master 构建中使用固定签名，生成可安装 APK；公开 Release 同时提供对应源码。签名私钥不得入库。原生运行库的固定源码、构建步骤与许可见 [third_party/ocr-runtime](../third_party/ocr-runtime/README.md)。
+本地 `assembleRelease` 默认输出 `*-unsigned.apk`，需要自行签名后安装。自有 fork 的 GitHub Actions 当前同样输出未签名编译产物。正式签名 APK 和对应源码在公开 Release 获取。签名私钥不得入库。原生运行库的固定源码、构建步骤与许可见 [third_party/ocr-runtime](../third_party/ocr-runtime/README.md)。
 
 </details>
 
 <details>
-<summary>GitHub 自动打包、签名与发布</summary>
+<summary>GitHub 构建产物、签名与发布</summary>
 
-[Android 工作流](workflows/android.yml) 并行运行源码检查、浏览器回归、Android 模拟器回归和 ARM64 打包。打包不依赖模拟器任务，可在 Actions 的 `android-arm64` 产物中查看结果；只有官方仓库 master 的受信任构建会使用发布签名，PR 与其他分支只输出标明 `unsigned` 的编译产物。
+[Android 工作流](workflows/android.yml) 并行运行源码检查、浏览器回归、Android 模拟器回归和 ARM64 打包。打包不依赖模拟器任务，可在 Actions 的 `android-arm64` 产物中查看结果。CI 的发布签名步骤当前停用，编译产物标为 `unsigned`。
 
-签名使用仓库 Actions Secrets 中的 `ANDROID_KEYSTORE_BASE64`（PKCS#12 文件的 Base64）与 `ANDROID_KEYSTORE_PASSWORD`，密钥别名为 `huiming-ledger`。私钥、密码和本地备份均留在仓库之外；fork 若要签名发布，需要配置自己的密钥、仓库条件和 Release 中的公开证书 SHA-256。不要为了新版本重新生成签名，否则旧版无法直接覆盖升级。
+[发布验证工作流](workflows/release.yml) 当前暂停。发版负责人核对构建来源和提交，确认标签为 `v<versionName>` 并指向已验收提交，再核对包名、版本、ARM64 ABI、APK 的 SHA-256 及正式签名证书。覆盖升级须沿用既有的 APK 签名证书。公开发行中的已核验 APK 可直接从 Release 下载。
 
-[发布工作流](workflows/release.yml) 由 `v*` 标签触发，也可手动指定已有标签。标签必须为应用 `versionName` 加 `v`，并指向已推送 master 的同一个提交，例如：
-
-```sh
-git tag v0.5.85-v6
-git push origin v0.5.85-v6
-```
-
-发布流程等待该提交的全部 Android 工作流任务成功，下载同一次构建的 APK 和检查过的源码，核对提交、版本、ARM64 ABI、校验值、APK 签名与固定证书，再上传至 GitHub Releases。任一检查失败均不发布；已存在的 Release 不会被覆盖。Release 页面可直接下载，无需进入 Actions 查找构建产物。
+自有 fork 当前唯一正式版为拾账 `v2.1.0`，设为 Latest。历史版本全部标为预发行，保留原标签和附件。每次切换 Latest 前，先将花有谱 `v0.5.114-xeu-V1.0.8` 的原字节 `update.json` 和 `build-info.json` 附到候选发行并核对 SHA-256。切换后从旧 `latest/download` 地址回读两份文件，旧 APK 和源码继续走固定标签。拾账应用只信任 `shizhang-stable` 的签名清单。切换步骤和续签基准见[更新机制](../docs/updates.md#推进渠道与处理问题版本)。
 
 </details>
 

@@ -2,13 +2,14 @@
 
 ## 拾账稳定渠道（`asia.xeu.shizhang`）
 
-从拾账 v2.0.0 首次升级时，从 v2.1.0 固定发行页手动下载安装。用系统文件管理器打开同包名、同 APK 签名的新版，并按系统提示确认覆盖安装。旧花有谱使用 `net.ankio.ledger`，两个应用可并存。后续拾账在线更新使用独立清单和明确版本的 APK 资产。
+从拾账 v2.0.0 首次升级时，从 v2.1.0 固定发行页手动下载安装。用系统文件管理器打开同包名、同 APK 签名的新版，并按系统提示确认覆盖安装。旧花有谱使用 `net.ankio.ledger`，两个应用可并存。拾账在线更新只信任 `shizhang-stable` 上通过内置公钥验签的清单，按清单下载固定标签下的 APK。
 
 | 用途 | 地址 |
 | --- | --- |
 | 拾账稳定清单 | `https://github.com/Xeubad/huayoupu-ledger/raw/shizhang-stable/update.json` |
 | 拾账正式 APK | `https://github.com/Xeubad/huayoupu-ledger/releases/download/<tag>/<asset>` |
 | 旧花有谱清单 | `https://github.com/Xeubad/huayoupu-ledger/releases/latest/download/update.json` |
+| 旧花有谱构建信息 | `https://github.com/Xeubad/huayoupu-ledger/releases/latest/download/build-info.json` |
 
 拾账清单用独立 P-256 密钥对原始 UTF-8 载荷做 `SHA256withECDSA` 签名。信封的 `payload` 和 DER 格式的 `signature` 都用标准 Base64 编码。内置公钥是 `app/src/main/res/raw/shizhang_update_public.der`，格式为 X.509 SPKI DER。清单验证和 Android 安装签名是两项独立检查。
 
@@ -20,7 +21,7 @@
 
 生产入口使用 `/usr/bin/python3 -IB` 和发布机可信安装中的固定工具路径。Android Build Tools 路径是 `/opt/homebrew/share/android-commandlinetools/build-tools/35.0.0`，Java 路径是 `/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/java`，OpenSSL 路径是 `/opt/homebrew/opt/openssl@3/bin/openssl`。生产入口的 APK 证书、工具及仓库渠道均由代码固定。更换发布机时需审查代码中的工具路径。
 
-首次发布前，确认 `shizhang-stable` 从未发布过清单，并记录分配的首个发布序号。后续每次用 `--previous "$SHIZHANG_PREVIOUS"` 替换 `--first-release`，并将 `SHIZHANG_SEQUENCE` 设为大于发布记录最高值的整数。`SHIZHANG_PREVIOUS` 应指向已核对为渠道当前头的本地清单。曾暂停渠道时使用最后公开清单的本地留档。基准清单允许过期，签名和载荷仍须验证通过。`SHIZHANG_EXPIRES_AT` 使用晚于当前时间的 UTC 秒精度时间（`YYYY-MM-DDTHH:mm:ssZ`）。
+`shizhang-stable` 已发布拾账 v2.1.0 的签名清单（序号 `1`，有效期至 `2027-12-15T16:09:45Z`）。在到期前完成续签和渠道回读验签。续签和发新版均使用 `--previous "$SHIZHANG_PREVIOUS"`，并将 `SHIZHANG_SEQUENCE` 设为大于发布记录最高值的整数。`SHIZHANG_PREVIOUS` 指向已核对为渠道当前头的本地清单。渠道暂停时使用最后公开清单的本地留档。基准清单允许过期，签名和载荷仍须验证通过。`SHIZHANG_EXPIRES_AT` 使用晚于当前时间的 UTC 秒精度时间（`YYYY-MM-DDTHH:mm:ssZ`）。沿用既有渠道的发布和交接都不可使用 `--first-release` 重置序号。
 
 在仓库根目录先做离线预检。`SHIZHANG_RELEASE_NOTES` 指向 UTF-8 纯文本文件。其内容作为必填根字段 `releaseNotes` 签入清单，客户端按原文展示。说明须含非空白字符，最多 2000 个 UTF-16 代码单元，允许换行、回车和制表符，拒绝其余 C0/C1 控制字符及 DEL。`dry-run` 离线检查本地 APK、发布说明、序号和基准，输出已检查的字段与正式证书指纹。`assetPath` 由 `sign` 查询，因此离线预检无完整待签载荷。
 
@@ -30,7 +31,7 @@
   --version-name "$SHIZHANG_VERSION_NAME" --version-code "$SHIZHANG_VERSION_CODE" \
   --sequence "$SHIZHANG_SEQUENCE" --expires-at "$SHIZHANG_EXPIRES_AT" \
   --release-notes-file "$SHIZHANG_RELEASE_NOTES" \
-  --first-release
+  --previous "$SHIZHANG_PREVIOUS"
 ```
 
 先公开 `v<versionName>` 标签下已核验的同名 APK，并独立对账公开资产的字节。获准签发后，解锁本机登录钥匙串、预检密钥副本，再将同一组发布参数传给 `sign`。输出路径须尚不存在。`SHIZHANG_OPENSSL` 仅供备份检查和离线验签使用。
@@ -46,20 +47,23 @@
   --version-name "$SHIZHANG_VERSION_NAME" --version-code "$SHIZHANG_VERSION_CODE" \
   --sequence "$SHIZHANG_SEQUENCE" --expires-at "$SHIZHANG_EXPIRES_AT" \
   --release-notes-file "$SHIZHANG_RELEASE_NOTES" \
-  --first-release --output "$SHIZHANG_MANIFEST"
+  --previous "$SHIZHANG_PREVIOUS" --output "$SHIZHANG_MANIFEST"
 
 /usr/bin/python3 -IB scripts/shizhang-update-manifest.py verify "$SHIZHANG_MANIFEST" \
-  --openssl "$SHIZHANG_OPENSSL"
+  --openssl "$SHIZHANG_OPENSSL" --previous "$SHIZHANG_PREVIOUS"
 ```
 
-后续发布的 `verify` 也传入 `--previous "$SHIZHANG_PREVIOUS"`。独立复核输出的标签、序号、版本、固定资产 URL、CDN 对象路径、大小、SHA-256 和发布说明，留档候选提交、正式证书指纹和已签信封。
+独立复核输出的标签、序号、版本、固定资产 URL、CDN 对象路径、大小、SHA-256 和发布说明。留档候选提交、正式证书指纹和已签信封。交接时核对渠道当前头、留档的最高已发序号、版本码、载荷 SHA-256 和到期时间，并确认接手人可使用原签名能力。
 
 ### 推进渠道与处理问题版本
 
-1. 获准发布后，将已核验的 APK 作为明确版本 `v<versionName>` 的同名资产公开。GitHub CLI 创建拾账 Release 时使用 `--latest=false`，将旧 `latest` 留给花有谱。已公开的版本标签和 APK 字节固定，修复使用新版本标签和资产。
-2. 从固定版本资产 URL 重新下载，独立核对实际字节数、SHA-256、包名、版本和 APK 签名，再生成并验签清单。校验通过后，由一名发布负责人更新 `shizhang-stable` 分支根目录的 `update.json`。推进前确认渠道头仍等于签发所用基准，避免两份候选并行覆盖。
-3. 从固定清单入口回读并离线验签，核对发布记录中的载荷 SHA-256 和序号，确认旧 `latest` 仍指向花有谱。真实网络和重定向验收应在获准发布时完成。
-4. 发现问题版本时可先暂停提供渠道清单，保留最后公开的清单及最高序号。同版本续期使用原标签、原 CDN 对象路径和原 APK 字节，提高序号并延长有效期。版本有问题时发布更高 `versionCode`、更高序号的新修复包。低版本或低序号会被客户端拒绝，同一序号只接受相同载荷。渠道暂停无法撤回已经安装的版本，已流通的有效清单也可能在到期前继续被缓存。
+自有 fork 只保留两种公开发行形态。拾账 `v2.1.0` 是当前唯一正式版，已设为 Latest，发行中已附上旧花有谱的两份兼容 JSON。所有历史发行标为预发行，保留原标签和附件供下载。下一次切换 Latest 时，按以下步骤先保留兼容文件的原字节，再晋升候选版本，并将原 Latest 转为预发行。
+
+1. 获准发布后，将已核验的 APK 作为 `v<versionName>` 的同名资产公开。候选在晋升前标为预发行。已公开的版本标签和 APK 字节固定，修复使用新版本标签和资产。
+2. 从固定标签 `v0.5.114-xeu-V1.0.8` 下载原始 [update.json](https://github.com/Xeubad/huayoupu-ledger/releases/download/v0.5.114-xeu-V1.0.8/update.json) 和 [build-info.json](https://github.com/Xeubad/huayoupu-ledger/releases/download/v0.5.114-xeu-V1.0.8/build-info.json)，按原文件名附到即将成为 Latest 的发行。先从候选的固定资产 URL 回读并对账 SHA-256，确认原字节一致，再切换 Latest。两个兼容文件不可重生成，也不可用拾账的同名文件替换。旧 APK、源码和校验文件继续使用旧标签的固定链接。
+3. 从固定版本资产 URL 重新下载拾账 APK，独立核对实际字节数、SHA-256、包名、版本和 APK 签名，再生成并验签清单。确认待发布渠道头仍等于签发所用基准。将候选设为唯一正式版和 Latest，将原 Latest 转为预发行，再从两个旧 `releases/latest/download/` URL 回读并核对兼容文件的 SHA-256。
+4. 兼容检查通过后，由一名发布负责人更新 `shizhang-stable` 分支根目录的 `update.json`。从固定清单入口回读并离线验签，核对发布记录中的载荷 SHA-256 和序号。真实网络和重定向验收应在获准发布时完成。
+5. 发现问题版本时可先暂停提供渠道清单，保留最后公开的清单及最高序号。同版本续期使用原标签、原 CDN 对象路径和原 APK 字节，提高序号并延长有效期。版本有问题时发布更高 `versionCode`、更高序号的新修复包。低版本或低序号会被客户端拒绝，同一序号只接受相同载荷。渠道暂停无法撤回已经安装的版本，已流通的有效清单也可能在到期前继续被缓存。
 
 ### 密钥保管、恢复与轮换
 
@@ -72,6 +76,8 @@
 合成验收样本位于 `app/src/test/resources/update-manifest/`，由 `scripts/generate-shizhang-update-samples.py` 生成，Python 和原生 JVM 测试共用。合成 APK 测试以 `SHIZHANG_TEST_BUILD_TOOLS`、`SHIZHANG_TEST_JAVA`、`SHIZHANG_TEST_ANDROID_JAR` 指定已有 SDK/JDK，并以 `SHIZHANG_TEST_OPENSSL` 指定已有 OpenSSL 3，再运行 `python3 -B -m unittest discover -s scripts/tests -v`。这些环境变量仅由测试读取，合成载荷使用测试仓库与测试密钥。
 
 ## 旧花有谱更新机制（历史说明）
+
+以下记录旧花有谱客户端与旧版构建流程。当前发版按上文保留两个 `latest/download` 兼容文件。旧版 APK 与源码继续从[花有谱 V1.0.8 固定发行页](https://github.com/Xeubad/huayoupu-ledger/releases/tag/v0.5.114-xeu-V1.0.8)下载。
 
 花有谱有三种拿新版本的方式，按"要不要网络"排序：离线导入、联网检查、以及直接把 APK 下到手机。前两种都在应用内完成判断与校验，系统只负责最后一步安装。
 
@@ -94,13 +100,13 @@ versionCode = 次版本号 × 1_000_000 + 补丁号 × 1_000 + 自定义号（�
 
 ## update.json：一个不消耗配额的静态清单
 
-发布时 CI 把清单放在 release 资源里，固定路径：
+旧版 CI 曾将清单放入 Release 附件。旧客户端读取固定入口：
 
 ```
 https://github.com/Xeubad/huayoupu-ledger/releases/latest/download/update.json
 ```
 
-`releases/latest/download/<file>` 会 302 到最新 tag 下的同名资源，所以应用只做一次 GET，不需要 token，也不会碰 `api.github.com` 的限流。清单长这样：
+`releases/latest/download/<file>` 解析到 GitHub 标记为 Latest 的发行中的同名附件。旧客户端无需访问 `api.github.com`，清单格式如下：
 
 ```json
 {
@@ -196,13 +202,13 @@ python3 scripts/release-manifest.py --check ci-artifacts/update.json
 
 动作执行前会先 `dismiss()` 再通过 `onPageDismiss` 触发，避免内嵌页和系统选择器抢焦点。
 
-## 发布产物为什么必须是联网构建
+## 旧花有谱如何构建联网发布产物
 
-`app/build.gradle.kts` 用 `-PledgerOnlineUpdate=true` 在 `src/main/AndroidManifest-online.xml`（多 `INTERNET` + `ACCESS_NETWORK_STATE`）与默认清单之间切换。`.github/workflows/android.yml` 的 release 构建已固定加了这个参数，所以 Release 里那个 APK 带 `INTERNET`；本机 `./gradlew :app:assembleDebug` 仍是不带网络权限的离线包，方便验证「断网可用」。
+旧版 `app/build.gradle.kts` 用 `-PledgerOnlineUpdate=true` 在 `src/main/AndroidManifest-online.xml`（多 `INTERNET` + `ACCESS_NETWORK_STATE`）与默认清单之间切换。旧版 `.github/workflows/android.yml` 的 release 构建使用该参数，产物带 `INTERNET`。当时本机默认执行 `./gradlew :app:assembleDebug` 则生成离线包，用于验证「断网可用」。
 
 两者都满足同一条约束：**只有用户点「检查更新」时才发一次请求**。进程启动与回到前台都不联网（`autoCheckForUpdates()` 已删除，`shouldCheckNow()` 不再被调用），`update.json` 只用于版本号与说明文字，不上传任何账单内容。
 
-## feed 的现状
+## feed 的历史记录
 
 `https://github.com/Xeubad/huayoupu-ledger/releases/latest/download/update.json` 从 `v0.5.114-xeu-V1.0.0` 起存在（该资产原先缺失，2026-12-06 用 `scripts/release-manifest.py --build-info` 按已发布 APK 的 sha256/size 重新生成并补传）。那个 release 的 APK 是旧构建、`versionCode=120`，所以新构建（`5114100`）检查时会正确判为「已是最新」。
 
