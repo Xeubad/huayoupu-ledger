@@ -292,8 +292,6 @@ input[inputmode="decimal"]:focus,.entry-number input:focus{outline:none;box-shad
 
 
 /* 自动检查更新只剩一行标题：按两行留的上下留白会把这一行撑得比邻居高，收紧到单行节奏。 */
-#update-auto-row{padding:14px 0 13px}
-#update-auto-row .setting-copy{display:flex;align-items:center}
 
 /* 我的六个功能页统一成「数据与隐私」那一套：白底、顶部横杠、标题+副标题、无右上角关闭。
    横杠可以上下自由拖动改高度，停在松手的位置；拖到接近整屏才吸附满高。 */

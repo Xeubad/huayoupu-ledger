@@ -28,6 +28,7 @@ import net.ankio.ledger.data.CategoryCatalog
 import net.ankio.ledger.data.localName
 import net.ankio.ledger.data.CategoryIcons
 import net.ankio.ledger.data.LedgerReadView
+import net.ankio.ledger.data.StatisticsReadQuery
 import net.ankio.ledger.data.paymentProvider
 import net.ankio.ledger.ledger
 import org.json.JSONArray
@@ -183,7 +184,8 @@ class LedgerWebBridge(private val activity: MainActivity) {
     @JavascriptInterface
     fun updateInfo(): String = JSONObject()
         .put("ok", true).put("version", BuildConfig.VERSION_NAME)
-        .put("online", BuildConfig.UPDATE_REPOSITORY.isNotEmpty())
+        .put("online", activity.forkUpdateOnline())
+        .put("qa", activity.forkUpdateIsQa())
         .put("auto", activity.forkUpdateAutoEnabled())
         .toString()
 
@@ -191,7 +193,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
     fun setUpdateAuto(enabled: Boolean) = onMain { activity.setForkUpdateAuto(enabled) }
 
     @JavascriptInterface
-    fun updateEntry() = onMain { activity.openUpdateEntry() }
+    fun updateEntry() = onMain { activity.updateEntry() }
 
     @JavascriptInterface
     fun settingsSnapshot(): String = try {
@@ -527,17 +529,29 @@ class LedgerWebBridge(private val activity: MainActivity) {
         LedgerReadView(app.store).records(month,offset=offset,direction=direction,category=category,reimbursement=reimbursement,statistical=true).put("ok",true).toString()
     } catch(_:Exception) { failure("明细读取失败，请重试").toString() }
 
-    // 统计、比较及明细分次读取，供页面在读取前后校验是否仍属同一账本版本。
+    // 汇总、比较和明细分次读取；令牌也能捕获先于应用通知的 SQLite 提交。
+    private fun currentStatisticsRevision() = app.store.statisticsRevision(app.revision.value)
+
     @JavascriptInterface
-    fun statisticsRevision(): String = app.revision.value.toString()
+    fun statisticsRevision(): String = runCatching { currentStatisticsRevision().token }.getOrDefault("")
 
     @JavascriptInterface
     fun statisticsRange(from: String, through: String, monthly: Boolean, reimbursement: String): String = try {
-        synchronized(app.store) {
-            JSONObject().put("ok", true)
-                .put("summary", LedgerReadView(app.store).statistics(from, through, monthly, reimbursement)).toString()
-        }
+        val revision = currentStatisticsRevision().token
+        val summary = LedgerReadView(app.store).statistics(from, through, monthly, reimbursement)
+        check(revision == statisticsRevision())
+        JSONObject().put("ok", true).put("revision", revision).put("summary", summary).toString()
     } catch (_: Exception) { failure("统计读取失败，请重试").toString() }
+
+    @JavascriptInterface
+    fun statisticsDimensionRecords(json: String): String = try {
+        // 允许不透明维度键中的 JSON 转义字符，明细始终只读一页。
+        checkInput(json.length <= 65_536, "统计明细请求过大")
+        val query = StatisticsReadQuery.parse(JSONObject(json))
+        query.readVersioned(::statisticsRevision) {
+            LedgerReadView(app.store).statisticsDimensionRecords(query)
+        }.toString()
+    } catch (_: Exception) { failure("明细读取失败，请重试").toString() }
 
     @JavascriptInterface
     fun statisticsRangeRecords(from: String, through: String, direction: String, category: String, beforeAt: Long, beforeId: Long, reimbursement: String): String = try {
@@ -1357,30 +1371,68 @@ class LedgerWebBridge(private val activity: MainActivity) {
         failure("明细读取失败，请重试").toString()
     }
 
+    private data class StatisticsAnalysis(val id: String, val revision: String)
+    private var statisticsAnalysis: StatisticsAnalysis? = null
+
     @JavascriptInterface
     fun assistantLocalSuggestions(json: String): String = try {
         checkInput(json.length <= 4096, "统计范围无效")
-        app.assistant.localSuggestions(JSONObject(json)).toString()
+        val input = JSONObject(json)
+        val revision = currentStatisticsRevision()
+        require(input.opt("revision") == revision.token)
+        val result = app.assistant.localSuggestions(input.put("revision", revision.appRevision.toString()))
+        check(statisticsRevision() == revision.token)
+        result.put("revision", revision.token).toString()
     } catch (_: Exception) {
         failure("本地建议暂不可用").toString()
     }
 
     @JavascriptInterface
+    @Synchronized
     fun assistantAnalyze(json: String): String = try {
         checkInput(json.length <= 4096, "统计范围无效")
-        val id = app.assistant.analyze(JSONObject(json))
-        if (id == null) failure("解读不可用").toString()
-        else JSONObject().put("ok", true).put("id", id).toString()
+        val input = JSONObject(json)
+        val revision = currentStatisticsRevision()
+        require(input.opt("revision") == revision.token)
+        val id = app.assistant.analyze(input.put("revision", revision.appRevision.toString()))
+        if (id == null) {
+            failure("解读不可用").toString()
+        } else {
+            statisticsAnalysis = StatisticsAnalysis(id, revision.token)
+            if (statisticsRevision() == revision.token) {
+                JSONObject().put("ok", true).put("id", id).toString()
+            } else {
+                assistantCancelAnalysis(id)
+                failure("解读已过期").toString()
+            }
+        }
     } catch (_: Exception) {
         failure("解读不可用").toString()
     }
 
     @JavascriptInterface
-    fun assistantAnalysisResult(id: String): String =
-        (app.assistant.analysisResult(id) ?: failure("解读已过期")).toString()
+    @Synchronized
+    fun assistantAnalysisResult(id: String): String {
+        val analysis = statisticsAnalysis?.takeIf { it.id == id } ?: return failure("解读已过期").toString()
+        if (statisticsRevision() != analysis.revision) {
+            assistantCancelAnalysis(id)
+            return failure("解读已过期").toString()
+        }
+        val result = app.assistant.analysisResult(id)
+        if (statisticsRevision() != analysis.revision) {
+            assistantCancelAnalysis(id)
+            return failure("解读已过期").toString()
+        }
+        if (result?.optBoolean("pending") != true) statisticsAnalysis = null
+        return (result ?: failure("解读已过期")).toString()
+    }
 
     @JavascriptInterface
-    fun assistantCancelAnalysis(id: String) = app.assistant.cancelAnalysis(id)
+    @Synchronized
+    fun assistantCancelAnalysis(id: String) {
+        if (statisticsAnalysis?.id == id) statisticsAnalysis = null
+        app.assistant.cancelAnalysis(id)
+    }
 
     @JavascriptInterface
     fun assistantAsk(sessionId: String, question: String): String = try {

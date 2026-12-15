@@ -82,6 +82,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     internal val reimbursementContext: Context = context.applicationContext
     private val appContext: Context = context.applicationContext
     private val migration = MigrationWiring(appContext, name)
+    private val statisticsObserver = StatisticsRevisionObserver()
 
     @Synchronized override fun getWritableDatabase(): SQLiteDatabase = migration.access {
         super.getWritableDatabase()
@@ -89,6 +90,18 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
 
     @Synchronized override fun getReadableDatabase(): SQLiteDatabase = migration.access {
         super.getReadableDatabase()
+    }
+
+    @Synchronized internal fun statisticsRevision(appRevision: Long): StatisticsRevision = try {
+        statisticsObserver.read(readableDatabase, appRevision)
+    } catch (error: Exception) {
+        statisticsObserver.close()
+        throw error
+    }
+
+    @Synchronized override fun close() {
+        statisticsObserver.close()
+        super.close()
     }
 
     @Synchronized internal fun recoverMigration(): Boolean = runCatching {
@@ -103,12 +116,12 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             // getter 返回的 SQLiteDatabase 可在调用方长期持有，提交前必须撤销旧句柄。
             val previous = writableDatabase
             if (!migration.canRotate(previous)) return@access MigrationReport.result("BLOCKED", "账本使用中，请稍后重试", plan)
-            super.close()
+            close()
             if (previous.isOpen) return@access MigrationReport.result("BLOCKED", "账本使用中，请稍后重试", plan)
             try {
                 migration.submit(writableDatabase, uri, plan)
             } finally {
-                if (MigrationGate.process.locked) super.close()
+                if (MigrationGate.process.locked) close()
             }
         }
     }

@@ -271,7 +271,6 @@
      <div><h1>我的</h1><div class="subtitle">拾账 · ShiZhang</div></div>
      <button id="settings-help" onclick="settingsHelp()" aria-label="查看记账使用说明"><i class="fa-regular fa-circle-question" aria-hidden="true"></i></button>
     </header>
-    <button id="category-management-entry" type="button"><i aria-hidden="true" class="fa-solid fa-tags"></i><b>分类管理</b><span class="chevron">›</span></button>
     <section class="card payment-settings"><h2>支付自动识别</h2><p>支付成功后，自动记录支出</p><div class="payment-apps"><div class="payment-app"><span class="payment-logo wechat"><svg viewBox="0 0 32 32" aria-hidden="true"><ellipse cx="13" cy="13" rx="10" ry="8" fill="white"></ellipse><path d="M6 18L5 23L11 20" fill="white"></path><ellipse cx="22" cy="21" rx="8" ry="6.5" fill="#c8f5d0"></ellipse><path d="M25 25L29 28L28 23" fill="#c8f5d0"></path><circle cx="9" cy="11" r="1" fill="#28ab50"></circle><circle cx="16" cy="11" r="1" fill="#28ab50"></circle><circle cx="19" cy="20" r="1" fill="#28ab50"></circle><circle cx="25" cy="20" r="1" fill="#28ab50"></circle></svg></span><span>微信</span><button class="switch off" role="switch" aria-checked="false" aria-label="微信支付自动识别" data-payment-app="com.tencent.mm"></button></div><div class="payment-app"><span class="payment-logo payment-alipay">支</span><span>支付宝</span><button class="switch off" role="switch" aria-checked="false" aria-label="支付宝支付自动识别" data-payment-app="com.eg.android.AlipayGphone"></button></div></div><div class="payment-defaults"><label class="payment-default-category">微信默认类别<select data-payment-default-category="com.tencent.mm"><option value="">不设置</option></select></label><label class="payment-default-category">支付宝默认类别<select data-payment-default-category="com.eg.android.AlipayGphone"><option value="">不设置</option></select></label></div><p class="payment-category-note">仅在未识别出具体类别时使用。</p><p class="payment-note" id="automatic-status-label" role="status">ⓘ 首次开启，将引导设置模型与权限</p></section>
     <section class="shake">
      <svg aria-label="摇动手机识别消费" class="shake-illustration" fill="none" role="img" viewbox="0 0 150 125">
@@ -344,16 +343,11 @@
      <button id="bill-report-entry" type="button" onclick="BillReportUI.open()"><i aria-hidden="true" class="fa-solid fa-receipt"></i><b>账单汇总</b><span class="chevron">›</span></button>
      <button id="vision-ai-entry" type="button"><i aria-hidden="true" class="fa-solid fa-wand-magic-sparkles"></i><b>AI</b><span id="vision-ai-entry-state" class="entry-state">未开启</span><span class="chevron">›</span></button>
      <button id="merchant-profiles-entry" type="button"><i aria-hidden="true" class="fa-solid fa-book-open"></i><b>商户知识库</b><span id="merchant-profiles-entry-state" class="entry-state"></span><span class="chevron">›</span></button>
+     <button id="category-management-entry" type="button"><i aria-hidden="true" class="fa-solid fa-tags"></i><b>分类管理</b><span class="chevron">›</span></button>
      <button id="backup"><i aria-hidden="true" class="fa-solid fa-folder-open"></i><b>账单与备份</b><span class="chevron">›</span></button>
+     <button id="version-update-entry" type="button" hidden><i class="fa-solid fa-circle-info" aria-hidden="true"></i><b>版本更新</b><span class="entry-state" id="version-update-state"></span><span class="chevron" aria-hidden="true">›</span></button>
      <button class="privacy-banner" onclick="privacy()"><i aria-hidden="true" class="fa-solid fa-shield-halved"></i><b>数据与隐私</b><span class="chevron">›</span></button>
     </section>
-    <div class="setting-row update-auto-row" id="update-auto-row" hidden>
-     <span class="circle"><i aria-hidden="true" class="fa-solid fa-arrows-rotate"></i></span>
-     <span class="setting-copy">
-      <b class="setting-title">自动检查更新</b>
-     </span>
-     <button aria-checked="false" aria-label="自动检查更新" class="switch" id="update-auto" role="switch" type="button"></button>
-    </div>
     <button id="popup-debug-entry" type="button"><i aria-hidden="true" class="fa-solid fa-play"></i>Debug · 启动弹窗</button>
     <button class="about-app" onclick="about()">关于拾账</button>
     <nav aria-label="主导航" class="bottom-nav">
@@ -570,22 +564,55 @@
       <button type="button" id="stats-analyze" aria-controls="stats-analysis" aria-expanded="false" disabled>分析当前统计</button>
      </div>
     </div>
+    <div class="stats-page-controls">
+     <div class="segmented stats-tabs" role="group" aria-label="统计分栏">
+      <button type="button" data-stats-tab="overview" class="active" aria-controls="stats-overview" aria-pressed="true">概览</button>
+      <button type="button" data-stats-tab="trend" aria-controls="stats-trends" aria-pressed="false">趋势</button>
+      <button type="button" data-stats-tab="structure" aria-controls="stats-structure" aria-pressed="false">结构</button>
+      <button type="button" data-stats-tab="analysis" aria-controls="stats-insights" aria-pressed="false">分析</button>
+     </div>
+     <button type="button" id="stats-display-settings"><i class="fa-solid fa-sliders" aria-hidden="true"></i> 显示设置</button>
+    </div>
+    <p id="stats-page-status" role="status" class="stats-page-status" hidden></p>
     <div class="segmented" id="stats-type" role="group" aria-label="统计指标">
      <button type="button" class="active" data-type="expense">支出<strong id="stats-expense">—</strong></button>
      <button type="button" data-type="income">收入<strong id="stats-income">—</strong></button>
      <button type="button" data-type="balance">结余<strong id="stats-balance">—</strong></button>
     </div>
     <section id="stats-analysis" class="card" aria-label="本地统计分析" aria-live="polite" hidden></section>
-    <section class="card analysis-card">
-     <div class="muted" id="analysis-label">
-      本月支出总计
+    <div id="stats-overview" data-stats-panel="overview" role="region" aria-label="概览">
+     <div data-stats-module="summary">
+      <h2 class="category-heading" id="stats-summary-heading">账单汇总</h2>
+      <section class="card stats-summary" id="stats-summary" aria-labelledby="stats-summary-heading"></section>
      </div>
-     <div class="analysis-total" id="analysis-total">
-      ¥ 0.00
+     <section class="card analysis-card" data-stats-module="comparison">
+      <div class="muted" id="analysis-label"></div>
+      <div class="analysis-total" id="analysis-total"></div>
+      <div class="change" id="stats-change"></div>
+      <p class="muted small" id="stats-compare-range" hidden></p>
+     </section>
+     <div data-stats-module="top">
+      <h2 class="category-heading" id="stats-top-heading">单笔排行</h2>
+      <div class="card stats-top" id="stats-top"></div>
      </div>
-     <div class="change" id="stats-change">
+    </div>
+    <div id="stats-trends" data-stats-panel="trend" role="region" aria-label="趋势" hidden>
+    <section class="card stats-trend" id="stats-trend" data-stats-module="chart" aria-label="金额趋势">
+     <div class="stats-trend-header">
+      <h2 id="stats-trend-title">支出趋势</h2>
+      <div class="stats-trend-types" role="group" aria-label="趋势指标">
+       <button type="button" data-trend-type="expense" aria-pressed="true">支出</button>
+       <button type="button" data-trend-type="income" aria-pressed="false">收入</button>
+       <button type="button" data-trend-type="balance" aria-pressed="false">结余</button>
+      </div>
      </div>
-     <p class="muted small" id="stats-compare-range" hidden></p>
+     <div id="stats-chart-modes" class="stats-chart-modes" role="group" aria-label="图表形式"></div>
+     <div id="stats-trend-content"></div>
+    </section>
+    </div>
+    <div id="stats-structure" data-stats-panel="structure" role="region" aria-label="结构" hidden>
+     <section class="card stats-module-card" data-stats-module="categories">
+      <h2 id="stats-ranking-heading">分类明细</h2>
      <div class="chart-area stats-chart">
       <div class="stats-donut-stage">
        <div class="donut" id="donut">
@@ -606,26 +633,17 @@
       <div class="legend" id="chart-labels">
       </div>
      </div>
-    </section>
-    <div class="category-heading ranking-heading" id="stats-ranking-heading">分类明细</div>
-    <div class="card categories ranking" id="ranking">
+      <div class="categories ranking" id="ranking"></div>
+     </section>
+     <section class="card stats-module-card" data-stats-module="merchants" data-stats-dimension="merchants"></section>
+     <section class="card stats-module-card" data-stats-module="accounts" data-stats-dimension="accounts"></section>
     </div>
-    <div class="category-heading" id="stats-top-heading">单笔排行</div>
-    <div class="card stats-top" id="stats-top">
+    <div id="stats-insights" data-stats-panel="analysis" role="region" aria-label="分析" hidden>
+     <section class="card stats-module-card" data-stats-module="insights"></section>
+     <section class="card stats-module-card" data-stats-module="hours" data-stats-dimension="hours"></section>
+     <section class="card stats-module-card" data-stats-module="weekdays" data-stats-dimension="weekdays"></section>
+     <section class="card stats-module-card" data-stats-module="amountBands" data-stats-dimension="amountBands"></section>
     </div>
-    <section class="card stats-trend" id="stats-trend" aria-label="金额趋势">
-     <div class="stats-trend-header">
-      <h2 id="stats-trend-title">支出趋势</h2>
-      <div class="stats-trend-types" role="group" aria-label="趋势指标">
-       <button type="button" data-trend-type="expense" aria-pressed="true">支出</button>
-       <button type="button" data-trend-type="income" aria-pressed="false">收入</button>
-       <button type="button" data-trend-type="balance" aria-pressed="false">结余</button>
-      </div>
-     </div>
-     <div id="stats-trend-content"></div>
-    </section>
-    <div class="category-heading" id="stats-summary-heading">账单汇总</div>
-    <section class="card stats-summary" id="stats-summary" aria-label="账单汇总"></section>
     <nav aria-label="主导航" class="bottom-nav">
      <button aria-label="首页" class="nav-item" onclick="go('ledger')">
       <i aria-hidden="true" class="fa-solid fa-house">
@@ -812,6 +830,7 @@
   <script src="ui-scroll.js"></script>
    <script src="account-experience.js"></script>
    <script src="record-experience.js"></script>
+   <script src="statistics-charts.js"></script>
    <script src="statistics.js"></script>
    <script src="assistant.js"></script>
    <script src="category-manager.js"></script>

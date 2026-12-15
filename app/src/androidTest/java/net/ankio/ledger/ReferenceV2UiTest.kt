@@ -53,6 +53,7 @@ class ReferenceV2UiTest {
     @Test fun statisticsUsesActualSelectedMonthRecordsForTotalsCountAndBothFilters() {
         val prefix = "V2-${UUID.randomUUID()}"
         // 统计日期选择器限制为不晚于今天，因此用固定历史月份验证真实选择流程。
+        val expectedRange = "2017-07-01 至 2017-07-31"
         val time = LocalDateTime.of(2017, 7, 15, 12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val created = listOf(
             seed(prefix + " 支出一", "餐饮", 1234, Direction.EXPENSE, time),
@@ -60,41 +61,71 @@ class ReferenceV2UiTest {
             seed(prefix + " 收入", "其他收入", 4567, Direction.INCOME, time + 120_000),
         )
         try {
+            assertEquals("其他收益", created.last().bill.category)
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val web = WebUiProbe(scenario)
                 web.ready()
-                web.run("""
-                    document.querySelector('#ledger [aria-label=统计]').click();
-                    document.querySelector('#stats-period [data-period=month]').click();
-                    document.querySelector('#stats-range').click();
-                    document.querySelector('#stats-pick-date').value='2017-07-15';
-                    document.querySelector('#stats-pick-apply').click();
-                """.trimIndent())
-                web.await("document.querySelector('#stats').classList.contains('mobile-active') && document.querySelector('#stats-month').textContent==='2017年7月'")
-                web.run("document.querySelector('#stats-type [data-type=expense]').click()")
-                // 环图随屏宽缩放，检查内孔与圆环的比例，而不是固定像素大小。
+                web.openStatistics()
+                web.pickStatisticsPeriod("month", "2017-07-15", expectedRange = expectedRange)
+                web.awaitStatistics("overview", "#analysis-total", "¥ 14.84")
+                web.showStatisticsTab("structure")
+                web.awaitStatistics("structure", "#stats-total", "¥ 14.84")
+                web.awaitStatistics("structure", "#stats-count", "共 2 笔")
+                // 环图随屏宽缩放，检查圆环、中心容器及内孔比例。
                 web.await("(()=>{const donut=document.querySelector('#donut').getBoundingClientRect(),center=document.querySelector('.donut-center').getBoundingClientRect(),hole=getComputedStyle(document.querySelector('#donut'),':before');return donut.width>0 && Math.abs(donut.width-donut.height)<1 && Math.abs(center.width-donut.width)<1 && Math.abs(center.height-donut.height)<1 && Math.abs(parseFloat(hole.width)-donut.width*.625)<1 && Math.abs(parseFloat(hole.height)-donut.height*.625)<1})()")
-                val current = app.store.all().filter { it.state.name == "POSTED" && it.bill.occurredAt.let { at -> java.time.Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).let { d -> d.year==2017 && d.monthValue==7 } } }
-                for ((type, direction) in listOf("expense" to Direction.EXPENSE, "income" to Direction.INCOME)) {
-                    val list = current.filter { it.bill.direction == direction }
-                    val total = list.sumOf { it.bill.amountCents ?: 0 }
-                    web.run("document.querySelector('#stats-type [data-type=\"$type\"]').click()")
-                    web.await("document.querySelector('#stats-total').textContent.includes(${quote(money(total))}) && document.querySelector('#stats-count').textContent===${quote("共 ${list.size} 笔")}")
-                    for ((category, group) in list.groupBy { it.bill.category }) {
-                        val cents = group.sumOf { it.bill.amountCents ?: 0 }
-                        web.await("Array.from(document.querySelectorAll('#ranking .ranking-row')).some(row=>row.dataset.rankingCategory===${quote(category)}&&Math.round(Number(row.querySelector('.category-amount').textContent.replace(/[^0-9.]/g,''))*100)===$cents)")
-                    }
-                }
+                web.awaitStatistics("structure", "#ranking [data-ranking-category=餐饮] .category-amount", "¥ 12.34")
+                web.awaitStatistics("structure", "#ranking [data-ranking-category=交通] .category-amount", "¥ 2.5")
+
+                web.showStatisticsTab("overview")
+                web.chooseStatisticsMetric("income")
+                web.awaitStatistics("overview", "#analysis-total", "¥ 45.67")
+                web.showStatisticsTab("structure")
+                web.awaitStatistics("structure", "#stats-total", "¥ 45.67")
+                web.awaitStatistics("structure", "#stats-count", "共 1 笔")
+                val incomeRank = "#ranking [data-ranking-category=其他收益]"
+                web.awaitStatistics("structure", "$incomeRank .category-name", "其他收益")
+                web.awaitStatistics("structure", "$incomeRank .category-amount", "¥ 45.67")
+
                 scenario.recreate()
-                web.ready()
-                web.run("""
-                    document.querySelector('#ledger [aria-label=统计]').click();
-                    document.querySelector('#stats-period [data-period=month]').click();
-                    document.querySelector('#stats-range').click();
-                    document.querySelector('#stats-pick-date').value='2017-07-15';
-                    document.querySelector('#stats-pick-apply').click();
-                """.trimIndent())
-                web.await("document.querySelector('#stats').classList.contains('mobile-active') && document.querySelector('#stats-month').textContent==='2017年7月'")
+                try {
+                    web.ready()
+                    // 原生恢复会直接打开统计，新的 WebView 默认显示概览分栏。
+                    web.awaitStatistics("overview", "#analysis-total", "¥ 45.67")
+                    web.await("""
+                        document.querySelector('#stats-month').textContent==='2017年7月' &&
+                        document.querySelector('#stats-range').title===${quote(expectedRange)} &&
+                        document.querySelector('#stats-type [data-type=income].active[aria-pressed=true]') &&
+                        document.querySelector('#stats-reimbursement [data-reimbursement=""][aria-pressed=true]')
+                    """.trimIndent())
+                } catch (failure: IllegalStateException) {
+                    val diagnostics = runCatching {
+                        web.value("""
+                            (() => {
+                                const entry = document.querySelector('#ledger [aria-label=统计]');
+                                const status = document.querySelector('#stats-page-status');
+                                const total = document.querySelector('#analysis-total');
+                                return {
+                                    readyState: document.readyState,
+                                    ledgerUIReady: !!window.LedgerUI,
+                                    rangeBridgeReady: typeof window.LedgerNative?.statisticsRange==='function',
+                                    screen: document.querySelector('.screen.mobile-active')?.id,
+                                    ledgerEntryVisible: !!entry?.getClientRects().length && getComputedStyle(entry).visibility==='visible',
+                                    ledgerEntryEnabled: !!entry && !entry.disabled,
+                                    tab: document.querySelector('#stats [data-stats-tab][aria-pressed=true]')?.dataset.statsTab,
+                                    statusVisible: status ? !status.hidden : null,
+                                    retryOffered: !!document.querySelector('#stats-retry'),
+                                    totalVisible: !!total?.getClientRects().length && getComputedStyle(total).visibility==='visible',
+                                    expectedTotal: total?.textContent.trim()==='¥ 45.67',
+                                    expectedMonth: document.querySelector('#stats-month')?.textContent==='2017年7月',
+                                    expectedRange: document.querySelector('#stats-range')?.title===${quote(expectedRange)},
+                                    incomeSelected: !!document.querySelector('#stats-type [data-type=income].active[aria-pressed=true]'),
+                                    allReimbursementsSelected: !!document.querySelector('#stats-reimbursement [data-reimbursement=""][aria-pressed=true]')
+                                };
+                            })()
+                        """.trimIndent(), timeoutMs = 1_500)
+                    }.getOrDefault("无法读取当前 WebView 的界面状态")
+                    throw AssertionError("Activity 重建后统计恢复失败，界面状态 $diagnostics", failure)
+                }
             }
         } finally { created.forEach { app.store.delete(it.id) }; app.changed() }
     }
@@ -222,5 +253,4 @@ class ReferenceV2UiTest {
         app.changed()
     }
     private fun quote(value: String) = JSONObject.quote(value)
-    private fun money(cents: Long) = String.format(java.util.Locale.US, "%,.2f", cents / 100.0)
 }

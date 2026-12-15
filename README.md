@@ -10,7 +10,7 @@
 
 <p align="center">Android 11+ · 离线 OCR · 本地账本 · GPL-3.0-only</p>
 
-<p align="center"><a href="https://github.com/Xeubad/huayoupu-ledger/releases/tag/v2.0.0">拾账 2.0.0（发行准备中）</a> · <a href="https://github.com/AldenHe/huayoupu-ledger/releases/latest">旧版花有谱上游</a> · <a href="https://github.com/Xeubad/huayoupu-ledger/actions/workflows/android.yml">构建与测试</a></p>
+<p align="center"><a href="https://github.com/Xeubad/huayoupu-ledger/releases/tag/v2.1.0">下载拾账 2.1.0</a> · <a href="https://github.com/AldenHe/huayoupu-ledger/releases/latest">旧版花有谱上游</a> · <a href="https://github.com/Xeubad/huayoupu-ledger/actions/workflows/android.yml">构建与测试</a></p>
 
 ## 能做什么
 
@@ -41,9 +41,11 @@
 
 ## 版本与安装
 
-拾账使用独立应用包名 `asia.xeu.shizhang`，与旧版花有谱并存安装；不会覆盖旧应用或复用其应用内更新通道。首个 `v2.0.0` 安装包与说明将固定发布在[拾账 2.0.0 发行页](https://github.com/Xeubad/huayoupu-ledger/releases/tag/v2.0.0)。**发行页尚未发布时，不要从 CI 临时包安装或卸载旧应用。**
+拾账使用独立应用包名 `asia.xeu.shizhang`，与旧版花有谱并存安装；不会覆盖旧应用或复用其应用内更新通道。请从[拾账 2.1.0 固定发行页](https://github.com/Xeubad/huayoupu-ledger/releases/tag/v2.1.0)下载正式签名的 ARM64 APK，并核对发行页提供的 SHA-256。请勿安装 CI 临时包。
 
-安装拾账前，请在旧版导出并妥善保留原始完整 ZIP 备份及旧应用。当前拾账迁移入口仅支持预览，尚未开放写入；不要卸载旧版、不要把 ZIP 当作已成功恢复。待后续迁移写入门禁通过并另行说明后，再按步骤迁移。拾账 2.0.0 不依赖旧版内置更新器。
+从拾账 2.0.0 升级时，请手动下载同包名、同签名的 2.1.0 APK，用系统文件管理器打开并确认覆盖安装。独立稳定渠道部署后，可在「我的 → 账户与偏好 → 版本与更新」检查后续版本。
+
+从旧版花有谱换用拾账前，请导出并妥善保留原始完整 ZIP 备份及旧应用。当前拾账的旧账迁移入口仅支持预检和预览，账本写入尚未开放。请保留旧应用，预览后仍需保管 ZIP。
 
 ## 界面预览
 

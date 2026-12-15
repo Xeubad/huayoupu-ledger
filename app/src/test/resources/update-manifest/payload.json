@@ -1,0 +1,10 @@
+{
+  "channel": "shizhang-stable", "schemaVersion": 1,
+  "packageName": "asia.xeu.shizhang", "sequence": 11,
+  "versionCode": 20900000, "versionName": "2.9.0", "tag": "v2.9.0",
+  "assetUrl": "https://github.com/ExampleOrg/synthetic-ledger/releases/download/v2.9.0/synthetic.apk",
+  "assetPath": "/github-production-release-asset-2e65be/12345678/429bbafe-a72f-4dc4-821c-f1b4c77c69a5",
+  "releaseNotes": "合成发布说明\n修复示例问题。",
+  "sizeBytes": 1024, "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "expiresAt": "2030-01-02T00:00:00Z"
+}

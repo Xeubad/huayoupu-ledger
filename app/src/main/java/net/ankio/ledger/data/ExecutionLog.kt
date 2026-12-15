@@ -21,7 +21,13 @@ class ExecutionLog(context:Context,name:String="execution-log.db",private val no
         writableDatabase.beginTransaction()
         try {
             writableDatabase.delete("events",null,null)
-            writableDatabase.insertWithOnConflict("session",null,ContentValues().apply { put("id",1);put("started",now());put("until_ms",now()+DURATION) },SQLiteDatabase.CONFLICT_REPLACE)
+            val started = now()
+            val session = ContentValues().apply {
+                put("id", 1)
+                put("started", started)
+                put("until_ms", started + DURATION)
+            }
+            writableDatabase.insertWithOnConflict("session",null,session,SQLiteDatabase.CONFLICT_REPLACE)
             writableDatabase.setTransactionSuccessful()
         } finally { writableDatabase.endTransaction() }
         event("system","debug","started")

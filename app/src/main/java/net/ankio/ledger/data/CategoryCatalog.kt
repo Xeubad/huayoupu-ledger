@@ -125,6 +125,10 @@ object CategoryCatalog {
 
     internal fun directMatchArgs(path: String): List<String> = List(4) { path }
 
+    /** 聚合里带斜杠的遗留路径归到其父项，除非该路径本身是独立的内置一级。 */
+    internal fun statisticsGroupMatchesSql(): String =
+        "(${directMatchesSql()} AND (r.category<>? OR instr(r.category,'/')=0 OR ($slashRootsSql)))"
+
     /** 旧库一次性迁移的目标值；null 表示不属于旧内置分类。 */
     fun migrationTarget(direction: Direction?, category: String): String? = when (direction) {
         Direction.EXPENSE -> expenseMigration[category]

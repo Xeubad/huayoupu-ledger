@@ -1,5 +1,6 @@
 package net.ankio.ledger.data
 
+import android.database.sqlite.SQLiteDatabase
 import net.ankio.ledger.core.Direction
 import org.json.JSONArray
 import org.json.JSONObject
@@ -87,6 +88,12 @@ class LedgerReadView(private val store:LedgerStore) {
     fun statisticsRecords(from: String, through: String, direction: String, category: String?, beforeAt: Long?, beforeId: Long?, reimbursement: String): JSONObject =
         readRecords(statisticsWindow(from, through), "", 0, 200, direction, category, beforeAt, beforeId, "", reimbursement, true)
 
+    internal fun statisticsDimensionRecords(query: StatisticsReadQuery): JSONObject =
+        statisticsSnapshot { db ->
+            readRecords(statisticsWindow(query.from, query.through), "", 0, 200, query.direction, null,
+                query.cursor?.occurredAt, query.cursor?.id, "", query.reimbursement, true, query.drill, db)
+        }
+
     private fun statisticsWindow(from: String, through: String): Window {
         val first = LocalDate.parse(from)
         val last = LocalDate.parse(through)
@@ -96,10 +103,11 @@ class LedgerReadView(private val store:LedgerStore) {
         return Window(first.atStartOfDay(zone).toInstant().toEpochMilli(), last.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(), 0)
     }
 
-    private fun readRecords(w: Window, search:String, offset:Int, limit:Int, direction:String, category:String?, beforeAt:Long?, beforeId:Long?, tag:String, reimbursement:String, statistical:Boolean):JSONObject {
+    private fun readRecords(w: Window, search:String, offset:Int, limit:Int, direction:String, category:String?, beforeAt:Long?, beforeId:Long?, tag:String, reimbursement:String, statistical:Boolean,
+        drill: StatisticsReadQuery.Drill? = null, db: SQLiteDatabase = store.readableDatabase):JSONObject {
         require(search.length<=200 && offset in 0..1_000_000 && limit in 1..200)
         require((beforeAt==null)==(beforeId==null))
-        if(beforeAt!=null)require(beforeAt>0 && beforeId!!>0 && offset==0)
+        if(beforeAt!=null)require(beforeId!!>0 && offset==0 && (statistical || beforeAt>0))
         require(direction.isEmpty()||direction in Direction.entries.map { it.name })
         if(tag.isNotEmpty())BillTags.validate(listOf(tag))
         val where=StringBuilder("NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=r.id)")
@@ -125,19 +133,40 @@ class LedgerReadView(private val store:LedgerStore) {
             args+=CategoryCatalog.directMatchArgs(category)
         }
 
+        var dimensionJoin = ""
+        if (drill != null) {
+            when (drill.type) {
+                "categoryTree" -> {
+                    where.append(" AND ${CategoryCatalog.statisticsGroupMatchesSql()}")
+                    args += CategoryCatalog.directMatchArgs(drill.key)
+                    args += drill.key
+                }
+                "categoryExact" -> {
+                    where.append(" AND r.category=?")
+                    args += drill.key
+                }
+                else -> {
+                    val dimension = StatisticsDimensions.all(ReimbursementStore.statisticalAmountSql()).first { it.type == drill.type }
+                    dimensionJoin = dimension.join
+                    where.append(" AND (${dimension.keySql})=?")
+                    args += drill.key
+                }
+            }
+        }
+
         if(beforeAt!=null) {
             where.append(" AND (r.occurred_at<? OR (r.occurred_at=? AND r.id<?))")
             args+=beforeAt.toString();args+=beforeAt.toString();args+=beforeId.toString()
         }
         val rows=JSONArray()
-        store.readableDatabase.rawQuery("""SELECT r.id,r.uid,r.merchant,r.category,r.note,r.amount,r.direction,r.occurred_at,r.state,r.source,
+        db.rawQuery("""SELECT r.id,r.uid,r.merchant,r.category,r.note,r.amount,r.direction,r.occurred_at,r.state,r.source,
             r.reason,r.duplicate_id,r.refund_provider,r.refund_original,r.refund_amount,r.refund_mode,r.refund_id,
             i.merchant_key,length(a.image), (SELECT MAX(sequence) FROM capture_history h WHERE h.record_id=r.id),r.transaction_id,
             CASE WHEN lower(r.origin) LIKE '%com.tencent.mm%' OR r.origin IN ('微信','微信支付') THEN 'wechat'
                 WHEN lower(r.origin) LIKE '%com.eg.android.alipaygphone%' OR r.origin='支付宝' THEN 'alipay'
                 WHEN r.source IN ('IMAGE','OCR') AND instr(r.raw_text,'微信')>0 AND instr(r.raw_text,'支付宝')=0 THEN 'wechat'
                 WHEN r.source IN ('IMAGE','OCR') AND instr(r.raw_text,'支付宝')>0 AND instr(r.raw_text,'微信')=0 THEN 'alipay' END,r.tags,r.requires_reimbursement,${ReimbursementStore.repaymentAmountSql()}
-            FROM records r LEFT JOIN merchant_icons i ON i.record_id=r.id LEFT JOIN merchant_icon_assets a ON a.merchant_key=i.merchant_key
+            FROM records r LEFT JOIN merchant_icons i ON i.record_id=r.id LEFT JOIN merchant_icon_assets a ON a.merchant_key=i.merchant_key$dimensionJoin
             WHERE $where ORDER BY r.occurred_at DESC,r.id DESC LIMIT ${limit+1} OFFSET $offset""",args.toTypedArray()).use { c ->
             while(c.moveToNext())rows.put(JSONObject().apply {
                 put("id",c.getLong(0));put("uid",c.getString(1));put("merchant",c.getString(2));put("category",c.getString(3));put("note",c.getString(4))
@@ -163,7 +192,20 @@ class LedgerReadView(private val store:LedgerStore) {
     private fun statisticalPredicate(amount: String) =
         "r.state='POSTED' AND (r.direction='EXPENSE' OR (r.direction='INCOME' AND $amount>0))"
 
-    fun statistics(from: String, through: String, monthly: Boolean, reimbursement: String): JSONObject {
+    private fun <T> statisticsSnapshot(read: (SQLiteDatabase) -> T): T = synchronized(store) {
+        val db = store.readableDatabase
+        db.beginTransactionNonExclusive()
+        try {
+            read(db).also { db.setTransactionSuccessful() }
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun statistics(from: String, through: String, monthly: Boolean, reimbursement: String): JSONObject =
+        statisticsSnapshot { db -> statistics(db, from, through, monthly, reimbursement) }
+
+    private fun statistics(db: SQLiteDatabase, from: String, through: String, monthly: Boolean, reimbursement: String): JSONObject {
         val window = statisticsWindow(from, through)
         val amount = ReimbursementStore.statisticalAmountSql()
         val where = "${statisticalPredicate(amount)} AND r.occurred_at>=? AND r.occurred_at<? " +
@@ -174,7 +216,7 @@ class LedgerReadView(private val store:LedgerStore) {
         // direction to 一级 -> [金额, 笔数]；一级排行由完整分类聚合而来，保持同一统计口径。
         val parentTotals = LinkedHashMap<Pair<String, String>, LongArray>()
 
-        store.readableDatabase.rawQuery(
+        db.rawQuery(
             "SELECT r.direction,r.category,SUM($amount),COUNT(*) FROM records r WHERE $where GROUP BY 1,2 ORDER BY 3 DESC,2", args,
         ).use { cursor ->
             while (cursor.moveToNext()) {
@@ -198,21 +240,32 @@ class LedgerReadView(private val store:LedgerStore) {
                 .put("amount", agg[0]).put("count", agg[1].toInt()))
         }
 
-        val format = if (monthly) "%Y-%m" else "%Y-%m-%d"
-        val buckets = JSONArray()
-        store.readableDatabase.rawQuery(
-            "SELECT strftime('$format',r.occurred_at/1000,'unixepoch','localtime'),r.direction,SUM($amount),COUNT(*) " +
-                "FROM records r WHERE $where GROUP BY 1,2 ORDER BY 1", args,
+        val dailyBuckets = JSONArray()
+        val months = sortedMapOf<Pair<String, String>, LongArray>(compareBy({ it.first }, { it.second }))
+        db.rawQuery(
+            "SELECT ${StatisticsDimensions.DAY_SQL},r.direction,SUM($amount),COUNT(*) " +
+                "FROM records r WHERE $where GROUP BY 1,2 ORDER BY 1,2", args,
         ).use { cursor ->
             while (cursor.moveToNext()) {
-                buckets.put(JSONObject().put("key", cursor.getString(0)).put("direction", cursor.getString(1))
-                    .put("amount", cursor.getLong(2)).put("count", cursor.getInt(3)))
+                val day = cursor.getString(0)
+                val direction = cursor.getString(1)
+                val value = cursor.getLong(2)
+                val count = cursor.getLong(3)
+                dailyBuckets.put(statisticsBucket(day, direction, value, count))
+                if (monthly) {
+                    val aggregate = months.getOrPut(day.take(7) to direction) { LongArray(2) }
+                    aggregate[0] += value
+                    aggregate[1] += count
+                }
             }
+        }
+        val buckets = if (!monthly) dailyBuckets else JSONArray().apply {
+            months.forEach { (key, value) -> put(statisticsBucket(key.first, key.second, value[0], value[1])) }
         }
         // 单笔排行按净额倒序，与统计口径一致（含退款抵扣与报销到账）；两个方向各取 6 笔。
         val top = JSONArray()
         for (direction in listOf("EXPENSE", "INCOME")) {
-            store.readableDatabase.rawQuery(
+            db.rawQuery(
                 "SELECT r.id,r.merchant,r.category,r.note,$amount,r.occurred_at FROM records r " +
                     "WHERE $where AND r.direction=? ORDER BY 5 DESC,r.occurred_at DESC,r.id DESC LIMIT 6",
                 args + direction,
@@ -227,9 +280,29 @@ class LedgerReadView(private val store:LedgerStore) {
                 }
             }
         }
-        return JSONObject().put("totals", totals).put("categories", categories).put("subcategories", subcategories).put("buckets", buckets).put("top", top)
-
+        val result = JSONObject().put("totals", totals).put("categories", categories).put("subcategories", subcategories)
+            .put("buckets", buckets).put("dailyBuckets", dailyBuckets).put("top", top)
+        for (dimension in StatisticsDimensions.all(amount)) {
+            val groups = JSONArray()
+            db.rawQuery(
+                "SELECT r.direction,${dimension.keySql},MIN(${dimension.labelSql}),SUM($amount),COUNT(*) " +
+                    "FROM records r${dimension.join} WHERE $where GROUP BY 1,2 ORDER BY 4 DESC,1,2", args,
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val key = cursor.getString(1)
+                    groups.put(statisticsBucket(key, cursor.getString(0), cursor.getLong(3), cursor.getLong(4))
+                        .put("label", cursor.getString(2))
+                        .put("drill", JSONObject().put("type", dimension.type).put("key", key)))
+                }
+            }
+            result.put(dimension.field, groups)
+        }
+        return result
     }
+
+    private fun statisticsBucket(key: String, direction: String, amount: Long, count: Long) =
+        JSONObject().put("key", key).put("direction", direction).put("amount", amount).put("count", count)
+
 
     fun summary(month:String,reimbursement:String=""):JSONObject {
         val w=window(month);val result=JSONObject().put("month",month)

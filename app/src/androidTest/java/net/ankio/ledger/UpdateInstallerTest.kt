@@ -1,13 +1,22 @@
 package net.ankio.ledger
 
+import android.content.ComponentName
 import android.content.Intent
-import android.net.Uri
+import android.content.pm.PackageManager
 import androidx.core.content.FileProvider
+import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import net.ankio.ledger.ui.MainActivity
+import net.ankio.ledger.ui.updateInstallerIntent
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -30,10 +39,52 @@ class UpdateInstallerTest {
             assertNotNull(stream)
             assertTrue((stream!!.read()) >= 0)
         }
-        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        val resolved = context.packageManager.resolveActivity(intent, 0)
-        assertNotNull("系统里应有能处理 apk 的应用（PackageInstaller）", resolved)
-        apk.delete()
+        val installer = ComponentName("test.installer", "test.installer.Confirm")
+        for (action in listOf(Intent.ACTION_VIEW, Intent.ACTION_INSTALL_PACKAGE)) {
+            val intent = updateInstallerIntent(action, uri, installer)
+            assertEquals(action, intent.action)
+            assertEquals(installer, intent.component)
+            assertEquals(uri, intent.data)
+            assertEquals("application/vnd.android.package-archive", intent.type)
+            assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, intent.flags)
+        }
+        val authority = "${context.packageName}.updates"
+        val provider = checkNotNull(context.packageManager.resolveContentProvider(authority, 0))
+        assertFalse(provider.exported)
+        assertTrue(provider.grantUriPermissions)
+        assertThrows(IllegalArgumentException::class.java) {
+            FileProvider.getUriForFile(context, authority, File(context.cacheDir, "private.apk"))
+        }
+    }
+
+    @Test fun sandboxCannotConnectOrRequestInstallation() {
+        val permissions = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
+            .requestedPermissions.orEmpty().toSet()
+        assertEquals(BuildConfig.ONLINE_UPDATE, "android.permission.REQUEST_INSTALL_PACKAGES" in permissions)
+        if (context.packageName.endsWith(".deviceqa")) {
+            assertFalse(BuildConfig.ONLINE_UPDATE)
+            assertFalse("android.permission.INTERNET" in permissions)
+            assertFalse("android.permission.ACCESS_NETWORK_STATE" in permissions)
+        }
+    }
+
+    @Test fun sandboxNativeUpdateEntryShowsDisabledStateWithoutOnlineControls() {
+        assumeTrue(context.packageName.endsWith(".deviceqa"))
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            WebUiProbe(scenario).ready()
+            scenario.onActivity { activity ->
+                assertFalse(activity.forkUpdateOnline())
+                activity.setForkUpdateAuto(true)
+                assertFalse(activity.forkUpdateAutoEnabled())
+                activity.updateEntry()
+            }
+            instrumentation.waitForIdleSync()
+            val sheet = checkNotNull(instrumentation.uiAutomation.rootInActiveWindow)
+            assertTrue(sheet.findAccessibilityNodeInfosByText("设备测试版已禁用在线更新").isNotEmpty())
+            for (label in listOf("检查更新", "自动检查更新", "更新线路")) {
+                assertTrue("测试版不应提供 $label", sheet.findAccessibilityNodeInfosByText(label).isEmpty())
+            }
+        }
     }
 }

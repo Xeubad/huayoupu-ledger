@@ -1,5 +1,78 @@
 # 更新机制
 
+## 拾账稳定渠道（`asia.xeu.shizhang`）
+
+从拾账 v2.0.0 首次升级时，从 v2.1.0 固定发行页手动下载安装。用系统文件管理器打开同包名、同 APK 签名的新版，并按系统提示确认覆盖安装。旧花有谱使用 `net.ankio.ledger`，两个应用可并存。后续拾账在线更新使用独立清单和明确版本的 APK 资产。
+
+| 用途 | 地址 |
+| --- | --- |
+| 拾账稳定清单 | `https://github.com/Xeubad/huayoupu-ledger/raw/shizhang-stable/update.json` |
+| 拾账正式 APK | `https://github.com/Xeubad/huayoupu-ledger/releases/download/<tag>/<asset>` |
+| 旧花有谱清单 | `https://github.com/Xeubad/huayoupu-ledger/releases/latest/download/update.json` |
+
+拾账清单用独立 P-256 密钥对原始 UTF-8 载荷做 `SHA256withECDSA` 签名。信封的 `payload` 和 DER 格式的 `signature` 都用标准 Base64 编码。内置公钥是 `app/src/main/res/raw/shizhang_update_public.der`，格式为 X.509 SPKI DER。清单验证和 Android 安装签名是两项独立检查。
+
+### 离线预检与本机签发
+
+由 fork 的发布负责人在保管清单密钥的本机登录会话签发。先核对候选提交、正式 ARM64 产物的来源和构建验收记录，再从已核实的发布记录取得 APK SHA-256、版本名和版本码。APK 文件名须与固定版本 Release 的资产名一致。
+
+拾账正式 APK 证书固定为 `039a20c3a707ee08811adabdf3ff989b25b681b1b0e54acee49b7f65f9788be1`。其来源是 fork 正式发布页 `v2.0.0` 的 ARM64 APK。先核对整包 SHA-256 `6deb0a058cb5be50715f467ef0e4a00cbada3b0e89c6961e7062c0b761e24228`，再用 Build Tools 35.0.0 的 `apksigner verify --verbose --print-certs` 验证并取得唯一签名证书。后续 `sign` 和 `dry-run` 都先对账 APK 哈希，再校验 APK 签名、唯一固定证书、包名和版本，拒绝调试与仅测试的 APK。证书轮换需要单独审查客户端升级链路和签发器中的信任配置。
+
+生产入口使用 `/usr/bin/python3 -IB` 和发布机可信安装中的固定工具路径。Android Build Tools 路径是 `/opt/homebrew/share/android-commandlinetools/build-tools/35.0.0`，Java 路径是 `/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/java`，OpenSSL 路径是 `/opt/homebrew/opt/openssl@3/bin/openssl`。生产入口的 APK 证书、工具及仓库渠道均由代码固定。更换发布机时需审查代码中的工具路径。
+
+首次发布前，确认 `shizhang-stable` 从未发布过清单，并记录分配的首个发布序号。后续每次用 `--previous "$SHIZHANG_PREVIOUS"` 替换 `--first-release`，并将 `SHIZHANG_SEQUENCE` 设为大于发布记录最高值的整数。`SHIZHANG_PREVIOUS` 应指向已核对为渠道当前头的本地清单。曾暂停渠道时使用最后公开清单的本地留档。基准清单允许过期，签名和载荷仍须验证通过。`SHIZHANG_EXPIRES_AT` 使用晚于当前时间的 UTC 秒精度时间（`YYYY-MM-DDTHH:mm:ssZ`）。
+
+在仓库根目录先做离线预检。`SHIZHANG_RELEASE_NOTES` 指向 UTF-8 纯文本文件。其内容作为必填根字段 `releaseNotes` 签入清单，客户端按原文展示。说明须含非空白字符，最多 2000 个 UTF-16 代码单元，允许换行、回车和制表符，拒绝其余 C0/C1 控制字符及 DEL。`dry-run` 离线检查本地 APK、发布说明、序号和基准，输出已检查的字段与正式证书指纹。`assetPath` 由 `sign` 查询，因此离线预检无完整待签载荷。
+
+```bash
+/usr/bin/python3 -IB scripts/shizhang-update-manifest.py dry-run \
+  --apk "$SHIZHANG_APK" --apk-sha256 "$SHIZHANG_APK_SHA256" \
+  --version-name "$SHIZHANG_VERSION_NAME" --version-code "$SHIZHANG_VERSION_CODE" \
+  --sequence "$SHIZHANG_SEQUENCE" --expires-at "$SHIZHANG_EXPIRES_AT" \
+  --release-notes-file "$SHIZHANG_RELEASE_NOTES" \
+  --first-release
+```
+
+先公开 `v<versionName>` 标签下已核验的同名 APK，并独立对账公开资产的字节。获准签发后，解锁本机登录钥匙串、预检密钥副本，再将同一组发布参数传给 `sign`。输出路径须尚不存在。`SHIZHANG_OPENSSL` 仅供备份检查和离线验签使用。
+
+`sign` 先复核本地 APK，再匿名 HTTPS 直连 `github.com` 请求同一仓库、同一固定标签和同名 APK，要求得到一个 `302` 和唯一的 `Location`。跳转须为 HTTPS，目标域限 `release-assets.githubusercontent.com` 或 `objects.githubusercontent.com`。签发器从跳转中提取原始绝对路径，按 `/github-production-release-asset[-<十六进制后缀>]/<数字仓库 ID>/<对象 ID>` 校验，并作为必填根字段 `assetPath` 签入载荷。完整跳转地址中的域名、查询参数和临时凭证不会进入清单及日志。签发器在收到响应标头后关闭连接，所有检查通过才调用清单密钥。应用直连下载时核对 CDN 跳转的原始路径是否与 `assetPath` 完全一致。
+
+```bash
+/usr/bin/python3 -IB scripts/shizhang_update_key.py check-backup \
+  --openssl "$SHIZHANG_OPENSSL"
+
+/usr/bin/python3 -IB scripts/shizhang-update-manifest.py sign \
+  --apk "$SHIZHANG_APK" --apk-sha256 "$SHIZHANG_APK_SHA256" \
+  --version-name "$SHIZHANG_VERSION_NAME" --version-code "$SHIZHANG_VERSION_CODE" \
+  --sequence "$SHIZHANG_SEQUENCE" --expires-at "$SHIZHANG_EXPIRES_AT" \
+  --release-notes-file "$SHIZHANG_RELEASE_NOTES" \
+  --first-release --output "$SHIZHANG_MANIFEST"
+
+/usr/bin/python3 -IB scripts/shizhang-update-manifest.py verify "$SHIZHANG_MANIFEST" \
+  --openssl "$SHIZHANG_OPENSSL"
+```
+
+后续发布的 `verify` 也传入 `--previous "$SHIZHANG_PREVIOUS"`。独立复核输出的标签、序号、版本、固定资产 URL、CDN 对象路径、大小、SHA-256 和发布说明，留档候选提交、正式证书指纹和已签信封。
+
+### 推进渠道与处理问题版本
+
+1. 获准发布后，将已核验的 APK 作为明确版本 `v<versionName>` 的同名资产公开。GitHub CLI 创建拾账 Release 时使用 `--latest=false`，将旧 `latest` 留给花有谱。已公开的版本标签和 APK 字节固定，修复使用新版本标签和资产。
+2. 从固定版本资产 URL 重新下载，独立核对实际字节数、SHA-256、包名、版本和 APK 签名，再生成并验签清单。校验通过后，由一名发布负责人更新 `shizhang-stable` 分支根目录的 `update.json`。推进前确认渠道头仍等于签发所用基准，避免两份候选并行覆盖。
+3. 从固定清单入口回读并离线验签，核对发布记录中的载荷 SHA-256 和序号，确认旧 `latest` 仍指向花有谱。真实网络和重定向验收应在获准发布时完成。
+4. 发现问题版本时可先暂停提供渠道清单，保留最后公开的清单及最高序号。同版本续期使用原标签、原 CDN 对象路径和原 APK 字节，提高序号并延长有效期。版本有问题时发布更高 `versionCode`、更高序号的新修复包。低版本或低序号会被客户端拒绝，同一序号只接受相同载荷。渠道暂停无法撤回已经安装的版本，已流通的有效清单也可能在到期前继续被缓存。
+
+### 密钥保管、恢复与轮换
+
+生产清单私钥以加密 PKCS#8 保存在 `~/Library/Application Support/ShiZhang Update Signing/`。目录权限为 `0700`，主文件 `manifest-key.encrypted.pem` 和同机副本 `manifest-key.backup.encrypted.pem` 均为 `0600`。随机口令保存在当前用户的本机文件型 `login.keychain-db`。签发工具通过匿名管道传入口令。公开发行材料只包含清单、公钥和已核验的产物，密钥材料留在本机。
+
+主文件损坏时，先保留原件，再以 `0600` 权限把加密副本恢复为主文件。恢复后运行 `check-backup`，确认两份加密文件可用原钥匙串口令解锁、导出同一内置公钥，且副本能完成隔离签名自验。同机副本只覆盖单份文件损坏。磁盘与本机钥匙串一同丢失时，需要用户另行保管的加密恢复副本和可用口令，才能恢复既有签名能力。
+
+发现清单密钥失陷时暂停渠道。更换内置公钥需要用原 APK 正式签名构建新版客户端，通过受信发布位置提供手动覆盖安装，并告知用户核对签名和哈希。已装客户端只认原内置公钥，不能通过仅更换服务端清单完成轮换。恢复前须复核留档的最高发布序号、版本码和候选 APK，安排旧公钥基准向新公钥的交接。当前工具用同一公钥验证基准和候选，因此交接需要单独审查签发流程，禁止用 `--first-release` 重置已有渠道。APK 正式签名证书的保管与轮换另行处理。
+
+合成验收样本位于 `app/src/test/resources/update-manifest/`，由 `scripts/generate-shizhang-update-samples.py` 生成，Python 和原生 JVM 测试共用。合成 APK 测试以 `SHIZHANG_TEST_BUILD_TOOLS`、`SHIZHANG_TEST_JAVA`、`SHIZHANG_TEST_ANDROID_JAR` 指定已有 SDK/JDK，并以 `SHIZHANG_TEST_OPENSSL` 指定已有 OpenSSL 3，再运行 `python3 -B -m unittest discover -s scripts/tests -v`。这些环境变量仅由测试读取，合成载荷使用测试仓库与测试密钥。
+
+## 旧花有谱更新机制（历史说明）
+
 花有谱有三种拿新版本的方式，按"要不要网络"排序：离线导入、联网检查、以及直接把 APK 下到手机。前两种都在应用内完成判断与校验，系统只负责最后一步安装。
 
 ## 为什么不是"打开浏览器看看有没有新版"

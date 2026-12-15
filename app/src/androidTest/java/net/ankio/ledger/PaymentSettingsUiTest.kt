@@ -3,6 +3,7 @@ package net.ankio.ledger
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import net.ankio.ledger.core.PaymentApps
 import net.ankio.ledger.ui.LedgerWebBridge
 import net.ankio.ledger.ui.MainActivity
@@ -16,7 +17,7 @@ import org.junit.runner.RunWith
 class PaymentSettingsUiTest {
     private val app get()=ApplicationProvider.getApplicationContext<LedgerApp>()
 
-    @Test fun settingsShowTwoIndependentAppsAndOnlyThreePreferenceRows() {
+    @Test fun settingsShowTwoIndependentAppsAndOrderedPreferenceEntries() {
         val selected=app.channels.selectedAutoPackages();val enabled=app.channels.automaticEnabled()
         try {
             app.channels.setAutomaticEnabled(false)
@@ -24,15 +25,35 @@ class PaymentSettingsUiTest {
                 val web=WebUiProbe(scenario);web.ready();web.run("go('settings')")
                 web.await("document.querySelectorAll('[data-payment-app]').length===2")
                 // 逐项锁定基线入口，避免遗漏入口时仅凭按钮总数通过。
-                assertEquals("bill-report-entry,category-management-entry,vision-ai-entry,merchant-profiles-entry,backup,privacy-banner", web.text("""
+                assertEquals("bill-report-entry,vision-ai-entry,merchant-profiles-entry,category-management-entry,backup,version-update-entry,privacy-banner", web.text("""
                     [...document.querySelectorAll('.account-preferences>button')]
                         .map(button => button.id || button.className).join(',')
                 """.trimIndent()))
-                assertEquals("true", web.value("!document.querySelector('#screenshot-storage') && !document.querySelector('#automatic-toggle')"))
+                assertEquals("true", web.value("!document.querySelector('#screenshot-storage, #automatic-toggle, #update-auto')"))
                 web.await("[...document.querySelectorAll('[data-payment-app]')].every(e=>e.getAttribute('aria-checked')==='false') && document.querySelectorAll('#settings .steps .step').length===3")
+                web.await("document.querySelector('#category-management-entry').getClientRects().length>0")
+                web.run("document.querySelector('#category-management-entry').click()")
+                web.await("document.querySelector('#sheet').open && document.querySelector('#category-manager h2')?.textContent==='分类管理'")
+                web.run("document.querySelector('#category-manager [data-kind=income]').click()")
+                web.await("document.querySelector('#category-manager [data-kind=income]').getAttribute('aria-pressed')==='true'")
+                web.run("closeSheet(false)")
                 web.run("document.querySelector('#backup').click()")
                 web.await("document.querySelector('#export-backup') && document.querySelector('#restore-backup')")
-                web.run("closeSheet()")
+                web.run("closeSheet(false)")
+                var updateEnabled = false
+                scenario.onActivity { updateEnabled = it.forkUpdateOnline() && !it.forkUpdateIsQa() }
+                web.await("document.querySelector('#version-update-entry').getClientRects().length>0")
+                assertEquals((!updateEnabled).toString(), web.value("document.querySelector('#version-update-entry').disabled"))
+                assertTrue(web.text("document.querySelector('#version-update-state').textContent").contains(BuildConfig.VERSION_NAME))
+                web.run("document.querySelector('#version-update-entry').click()")
+                val instrumentation = InstrumentationRegistry.getInstrumentation()
+                instrumentation.waitForIdleSync()
+                val activeWindow = checkNotNull(instrumentation.uiAutomation.rootInActiveWindow)
+                // 已有自动检查任务运行时，原生入口会打开检查进度面板。
+                val updatePanelVisible = listOf("版本与更新", "正在检查更新").any { title ->
+                    activeWindow.findAccessibilityNodeInfosByText(title).isNotEmpty()
+                }
+                assertEquals(updateEnabled, updatePanelVisible)
                 assertEquals(selected,app.channels.selectedAutoPackages());assertFalse(app.channels.automaticEnabled())
             }
         } finally { app.channels.setAutomaticEnabled(enabled);app.changed() }
@@ -43,15 +64,25 @@ class PaymentSettingsUiTest {
         val beforeAlipay=app.channels.defaultCategory(PaymentApps.ALIPAY)
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                val web=WebUiProbe(scenario);web.ready();web.run("go('settings')")
-                web.run("""
-                    document.querySelectorAll('[data-payment-default-category]').forEach((select,i)=>{
-                        select.value=['居住','购物'][i];select.dispatchEvent(new Event('change'));
-                    })
-                """.trimIndent())
-                assertEquals("居住",app.channels.defaultCategory(PaymentApps.WECHAT))
+                val web=WebUiProbe(scenario)
+                web.ready()
+                web.run("go('settings')")
+
+                fun selectCategory(packageName: String, category: String) {
+                    val selector = """document.querySelector('[data-payment-default-category="$packageName"]')"""
+                    web.await("""$selector?.getClientRects().length > 0 && $selector.querySelector('option[value="$category"]')""")
+                    web.run("""
+                        const select = $selector;
+                        select.value = '$category';
+                        select.dispatchEvent(new Event('change', {bubbles: true}));
+                    """.trimIndent())
+                }
+
+                selectCategory(PaymentApps.WECHAT,"住宿")
+                selectCategory(PaymentApps.ALIPAY,"购物")
+                assertEquals("住宿",app.channels.defaultCategory(PaymentApps.WECHAT))
                 assertEquals("购物",app.channels.defaultCategory(PaymentApps.ALIPAY))
-                web.run("const select=document.querySelector('[data-payment-default-category]');select.value='';select.dispatchEvent(new Event('change'))")
+                selectCategory(PaymentApps.WECHAT,"")
                 assertNull(app.channels.defaultCategory(PaymentApps.WECHAT))
                 assertEquals("购物",app.channels.defaultCategory(PaymentApps.ALIPAY))
             }
