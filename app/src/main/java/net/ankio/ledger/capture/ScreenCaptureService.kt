@@ -363,9 +363,8 @@ open class ScreenCaptureService:AccessibilityService() {
         connectionRestore?.cancel();connectionRestore=null
         captureServiceStopped();knownWindows.clear()
         ledger.captureHealth.suspendForMissingPermission()
+        // 由仍持有连接的运行时停止保活，避免旧连接的 onDestroy 误停新连接。
         CaptureRuntime.detach(this)
-        // 无障碍已解绑，保活服务失去意义，立即撤掉常驻通知。
-        CaptureKeepAliveService.stop(this)
         if(current===this)current=null
         ledger.changed()
     }

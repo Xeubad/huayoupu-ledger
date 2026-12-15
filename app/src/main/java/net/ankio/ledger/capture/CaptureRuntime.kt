@@ -135,7 +135,7 @@ class CaptureRuntime private constructor(private val service:ScreenCaptureServic
     }
     private fun stop() {
         val wasRunning=running
-        running=false;stopSensor();CaptureKeepAliveService.stop(service)
+        running=false;stopSensor();CaptureKeepAliveService.stop()
         if(wasRunning) { service.captureServiceStopped();service.ledger.changed() }
     }
     override fun onAccuracyChanged(sensor:Sensor?,accuracy:Int)=Unit
