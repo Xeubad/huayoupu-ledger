@@ -130,6 +130,16 @@ class StatisticsPeriodUiTest {
                 assertEquals("¥ 80", ui.text("document.querySelector('#analysis-total').textContent"))
                 assertEquals("较上月增加 100%", ui.text("document.querySelector('#stats-change').textContent"))
                 assertEquals("共 1 笔", ui.text("document.querySelector('#stats-count').textContent"))
+                ui.run("document.querySelector('#stats-analyze').click()")
+                assertEquals(app.revision.value.toString(), ui.text("AssistantScreen.statisticsContext().revision"))
+                assertEquals("8000", ui.value("AssistantScreen.statisticsContext().range.amountCents"))
+                assertEquals("4000", ui.value("AssistantScreen.statisticsContext().comparison.previous.amountCents"))
+                for ((source, id) in listOf("range" to required, "previous" to priorRequired)) {
+                    ui.run("document.querySelector('[data-statistics-source=$source]').click()")
+                    ui.await("document.querySelector('#sheet').open")
+                    assertEquals(id.toString(), ui.text("Array.from(document.querySelectorAll('#sheet [data-category-record]'), e=>e.dataset.categoryRecord).join(',')"))
+                    ui.run("closeSheet(false)")
+                }
                 ui.run("document.querySelector('#ranking [data-ranking-category=餐饮]').click()")
                 ui.await("document.querySelector('#sheet').open")
                 assertEquals(required.toString(), ui.text("Array.from(document.querySelectorAll('#sheet [data-category-record]'), e=>e.dataset.categoryRecord).join(',')"))
@@ -435,6 +445,7 @@ class StatisticsPeriodUiTest {
                     document.querySelector('#stats-type [data-type=expense]').click();
                 """.trimIndent())
                 assertEquals("¥ 13", ui.text("document.querySelector('#analysis-total').textContent.trim()"))
+                assertEquals("2007-12-31–2008-01-06", ui.text("document.querySelector('#stats-month').textContent"))
                 ui.run("document.querySelector('#stats-trend [data-trend-type=expense]').click(); document.querySelector('#stats-trend [data-bucket=\"2008-01-06\"]').click()")
                 ui.await("document.querySelector('#sheet').open")
                 assertEquals(last.toString(), ui.text("Array.from(document.querySelectorAll('#sheet [data-category-record]'), e=>e.dataset.categoryRecord).join(',')"))

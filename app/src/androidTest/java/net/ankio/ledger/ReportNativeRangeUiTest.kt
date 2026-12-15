@@ -7,7 +7,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import net.ankio.ledger.ui.MainActivity
 import org.junit.Assert.*
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -38,7 +37,7 @@ class ReportNativeRangeUiTest {
     }
     private fun back(){instrument.uiAutomation.executeShellCommand("input keyevent 4").use {descriptor->ParcelFileDescriptor.AutoCloseInputStream(descriptor).use {it.readBytes()}};SystemClock.sleep(400)}
     @Test fun bothEndpointsOpenChineseNativeDateOnlyAndCrossingDatesStayLinked() {
-        assumeTrue(instrument.targetContext.packageName=="net.ankio.ledger.qa")
+        requireDeviceQaTarget(instrument.targetContext)
         ActivityScenario.launch(MainActivity::class.java).use {scenario->
             val ui=WebUiProbe(scenario);ui.ready();ui.run("closeSheet(false);go('settings');BillReportUI.open()")
             ui.await("!!document.querySelector('#report-from')")

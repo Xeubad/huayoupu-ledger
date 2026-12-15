@@ -9,8 +9,8 @@ const AssistantScreen = (() => {
   let busy = false;
   // 已渲染过的轮数：轮询会重建整段 HTML，只有新增的轮次才播入场动画，避免反复闪烁。
   let renderedTurns = 0;
-  // 统计卡默认收起，用户点「查看统计」才展开；轮询重建 HTML 后按这个集合恢复。
-  const expandedStats = new Set();
+  // 用户手动切换后，轮询重建 HTML 时保留展开状态。
+  const expandedStats = new Map();
 
   const el = (id) => document.getElementById(id);
   const money = (cents) => {
@@ -22,6 +22,239 @@ const AssistantScreen = (() => {
   const day = (ms) => localTime(ms).slice(0, 10);
   /** 对比卡三列很窄，日期省掉年份只保留月-日。 */
   const shortDay = (value) => String(value || '').slice(5) || String(value || '');
+
+  // 统计分析只在当前统计页驻留，独立于普通助手的历史、输入框及发送流程。
+  let statistics = null;
+  let analysisId = null;
+  let analysisTimer = null;
+
+  function cancelAnalysis() {
+    clearTimeout(analysisTimer);
+    const id = analysisId;
+    analysisId = null;
+    if (id) {
+      try { bridge.assistantCancelAnalysis(id); } catch (_) { /* 桥断开后仍使本地轮询作废。 */ }
+    }
+  }
+
+  function clearStatistics(message = '') {
+    cancelAnalysis();
+    statistics = null;
+    const card = el('stats-analysis');
+    card.textContent = message;
+    card.hidden = !message;
+    el('stats-analyze').setAttribute('aria-expanded', String(!card.hidden));
+    if (el('sheet').open && el('sheet-content').querySelector('[data-analysis-details]')) closeSheet(false);
+  }
+
+  function refreshStatistics(invalid = false, requested = false) {
+    if (!statistics && !requested) return;
+    if (statistics && !statisticsScopeMatches(statistics)) {
+      clearStatistics();
+    } else if (invalid || statistics.revision !== statisticsRevision()) {
+      clearStatistics('数据已变化或暂不可用，请重新分析当前统计。');
+    }
+  }
+
+  // 解读入口只读取独立副本，过期时拒绝复用。
+  function statisticsContext() {
+    refreshStatistics();
+    return statistics ? JSON.parse(JSON.stringify(statistics)) : null;
+  }
+
+  function showStatistics(context) {
+    cancelAnalysis();
+    statistics = context;
+    const {range, comparison, metric, reimbursement, period, definition, revision} = context;
+    const {current, previous, change} = comparison;
+    const card = el('stats-analysis');
+    const metricName = statisticsMetricNames[metric];
+    const periodName = {week: '周', month: '月', year: '年', custom: '自定义'}[period];
+    const sources = [['range', '本期', range]];
+    if (current.through !== range.through) sources.push(['current', '本期参与比较', current]);
+    sources.push(['previous', '上期', previous]);
+    card.innerHTML = `<h2>本地分析 · ${periodName} · ${metricName}</h2>
+      <p>报销：${statisticsReimbursements[reimbursement]} · 账本版本 ${escapeHtml(revision)}</p>
+      <strong>${escapeHtml(change)}</strong>
+      ${sources.map(([key, title, source]) => `
+        <button type="button" data-statistics-source="${key}">
+          <span>${title} · ${source.count} 笔</span><b>${money(source.amountCents)}</b>
+          <small>${StatisticsPeriod.label(source)}</small><span>查看明细 ›</span>
+        </button>`).join('')}
+      <p>${escapeHtml(definition)}</p><div id="stats-suggestions"></div>
+      <div id="stats-assistant" aria-live="polite"></div>`;
+    analysisReady();
+    card.hidden = false;
+    el('stats-analyze').setAttribute('aria-expanded', 'true');
+    const direction = metric === 'balance' ? '' : metric.toUpperCase();
+    for (const [key, title, source] of sources) {
+      card.querySelector(`[data-statistics-source="${key}"]`).onclick = () => {
+        refreshStatistics();
+        if (statistics !== context) return;
+        showStatisticsDetails(`${title}${metricName}明细`, source, direction, null, source.count, source.amountCents,
+          null, context);
+      };
+    }
+    localSuggestions(context);
+  }
+
+  // 建议与发送预览分开，商户、分类和明细筛选只保留在本地按钮中。
+  function localSuggestions(context) {
+    const {metric, period, reimbursement, revision, range, comparison: {current, previous}} = context;
+    if (metric !== 'expense' || !bridge?.assistantLocalSuggestions) return;
+    let result;
+    try {
+      const scope = {metric, period, reimbursement, revision, range, current, previous};
+      result = JSON.parse(bridge.assistantLocalSuggestions(JSON.stringify(scope)));
+    } catch (_) { return; }
+    refreshStatistics();
+    if (statistics !== context || result?.ok !== true || result.revision !== revision) return;
+    const panel = el('stats-suggestions');
+    const limit = result.budgetCents;
+    if (period === 'month' && !reimbursement && Number.isSafeInteger(limit) && limit > 0 && limit <= 99999999999) {
+      // 首页预算覆盖完整自然月，可比期和截至今天的统计各自保留原范围。
+      const month = StatisticsPeriod.budgetMonth(range);
+      let budget;
+      try {
+        budget = month.through === range.through ? range : statisticsSlice(month, readStatistics(month).totals, 'expense');
+      } catch (_) { /* 整月读取失败时仍可查看已核对的商户与分类。 */ }
+      refreshStatistics();
+      if (statistics !== context) return;
+      if (Number.isSafeInteger(budget?.amountCents) && Number.isSafeInteger(budget.count) && budget.count >= 0) {
+        const left = limit - Math.max(0, budget.amountCents);
+        panel.innerHTML = `<button type="button" data-suggestion="budget">
+          <span>${left < 0 ? '超出预算' : '预算剩余'}</span><b>${money(Math.abs(left))}</b>
+          <small>月限额 ${money(limit)} · ${StatisticsPeriod.label(budget)}</small><span>查看支出明细 ›</span></button>`;
+        panel.firstElementChild.onclick = () => {
+          refreshStatistics();
+          if (statistics !== context) return;
+          showStatisticsDetails('月预算支出明细', budget, 'EXPENSE', null, budget.count, budget.amountCents, null, context);
+        };
+      }
+    }
+    for (const kind of ['merchant', 'category']) {
+      const item = result[kind];
+      if (typeof item?.name !== 'string' || !item.name.trim()) continue;
+      const grouped = kind === 'category';
+      const sides = [['current', '本期', current], ['previous', '上期', previous]];
+      if (!sides.every(([side, , source]) => {
+        const row = item[side], detail = row?.detail;
+        return Number.isSafeInteger(row?.amount) && Number.isSafeInteger(row.count) &&
+          row.count >= 0 && row.count <= source.count && (row.count > 0 || row.amount === 0) &&
+          detail?.from === source.from && detail.through === source.through &&
+          detail.reimbursement === reimbursement && detail.merchant === (grouped ? null : item.name);
+      })) continue;
+      const delta = item.current.amount - item.previous.amount;
+      if (!Number.isSafeInteger(delta) || delta === 0) continue;
+      const title = `${grouped ? '建议复核分类' : '商户'} · ${item.name}`;
+      const heading = document.createElement('strong');
+      heading.textContent = `${title} · ${delta > 0 ? '增加' : '减少'} ${money(Math.abs(delta))}`;
+      panel.append(heading);
+      for (const [side, label, source] of sides) {
+        const row = item[side];
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.suggestion = kind;
+        button.dataset.side = side;
+        button.innerHTML = `<span>${label} · ${row.count} 笔</span><b>${money(row.amount)}</b>
+          <small>${StatisticsPeriod.label(source)}</small><span>查看明细 ›</span>`;
+        button.onclick = () => {
+          refreshStatistics();
+          if (statistics !== context) return;
+          showStatisticsDetails(`${title} · ${label}`, source, 'EXPENSE', grouped ? item.name : null,
+            row.count, row.amount, (at, id) => bridge.assistantReportRecords(JSON.stringify(row.detail),
+              grouped, grouped ? item.name : '', at, id), context);
+        };
+        panel.append(button);
+      }
+    }
+  }
+
+  function analysisReady(message = '') {
+    const panel = el('stats-assistant');
+    panel.innerHTML = `${message ? `<p>${escapeHtml(message)}</p>` : ''}<button type="button" id="stats-interpret">助手解读</button>`;
+    el('stats-interpret').onclick = previewAnalysis;
+  }
+
+  const localOnly = '解读不可用或数字未通过核对，仅显示本地分析。';
+  function previewAnalysis() {
+    const context = statisticsContext();
+    if (!context) return;
+    let config;
+    try { config = JSON.parse(bridge.assistantSnapshot()); }
+    catch (_) { return analysisReady(localOnly); }
+    if (!config?.allowed) return analysisReady('请先在助手设置中授权发送对话与统计汇总。');
+    const {baseUrl, model} = config;
+    const {metric, revision, comparison: {current, previous}} = context;
+    if (![current, previous].every(slice => Number.isSafeInteger(slice.amountCents) &&
+        Number.isSafeInteger(slice.count) && slice.count >= 0) ||
+        !Number.isSafeInteger(current.amountCents - previous.amountCents)) return analysisReady(localOnly);
+    const describe = slice => `${StatisticsPeriod.label(slice)} · ${money(slice.amountCents)} · ${slice.count} 笔`;
+    el('stats-assistant').innerHTML = `
+      <strong>请解读本期与上期的变化，建议优先复核什么？</strong>
+      <p>发送至 ${escapeHtml(baseUrl)} · ${escapeHtml(model)}</p>
+      <p>问句与两期${statisticsMetricNames[metric]}汇总 · 历史 0 条</p>
+      <p>本期 ${describe(current)}<br>上期 ${describe(previous)}</p>
+      <button type="button" id="stats-confirm">同意并发送</button>
+      <button type="button" id="stats-decline">仅看本地分析</button>`;
+    el('stats-decline').onclick = () => analysisReady();
+    const confirm = el('stats-confirm');
+    confirm.onclick = () => {
+      if (!confirm.isConnected || analysisId || !statisticsContext()) return;
+      try {
+        const input = {baseUrl, model, metric, revision, current, previous, consent: true};
+        const result = JSON.parse(bridge.assistantAnalyze(JSON.stringify(input)));
+        if (!result.ok || !result.id) return analysisReady(localOnly);
+        analysisId = result.id;
+        el('stats-assistant').innerHTML = '<button type="button" id="stats-stop">停止解读</button>';
+        el('stats-stop').onclick = () => {
+          cancelAnalysis();
+          analysisReady('已停止解读。');
+        };
+        pollAnalysis(result.id, context);
+      } catch (_) {
+        cancelAnalysis();
+        analysisReady(localOnly);
+      }
+    };
+  }
+
+  function pollAnalysis(id, context) {
+    analysisTimer = setTimeout(() => {
+      if (analysisId !== id || !statisticsContext()) return;
+      try {
+        const result = JSON.parse(bridge.assistantAnalysisResult(id));
+        if (!result.ok || result.id !== id) {
+          cancelAnalysis();
+          return analysisReady(localOnly);
+        }
+        if (result.pending) return pollAnalysis(id, context);
+        analysisId = null;
+        if (statisticsContext()) analysisReady(verifiedAnalysis(result.answer, context) || localOnly);
+      } catch (_) {
+        cancelAnalysis();
+        analysisReady(localOnly);
+      }
+    }, 250);
+  }
+
+  // 只接受与本地两期一一对应的数字和预设复核方向，不展示模型原文。
+  function verifiedAnalysis(answer, {comparison: {current, previous}, metric}) {
+    const delta = current.amountCents - previous.amountCents;
+    const percent = previous.amountCents > 0 && metric !== 'balance'
+      ? statisticsChangePercent(delta, previous.amountCents) : null;
+    if (percent !== null && !Number.isSafeInteger(percent)) return null;
+    if (!answer || answer.currentCents !== current.amountCents || answer.previousCents !== previous.amountCents ||
+        answer.currentCount !== current.count || answer.previousCount !== previous.count ||
+        answer.changePercent !== percent) return null;
+    const change = delta === 0 ? '持平' : `${delta > 0 ? '增加' : '减少'} ${money(Math.abs(delta))}`;
+    const difference = current.count - previous.count;
+    const frequency = difference === 0 ? '笔数持平' : `${difference > 0 ? '多' : '少'} ${Math.abs(difference)} 笔`;
+    const comparison = `可比期间${statisticsMetricNames[metric]}${change}，${frequency}。`;
+    if (answer.focus === 'category') return comparison + '建议对照两期明细，复核变化较大的分类。';
+    if (answer.focus === 'merchant') return comparison + '建议先核对两期明细中同一商户的交易变化。';
+    return null;
+  }
 
   /* ---------- 数据 ---------- */
 
@@ -50,7 +283,10 @@ const AssistantScreen = (() => {
   /* ---------- 渲染 ---------- */
 
   function open() {
+    clearStatistics();
     readSnapshot();
+    busy = !!snapshot.runningSession;
+    if (busy) currentId = snapshot.runningSession;
     ensureSession();
     session = currentId ? readSession(currentId) : null;
     draw();
@@ -62,6 +298,8 @@ const AssistantScreen = (() => {
   }
 
   function close() {
+    if (el('asst-confirm')) closeSheet(false);
+    if (page !== 'stats') clearStatistics();
     stopPolling();
   }
 
@@ -140,6 +378,7 @@ const AssistantScreen = (() => {
       }).join('');
     box.querySelectorAll('.asst-session').forEach((button) => {
       button.onclick = () => {
+        if (busy && currentId !== button.dataset.id) stop();
         currentId = button.dataset.id;
         renderedTurns = 0;
         session = readSession(currentId);
@@ -166,7 +405,7 @@ const AssistantScreen = (() => {
       box.querySelectorAll('[data-q]').forEach((b) => (b.onclick = () => send(b.dataset.q)));
       return;
     }
-    box.innerHTML = turns.map((turn, i) => renderTurn(turn, i >= renderedTurns, `${session.id}:${i}`)).join('');
+    box.innerHTML = turns.map((turn, i) => renderTurn(turn, i >= renderedTurns, `${session.id}:${i}`, i)).join('');
     renderedTurns = turns.length;
     box.querySelectorAll('[data-detail]').forEach((button) => {
       button.onclick = () => openDetail(JSON.parse(button.dataset.detail));
@@ -174,22 +413,25 @@ const AssistantScreen = (() => {
     box.querySelectorAll('[data-stats]').forEach((button) => {
       const key = button.dataset.stats;
       const body = button.nextElementSibling;
-      // 统计卡是可选内容：默认只显示入口，由用户决定要不要展开。
+      // 数字归属不明时，直接展示本地统计。
       const apply = (open) => {
         body.hidden = !open;
         button.setAttribute('aria-expanded', String(open));
         button.textContent = open ? '收起统计' : `查看统计 (${body.children.length})`;
       };
-      apply(expandedStats.has(key));
+      apply(expandedStats.get(key) ?? button.dataset.local === 'true');
       button.onclick = () => {
-        const next = !expandedStats.has(key);
-        if (next) expandedStats.add(key); else expandedStats.delete(key);
+        const next = body.hidden;
+        expandedStats.set(key, next);
         apply(next);
       };
     });
     // 澄清候选：点选后按原问句重跑，候选由本地提交，模型不参与选择。
     box.querySelectorAll('[data-choice-value]').forEach((button) => {
-      button.onclick = () => choose(button.dataset.choiceField, button.dataset.choiceValue);
+      button.onclick = () => {
+        const index = Number(button.dataset.choiceIndex);
+        previewChat(turns[index].question, {index, field: button.dataset.choiceField, value: button.dataset.choiceValue});
+      };
     });
     box.querySelectorAll('[data-report-records]').forEach((button) => {
       button.onclick = () => {
@@ -220,7 +462,7 @@ const AssistantScreen = (() => {
     if (log) log.scrollTop = log.scrollHeight;
   }
 
-  function renderTurn(turn, isNew, key) {
+  function renderTurn(turn, isNew, key, index) {
     const state = turn.state || 'completed';
     const status = turn.status || '';
     const cards = turn.cards || [];
@@ -228,6 +470,9 @@ const AssistantScreen = (() => {
     const stats = cards.filter((card) => card.kind !== 'report');
     // 每条说明带错误标记，失败文案单独着色，其余保持中性灰。
     const notes = [];
+    if (state === 'completed' && turn.explanation && !turn.answerVersion) {
+      notes.push({text: '历史回答，文中数字未经本地核验。'});
+    }
     // 已有流式文本时不再显示「正在查询」；卡片先到时换成整理说明的提示。
     if (state === 'running' && !turn.explanation) {
       notes.push({ text: cards.length ? '已查到，正在整理说明…' : statusText('running') });
@@ -239,7 +484,7 @@ const AssistantScreen = (() => {
     const choice = turn.choice;
     const choices = choice && Array.isArray(choice.candidates) && choice.candidates.length
       ? `<div class="asst-choices">${choice.candidates.map((candidate) =>
-          `<button type="button" class="asst-choice" data-choice-field="${escapeHtml(choice.field)}" data-choice-value="${escapeHtml(candidate)}">${escapeHtml(candidate)}</button>`).join('')}</div>`
+          `<button type="button" class="asst-choice" data-choice-index="${index}" data-choice-field="${escapeHtml(choice.field)}" data-choice-value="${escapeHtml(candidate)}">${escapeHtml(candidate)}</button>`).join('')}</div>`
       : '';
     const followUps = followUpsFor(turn);
     return `<div class="asst-turn${isNew ? ' is-new' : ''}">
@@ -251,7 +496,7 @@ const AssistantScreen = (() => {
         ${choices}
         ${reports.map(renderReport).join('')}
         ${stats.length ? `<div class="asst-stats">
-          <button type="button" class="asst-stats-toggle" data-stats="${escapeHtml(key)}" aria-expanded="false">查看统计 (${stats.length})</button>
+          <button type="button" class="asst-stats-toggle" data-stats="${escapeHtml(key)}" data-local="${stats.some(card => card.localFallback)}" aria-expanded="false">查看统计 (${stats.length})</button>
           <div class="asst-stats-body" hidden>${stats.map(renderCard).join('')}</div>
         </div>` : ''}
         ${followUps.length ? `<div class="asst-follow">${followUps.map((q) =>
@@ -302,11 +547,11 @@ const AssistantScreen = (() => {
     const extraFilters = (card.filters || []).filter((filter) => !['日期', '方向'].includes(filter.label));
     // 横条只表示增加额，金额标签给出精确数值，点整行核对本期账单。
     return `<section class="asst-card asst-report" aria-label="本期${name}报告">
-      <div class="asst-report-total"><span>本期${name}</span><strong>${money(card.current)}</strong></div>
+      <div class="asst-report-total"><span>本期${name}</span><strong>${format(card.current)}</strong></div>
       <div class="asst-report-meta">${escapeHtml(card.from)} 至 ${escapeHtml(card.through)} · ${Number(card.count)} 笔</div>
       <div class="asst-report-compare"><span>${headline}</span>${card.base == null || trend === 'flat' ? '' :
         `<strong class="${tone}">${card.delta === 0 ? '' : signed(card.delta)}${card.ratio == null ? '' : `（${(Math.abs(card.ratio) * 100).toFixed(1)}%）`}</strong>`}</div>
-      ${card.base == null ? '' : `<div class="asst-report-meta">同期月均 ${money(card.base)} · 较上月同期 ${signed(card.previousDelta)}</div>`}
+      ${card.base == null ? '' : `<div class="asst-report-meta">同期月均 ${format(card.base)} · 较上月同期 ${signed(card.previousDelta)}</div>`}
       ${basePeriods ? `<div class="asst-report-meta">比较日期：${escapeHtml(basePeriods)}</div>` : ''}
       ${extraFilters.length ? `<div class="asst-report-meta">${escapeHtml(extraFilters.map((item) => `${item.label}：${item.value}`).join(' · '))}</div>` : ''}
       ${rows.length ? `<div class="asst-report-groups ${income ? 'is-income' : ''}">
@@ -351,6 +596,7 @@ const AssistantScreen = (() => {
       </div>`).join('');
       hint = '点分类或商户可查看原始账单';
     } else if (card.kind === 'compare') {
+      const format = card.metric === 'count' ? value => `${value} 笔` : money;
       const ratio = card.ratio == null ? '' : `${(card.ratio * 100).toFixed(1)}%`;
       const delta = Number(card.delta || 0);
       // 颜色看「对用户是否有利」：支出少花是好事，收入多赚才是好事，不能只看正负。
@@ -359,10 +605,10 @@ const AssistantScreen = (() => {
       // 趋势折线图标在 12px 下会糊成波浪线，改用实心箭头更清楚。
       const arrow = delta === 0 ? 'fa-minus' : delta > 0 ? 'fa-arrow-up' : 'fa-arrow-down';
       body = `<div class="asst-summary">
-        ${stat('本期', money(card.current), `${shortDay(card.from)} ~ ${shortDay(card.through)}`)}
-        ${stat('对比期', money(card.base), `${shortDay(card.baseFrom)} ~ ${shortDay(card.baseThrough)}`)}
+        ${stat('本期', format(card.current), `${shortDay(card.from)} ~ ${shortDay(card.through)}`)}
+        ${stat('对比期', format(card.base), `${shortDay(card.baseFrom)} ~ ${shortDay(card.baseThrough)}`)}
         <div class="asst-stat asst-delta${tone}"><span>差额</span>
-          <strong><i class="fa-solid ${arrow}" aria-hidden="true"></i>${money(Math.abs(delta))}</strong>
+          <strong><i class="fa-solid ${arrow}" aria-hidden="true"></i>${format(Math.abs(delta))}</strong>
           <small>${ratio}</small></div>
       </div>`;
     } else if (card.kind === 'trend') {
@@ -619,40 +865,61 @@ const AssistantScreen = (() => {
 
   function send(question) {
     const text = (question ?? el('asst-question').value).trim();
-    if (!text) return;
+    if (!text || busy) return;
     if (!currentId) ensureSession();
-    const result = JSON.parse(bridge.assistantAsk(currentId, text));
-    if (result.ok === false) {
-      el('asst-question').value = '';
-      notify(result.error || '发送失败');
-      return;
-    }
-    el('asst-question').value = '';
-    busy = true;
-    session = readSession(currentId);
-    drawLog();
-    drawComposer();
-    scrollBottom();
-    // 轮询最多持续 90 秒（超过助手的 60 秒总预算），避免长回答还没写完就停止刷新。
-    pollDeadline = Date.now() + 90_000;
-    startPolling();
+    previewChat(text);
   }
 
-  /** 澄清选择：原问句加选定条件重跑，页面按普通一轮继续轮询。 */
-  function choose(field, value) {
-    if (busy || !currentId) return;
-    const result = JSON.parse(bridge.assistantChoose(currentId, field, value));
-    if (result.ok === false) {
-      notify(result.error || '选择失败');
-      return;
+  function chatPreview(question, choice) {
+    const config = readSnapshot();
+    if (!config.allowed || config.runningSession || !currentId) return null;
+    const current = readSession(currentId);
+    if (!current) return null;
+    const turns = current.turns || [];
+    if (choice) {
+      const source = turns[choice.index];
+      if (source?.question !== question || source.choice?.field !== choice.field ||
+          !source.choice.candidates.includes(choice.value)) return null;
     }
-    busy = true;
-    session = readSession(currentId);
-    drawLog();
-    drawComposer();
-    scrollBottom();
-    pollDeadline = Date.now() + 90_000;
-    startPolling();
+    const history = turns.filter(turn => turn.state === 'completed' && turn.question?.trim())
+      .slice(-6).map(turn => [turn.question, turn.status ?? 'ok']);
+    return {sessionId: currentId, question, history, consent: true, model: config.model, baseUrl: config.baseUrl,
+      ...(choice ? {choiceIndex: choice.index} : {})};
+  }
+
+  function previewChat(question, choice) {
+    if (busy || !question) return;
+    const preview = chatPreview(question, choice);
+    if (!preview) return notify('请检查助手设置和当前会话后重试');
+    const history = preview.history.map(([text, status]) => `${text}（${status}）`).join('\n');
+    showSheet('确认本次发送', `<div class="sheet-copy" style="white-space:pre-wrap;overflow-wrap:anywhere">服务地址：${escapeHtml(preview.baseUrl)}
+模型：${escapeHtml(preview.model)}
+本次问题原文：${escapeHtml(question)}
+回放的问题原文和状态：${escapeHtml(history || '无')}</div>
+      <p class="sheet-copy">问题和历史问句中的姓名、金额等会随原文发送。为完成本次查询，可能多次向该服务发送日期、收支方向、金额、笔数、比例、匿名分组、状态和查询提示。澄清选择仅用于本地筛选。</p>
+      <div class="sheet-actions"><button type="button" id="asst-decline">拒绝发送</button>
+        <button type="button" id="asst-confirm" class="primary">同意并发送</button></div>`);
+    el('asst-decline').onclick = () => closeSheet(false);
+    const confirm = el('asst-confirm');
+    confirm.onclick = () => {
+      if (!confirm.isConnected || !el('sheet').open || el('sheet').classList.contains('sheet-closing') ||
+          page !== 'assistant' || busy) return;
+      closeSheet(false);
+      const approval = JSON.stringify(preview);
+      if (JSON.stringify(chatPreview(question, choice)) !== approval) return notify('发送内容或服务已变化，请重新确认');
+      const result = JSON.parse(choice ? bridge.assistantChoose(approval, choice.field, choice.value)
+        : bridge.assistantAsk(approval, question));
+      if (result.ok === false) return notify(result.error || '发送失败');
+      const input = el('asst-question');
+      if (!choice && input.value.trim() === question) input.value = '';
+      busy = true;
+      session = readSession(currentId);
+      drawLog();
+      drawComposer();
+      scrollBottom();
+      pollDeadline = Date.now() + 90_000;
+      startPolling();
+    };
   }
 
   function stop() {
@@ -667,6 +934,7 @@ const AssistantScreen = (() => {
   function newSession() {
     const created = JSON.parse(bridge.assistantNew());
     if (!created.ok) return;
+    if (busy) stop();
     currentId = created.session.id;
     renderedTurns = 0;
     session = created.session;
@@ -782,5 +1050,5 @@ const AssistantScreen = (() => {
     return String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   }
 
-  return { open, close, bind };
+  return { open, close, bind, showStatistics, refreshStatistics, statisticsContext };
 })();

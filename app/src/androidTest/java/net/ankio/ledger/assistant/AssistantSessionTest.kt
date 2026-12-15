@@ -190,6 +190,9 @@ class AssistantSessionTest {
             val error = app.assistant.ask(session.getString("id"), "这个月花了多少")
             assertNotNull(error)
             assertTrue(error!!.contains("开启账本助手"))
+            val analysis = JSONObject().put("consent", true).put("revision", app.revision.value.toString())
+            assertNull(app.assistant.analyze(analysis))
+            assertFalse(app.assistant.isRunning)
         } finally {
             assistant.save(saved.enabled, saved.chatConsent, saved.model, saved.consentBaseUrl, saved.summaryConsent)
         }

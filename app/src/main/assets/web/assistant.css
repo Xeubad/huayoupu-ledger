@@ -235,3 +235,17 @@
 .asst-composer .primary:disabled{background:#c9d2cf;color:#fff}
 .asst-composer button:not(.primary){flex:0 0 auto;padding:13px 18px;border-radius:23px;border:1px solid #e6e8eb;
   background:#fff;color:#a34a3a;font-weight:600}
+
+/* 当前筛选的本地分析，金额和区间共用同一个明细入口。 */
+#stats-analysis{margin-bottom:12px;padding:16px;color:var(--ink);overflow-wrap:anywhere;line-height:1.5}
+#stats-analysis h2{font-size:1rem;margin:0}
+#stats-analysis p{margin:6px 0;font-size:.82rem;color:var(--muted)}
+#stats-analysis>strong{display:block;margin-bottom:10px;color:var(--accent)}
+#stats-analysis button{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;width:100%;min-height:44px;
+  padding:12px 0;border-top:1px solid var(--line);background:transparent;color:var(--ink);text-align:left;
+  font:inherit;font-size:.9rem;font-variant-numeric:tabular-nums}
+#stats-analysis button b{margin-left:auto;font-size:1rem}
+#stats-analysis button small{flex-basis:100%;color:var(--muted);text-wrap:balance}
+#stats-analysis button span:last-child{color:var(--accent);font-size:.82rem}
+#stats-analysis button:active{background:var(--soft)}
+#stats-suggestions strong{display:block;margin:14px 0 6px;font-size:.94rem}

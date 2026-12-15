@@ -4,9 +4,13 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import net.ankio.ledger.core.Capture
 import net.ankio.ledger.core.Direction
+import net.ankio.ledger.core.LocalOcrBillParser
+import net.ankio.ledger.core.LocalOcrLine
 import net.ankio.ledger.core.ParsedBill
+import net.ankio.ledger.core.PaymentApps
 import net.ankio.ledger.core.RecordState
 import net.ankio.ledger.core.Source
+import net.ankio.ledger.data.IngestResult
 import net.ankio.ledger.data.LedgerReadView
 import net.ankio.ledger.data.LedgerRecord
 import net.ankio.ledger.data.LedgerStore
@@ -27,6 +31,43 @@ class AssistantQueryServiceTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val zone = ZoneId.systemDefault()
     private fun at(day: String) = LocalDate.parse(day).atStartOfDay(zone).toInstant().toEpochMilli()
+
+    @Test fun unknownAlipayPaymentsCountInTotalsAndDetailsButNotMerchantRanks() = withStore { store ->
+        store.merge(listOf(row("2026-11-02", 9500, "支付宝扣款"), row("2026-11-03", 500, "合成早餐铺")))
+        val history = store.all()
+        val service = AssistantQueryService(store, zone)
+        fun args() = JSONObject().put("from", "2026-11-01").put("through", "2026-11-30")
+        fun totals() = LedgerReadView(store).statistics("2026-11-01", "2026-11-30", false, "").getJSONObject("totals")
+        fun details() = service.execute("ledger_list", args()).getJSONObject("card").getJSONArray("rows")
+        val before = totals()
+        val count = details().length()
+        for ((index, day) in listOf("2026-11-05", "2026-11-07").withIndex()) {
+            val lines = buildList {
+                add(LocalOcrLine("¥10.00", 300, 1200, 600, 1270))
+                if (index == 1) add(LocalOcrLine("支付宝扣款", 330, 1285, 570, 1325))
+                add(LocalOcrLine("付款成功", 330, 1530, 570, 1570))
+                add(LocalOcrLine("交易单号：2026110500000000000$index"))
+            }
+            val source = Capture(Source.OCR, PaymentApps.ALIPAY, lines.joinToString("\n") { it.text }, at(day))
+            val bill = LocalOcrBillParser.parse(lines, 900, 1800, at(day), origin = source.origin)!!
+            assertEquals("支付宝支出", bill.merchant)
+            assertFalse(bill.merchantTrusted)
+            val saved = store.ingest(source, bill) as IngestResult.Saved
+            assertEquals(RecordState.POSTED, saved.record.state)
+        }
+        val after = totals()
+        assertEquals(before.getLong("expense") + 2000L, after.getLong("expense"))
+        assertEquals(before.getInt("expenseCount") + 2, after.getInt("expenseCount"))
+        assertEquals(count + 2, details().length())
+        assertEquals(history, history.map { store.get(it.id) })
+        for (limit in listOf(1, 10)) {
+            val result = service.execute("ledger_breakdown", args().put("groupBy", "merchant").put("limit", limit))
+            val ranks = result.getJSONObject("card").getJSONArray("rows")
+            assertEquals(1, ranks.length())
+            assertEquals("合成早餐铺", ranks.getJSONObject(0).getString("name"))
+            assertEquals(500L, ranks.getJSONObject(0).getLong("amount"))
+        }
+    }
 
     private fun row(
         day: String,
@@ -340,6 +381,31 @@ class AssistantQueryServiceTest {
             assertEquals("unsupported", result.getString("status"))
         }
         assertEquals(before, count(store))
+    }
+
+    @Test fun merchantFiltersExcludePlaceholdersWhileDetailsAndKeywordsKeepThem() = withStore { store ->
+        store.merge(listOf(
+            row("2026-11-02", 1000, "支付宝扣款"), row("2026-11-03", 2000, "收款方：支付宝扣款"),
+            row("2026-11-04", 3000, "付款成功"), row("2026-11-05", 4000, "合成支付宝便利店"),
+        ))
+        val service = AssistantQueryService(store, zone)
+        fun args() = JSONObject().put("from", "2026-11-01").put("through", "2026-11-30")
+        fun summary(term: String) = service.execute("ledger_summary", args().put("merchant", term))
+        for (term in listOf("支付宝扣款", "扣款", "付款成功")) {
+            assertEquals(term, "invalid_filter", summary(term).getString("status"))
+        }
+        for (term in listOf("支付宝", "合成支付宝便利店")) {
+            assertEquals(4000L, summary(term).getJSONObject("card").getJSONObject("totals").getLong("expense"))
+        }
+        fun details(filters: JSONObject) = service.execute("ledger_list", filters).getJSONObject("card").getJSONArray("rows")
+        assertEquals(4, details(args()).length())
+        assertEquals(2, details(args().put("keyword", "扣款")).length())
+        store.merge(listOf(row("2026-11-06", 5000, "合成支付宝书店")))
+        val ambiguous = summary("支付宝")
+        assertEquals("needs_clarification", ambiguous.getString("status"))
+        val candidates = ambiguous.getJSONArray("candidates")
+        assertEquals(listOf("合成支付宝书店", "合成支付宝便利店").sorted(),
+            (0 until candidates.length()).map { candidates.getString(it) }.sorted())
     }
 
     /** 商户有多个匹配时返回候选，不静默选一个。 */

@@ -1,5 +1,7 @@
 package net.ankio.ledger.assistant
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import net.ankio.ledger.LedgerApp
@@ -22,20 +24,85 @@ class AssistantController(private val app: LedgerApp) {
     @Volatile var runningSession: String? = null
         private set
 
-    val isRunning: Boolean get() = job?.isActive == true
+    val isRunning: Boolean get() = job != null
+    private var requestNumber = 0L
+    private var analysisRevision: Long? = null
+    private var analysisAnswer: JSONObject? = null
 
-    fun cancel() {
+    @Synchronized fun cancel() {
+        ++requestNumber
+        analysisRevision = null
+        analysisAnswer = null
+        val session = runningSession
         job?.cancel()
         job = null
         runningSession = null
-        app.changed()
+        if (session != null) {
+            interrupt(session)
+            app.changed()
+        }
     }
 
-    /** 启动一轮；返回错误文案表示未能开始。[selection] 用于澄清后继续原查询。 */
-    @Synchronized fun ask(sessionId: String, question: String, selection: JSONObject? = null): String? {
-        val text = question.trim()
-        if (text.isEmpty()) return "请输入问题"
-        if (text.length > MAX_QUESTION) return "问题过长"
+    @Synchronized fun cancelSession(id: String) {
+        if (runningSession == id) cancel()
+    }
+
+    @Synchronized fun cancelAnalysis(id: String) {
+        if (analysisRevision != null && requestNumber.toString() == id) cancel()
+    }
+
+    /** 临时解读与聊天互斥，不建会话、不写历史，也不因自身状态更新推进账本版本。 */
+    @Synchronized fun analyze(input: JSONObject): String? {
+        val revision = app.revision.value
+        if (isRunning || input.opt("consent") != true || input.opt("revision") != revision.toString()) return null
+        val shared = app.visionSettings
+        val (config, service, apiKey) = synchronized(shared) {
+            Triple(settings.config(), shared.config(), shared.apiKey())
+        }
+        if (apiKey == null || !settings.allows(config, service.baseUrl, apiKey)) return null
+        if (input.opt("baseUrl") != service.baseUrl || input.opt("model") != config.model) return null
+        val number = ++requestNumber
+        analysisRevision = revision
+        analysisAnswer = null
+        val runtime = AssistantRuntime(query, transport)
+        job = app.scope.launch(start = CoroutineStart.LAZY) {
+            val answer = try {
+                if (app.revision.value == revision) runtime.analyze(service.baseUrl, apiKey, config.model, input) else null
+            } catch (_: Exception) {
+                null
+            }
+            synchronized(this@AssistantController) {
+                if (requestNumber != number) return@launch
+                if (app.revision.value == revision) analysisAnswer = answer
+                job = null
+            }
+        }
+        job?.start()
+        return number.toString()
+    }
+
+    @Synchronized fun analysisResult(id: String): JSONObject? {
+        if (analysisRevision == null || requestNumber.toString() != id) return null
+        if (analysisRevision != app.revision.value) {
+            cancel()
+            return null
+        }
+        val result = JSONObject().put("ok", true).put("id", id)
+        if (isRunning) return result.put("pending", true)
+        result.put("answer", analysisAnswer ?: JSONObject.NULL)
+        analysisRevision = null
+        analysisAnswer = null
+        return result
+    }
+
+    // 沿用桥的字符串参数，首参携带本次确认的会话、目的地、问句与回放内容。
+    fun ask(approval: String, question: String): String? = start(approval, question)
+
+    fun choose(approval: String, field: String, value: String): String? = start(approval, null, field, value)
+
+    @Synchronized private fun start(
+        approval: String, question: String?, field: String? = null, value: String? = null,
+    ): String? {
         if (isRunning) return "正在查询，请稍候"
         val shared = app.visionSettings
         // 校验和发送使用同一份目的地快照，设置页并发变更时不会把旧授权用于新地址。
@@ -44,19 +111,50 @@ class AssistantController(private val app: LedgerApp) {
         }
         if (!settings.allows(config, service.baseUrl, apiKey)) return "请先在设置中开启账本助手并同意发送对话与统计汇总"
         if (apiKey == null) return "API Key 无法读取，请重新填写"
+        val expired = "发送内容或服务已变化，请重新确认"
+        val preview = runCatching { JSONObject(approval) }.getOrNull() ?: return expired
+        if (preview.opt("consent") != true || preview.opt("model") != config.model ||
+            preview.opt("baseUrl") != service.baseUrl) return expired
+        val sessionId = preview.opt("sessionId") as? String ?: return expired
         val session = sessions.load(sessionId) ?: return "会话不存在"
+        val history = history(session).takeLast(MAX_HISTORY_TURNS)
+        val shown = preview.optJSONArray("history") ?: return expired
+        if (shown.length() != history.size) return expired
+        history.forEachIndexed { i, (prompt, status) ->
+            val pair = shown.optJSONArray(i) ?: return expired
+            if (pair.opt(0) != prompt || pair.opt(1) != status) return expired
+        }
+        val text = preview.opt("question") as? String ?: return expired
+        if (text.isBlank()) return "请输入问题"
+        if (text.length > MAX_QUESTION) return "问题过长"
+        val selection = if (question != null) {
+            if (question != text || preview.has("choiceIndex")) return expired
+            null
+        } else {
+            if (field != "merchant" && field != "account") return expired
+            val choiceIndex = preview.opt("choiceIndex") as? Int ?: return expired
+            val turn = session.optJSONArray("turns")?.optJSONObject(choiceIndex) ?: return expired
+            val choice = turn.optJSONObject("choice") ?: return expired
+            val candidates = choice.optJSONArray("candidates") ?: return expired
+            if (turn.opt("question") != text || choice.opt("field") != field || value.isNullOrBlank() ||
+                (0 until candidates.length()).none { candidates.opt(it) == value }) return expired
+            JSONObject().put("filters", JSONObject().put(field, value))
+        }
         val index = sessions.startTurn(sessionId, text)
         if (index < 0) return "会话不存在"
 
         // 追问继承：取最近一轮已完成查询的条件，条件只在本地使用。
         val previous = lastCarry(session)
-        val history = history(session)
         val collected = JSONArray()
         // 本轮用于作答的查询条件独立于展示，未选卡也能继续追问。
         var carry: JSONObject? = null
         var choice: JSONObject? = null
+        val number = ++requestNumber
+        analysisRevision = null
+        analysisAnswer = null
+        val revision = app.revision.value
         runningSession = sessionId
-        job = app.scope.launch {
+        job = app.scope.launch(start = CoroutineStart.LAZY) {
             val result = try {
                 AssistantRuntime(query, transport).run(
                     baseUrl = service.baseUrl,
@@ -73,8 +171,11 @@ class AssistantController(private val app: LedgerApp) {
             } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
                 // 总预算超时也走失败态，否则轮次会一直停在运行中。
                 AssistantResult(status = "failed", error = "模型服务响应超时，请重试", detail = "Timeout")
-            } catch (error: kotlinx.coroutines.CancellationException) {
-                throw error
+            } catch (_: CancellationException) {
+                synchronized(this@AssistantController) {
+                    if (requestNumber == number) cancel()
+                }
+                return@launch
             } catch (error: Exception) {
                 // 原始异常只进日志，页面只看到按类型翻译过的文案，避免暴露传输层术语。
                 android.util.Log.w("Assistant", "查询失败: ${error.javaClass.simpleName}", error)
@@ -84,7 +185,7 @@ class AssistantController(private val app: LedgerApp) {
                 result.status == "failed" -> "failed"
                 else -> "completed"
             }
-            sessions.finishTurn(sessionId, index, JSONObject()
+            val turn = JSONObject()
                 .put("question", text)
                 .put("state", state)
                 .put("status", result.status)
@@ -93,33 +194,37 @@ class AssistantController(private val app: LedgerApp) {
                 .put("carry", carry ?: JSONObject.NULL)
                 // 澄清候选跟着轮次保存，页面刷新后仍能点选。
                 .put("choice", choice ?: JSONObject.NULL)
+                .put("answerVersion", 2)
                 .put("explanation", result.explanation)
                 .put("error", result.error)
                 .put("errorDetail", result.detail)
-                .put("createdAt", System.currentTimeMillis()))
-            runningSession = null
-            job = null
-            app.changed()
+                .put("createdAt", System.currentTimeMillis())
+            synchronized(this@AssistantController) {
+                if (number != requestNumber || runningSession != sessionId) return@launch
+                try {
+                    if (app.revision.value == revision) sessions.finishTurn(sessionId, index, turn)
+                    else interrupt(sessionId)
+                } finally {
+                    runningSession = null
+                    job = null
+                    app.changed()
+                }
+            }
         }
-        app.changed()
+        job?.start()
         return null
+    }
+
+    fun localSuggestions(input: JSONObject): JSONObject {
+        val revision = app.revision.value.toString()
+        require(input.opt("revision") == revision)
+        val result = AssistantRuntime(query, transport).localSuggestions(input, app.monthlyBudget.cents())
+        check(app.revision.value.toString() == revision)
+        return result.put("revision", revision).put("ok", true)
     }
 
     fun reportRecords(detail: JSONObject, category: String?, beforeAt: Long, beforeId: Long): JSONObject =
         query.reportRecords(detail, category, beforeAt, beforeId)
-
-    /** 用户在澄清卡上点了候选：用原问句加选定条件重跑一轮。 */
-    fun choose(sessionId: String, field: String, value: String): String? {
-        if (field !in setOf("merchant", "account")) return "不支持的澄清字段"
-        val session = sessions.load(sessionId) ?: return "会话不存在"
-        val turns = session.optJSONArray("turns") ?: return "没有可澄清的问题"
-        val question = (turns.length() - 1 downTo 0).asSequence()
-            .mapNotNull { turns.optJSONObject(it) }
-            .firstOrNull { it.optJSONObject("choice") != null }
-            ?.optString("question")?.takeIf { it.isNotBlank() }
-            ?: return "没有可澄清的问题"
-        return ask(sessionId, question, JSONObject().put("filters", JSONObject().put(field, value)))
-    }
 
     /** 取消后本轮标记为已中断，晚到结果不会写回。 */
     fun interrupt(sessionId: String) {

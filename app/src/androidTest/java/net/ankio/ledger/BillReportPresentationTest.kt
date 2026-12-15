@@ -22,7 +22,7 @@ import java.util.zip.GZIPInputStream
 class BillReportPresentationTest {
     @Test fun captureConfirmedReportFlow() {
         val instrument=InstrumentationRegistry.getInstrumentation();val context=instrument.targetContext
-        assumeTrue(context.packageName=="net.ankio.ledger.qa")
+        requireDeviceQaTarget(context)
         assumeTrue(InstrumentationRegistry.getArguments().getString("evidence")=="true")
         val app=context.applicationContext as LedgerApp;val ids=mutableListOf<Long>()
         val directory=File(context.filesDir,"report-evidence").apply {mkdirs()}
