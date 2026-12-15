@@ -32,6 +32,17 @@ internal object TransactionIdentities {
             TransactionIdentity(id.getString("scope"),id.getString("value")).also { require(valid(it)) }
         }.distinct().also { require(it.groupBy { it.scope }.all { (_,values)->values.size==1 }) }
     }
+    // 摇一摇和自动采集的前缀标识采集方式，单号仍由原支付平台签发。
+    fun scope(capture: Capture): String? {
+        if (capture.source == Source.OCR) {
+            when (capture.origin) {
+                "shake:${PaymentApps.WECHAT}", "payment_auto:${PaymentApps.WECHAT}" -> return "wechat"
+                "shake:${PaymentApps.ALIPAY}", "payment_auto:${PaymentApps.ALIPAY}" -> return "alipay"
+            }
+        }
+        return DuplicateDetector.identityScope(capture)
+    }
+
     fun from(capture:Capture,bill:ParsedBill):List<TransactionIdentity> {
         val result=mutableListOf<TransactionIdentity>()
         val reserved=mutableSetOf<String>()
@@ -45,7 +56,7 @@ internal object TransactionIdentities {
         }
         explicitLabels.forEach { (scope,pattern)->labelled(pattern,scope) }
         reservedLabels.findAll(capture.text).forEach { reserved.add(it.groupValues[1]) }
-        val scope=DuplicateDetector.identityScope(capture)
+        val scope=scope(capture)
         if(scope!=null && validScope(scope)) {
             labelled(if(scope in paymentScopes)paymentLabel else orderLabel,scope,generic=true)
             bill.transactionId?.takeIf { value->value !in reserved && result.none { it.value==value } }?.let { result.add(TransactionIdentity(scope,it)) }

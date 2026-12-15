@@ -10,6 +10,7 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 import kotlinx.coroutines.*
+import net.ankio.ledger.capture.RecognitionTiming.Stage
 import net.ankio.ledger.ocr.RecognitionException
 import net.ankio.ledger.core.*
 import net.ankio.ledger.ledger
@@ -27,6 +28,7 @@ open class ScreenCaptureService:AccessibilityService() {
     private val windowProbe=CaptureProbe()
     private val rootProbe=CaptureProbe()
     private val paymentMonitor by lazy { PaymentPageMonitor(this,::captureAutomatic) }
+    @Volatile private var lastRecognitionTiming:RecognitionTiming?=null
     internal var processorFactory:()->CaptureProcessor={ CaptureProcessor(ledger) }
     @Volatile private var activeAutomatic:Boolean?=null
     @Volatile private var activePackage:String?=null
@@ -157,7 +159,7 @@ open class ScreenCaptureService:AccessibilityService() {
     }
 
     private fun cancelAcquisition() {
-        requestId++;job?.cancel();job=null;busy.set(false);activeAutomatic=null;activePackage=null;banner.close()
+        requestId++;job?.cancel();job=null;busy.set(false);activeAutomatic=null;activePackage=null
     }
     fun cancelRecognition() { cancelAcquisition();ledger.captureQueue.cancelAll() }
     fun cancelAutomaticRecognition(packageName:String?=null) {
@@ -178,7 +180,7 @@ open class ScreenCaptureService:AccessibilityService() {
         // A completed runtime being stopped is a new recovery opportunity, not
         // another duplicate start request from the previous event burst.
         runtimeRestoreNotBefore=0L
-        cancelAcquisition();paymentMonitor.stop()
+        cancelAcquisition();banner.close();paymentMonitor.stop()
     }
     fun refreshScope() {
         serviceInfo=serviceInfo.apply {
@@ -194,6 +196,14 @@ open class ScreenCaptureService:AccessibilityService() {
     fun checkPaymentPages() { refreshScope();paymentMonitor.schedule() }
     internal fun automaticCaptureAvailable()=!busy.get() && ledger.captureQueue.hasCapacity()
     fun paymentDiagnostics()=paymentMonitor.diagnostics()
+        .apply {
+            lastRecognitionTiming?.snapshot()?.let { sample ->
+                val durations=org.json.JSONObject()
+                sample.durationsMs.forEach { (stage,ms) -> durations.put(stage.name,ms) }
+                put("recognitionTiming",org.json.JSONObject().put("state",sample.state.name)
+                    .put("durationsMs",durations).put("endToEndMs",sample.endToEndMs))
+            }
+        }
         .put("feedback",banner.diagnostics())
         .put("captureBusy",busy.get()).put("queueSize",ledger.captureQueue.size())
         .put("runtimeRestore",org.json.JSONObject().put("attempts",runtimeRestoreAttempts)
@@ -211,23 +221,21 @@ open class ScreenCaptureService:AccessibilityService() {
     }
     fun captureOnShake()=captureOnShake(ShakeTrigger.now())
     internal fun captureOnShake(trigger:ShakeTrigger)=capture(trigger)
-    internal fun captureAutomatic(page:PaymentMatch)=capture(ShakeTrigger.now(),page)
-    private fun capture(trigger:ShakeTrigger,page:PaymentMatch?=null) {
+    internal fun captureAutomatic(page:PaymentMatch,timing:RecognitionTiming?=null)=capture(ShakeTrigger.now(),page,timing)
+    private fun capture(trigger:ShakeTrigger,page:PaymentMatch?=null,timing:RecognitionTiming?=null) {
         val automatic=page!=null
         val channel=ChannelSettings.Channel.OCR
         if(!trigger.freshAt(SystemClock.elapsedRealtime()))return
+        val authorization=ledger.captureQueue.authorization(automatic,page?.packageName.orEmpty())
         val enabled=if(automatic)ledger.channels.autoAllowed(page!!.packageName) else ledger.channels.enabled(channel)
         if(!CaptureRuntime.running || !enabled)return
         if(!automatic && !ledger.channels.permitted(channel)) { ledger.captureHealth.blocked();return }
         if(!ledger.captureQueue.hasCapacity()) { if(!automatic)feedback("待识别账单较多，请稍候再摇一摇");return }
         if(!busy.compareAndSet(false,true)) { if(!automatic)feedback("正在获取上一张账单，请稍候");return }
         activeAutomatic=automatic;activePackage=page?.packageName
-        val generation=if(automatic)ledger.channels.automaticGeneration(page!!.packageName) else ledger.channels.generation(channel)
-        val recognitionGeneration=ledger.recognitionSession.generation
         val id=++requestId
-        fun allowed()=requestId==id && CaptureRuntime.running && ledger.channels.permitted(channel) && ledger.recognitionSession.generation==recognitionGeneration &&
-            if(automatic)ledger.channels.autoAllowed(page!!.packageName) && ledger.channels.automaticGeneration(page.packageName)==generation
-            else ledger.channels.enabled(channel) && ledger.channels.generation(channel)==generation
+        fun acquiring()=requestId==id && CaptureRuntime.running
+        fun allowed()=acquiring() && authorization.valid()
         job=ledger.scope.launch {
             var task:Long?=null
             var bitmap:Bitmap?=null
@@ -259,15 +267,19 @@ open class ScreenCaptureService:AccessibilityService() {
                     throw PrivacyBlocked("支付验证页，暂不截图")
                 val safe=if(automatic)paymentMonitor.confirms(page!!) else manual?.value?.let(net.ankio.ledger.core.CapturePrivacy::manualAllowed)==true
                 if(!safe || !allowed() || currentTarget(pkg,target.id)==null)throw PrivacyBlocked()
+                requireRecognitionActive(::allowed)
                 task=ledger.tasks.create(Source.OCR,if(automatic)"payment_auto:$pkg" else "shake:$pkg")
                 if(automatic)ledger.tasks.diagnose(task,"payment_identity","payment_page:$paymentBoot:${page!!.eventIdentity}")
                 ledger.tasks.diagnose(task,"trigger",(if(automatic)"payment_auto; " else "")+trigger.details(startAtMs))
                 ledger.changed()
                 ledger.tasks.diagnose(task,"stage","screenshot")
                 ledger.tasks.diagnose(task,"window","$pkg; id=${target.id}; automatic=$automatic")
+                requireRecognitionActive(::allowed)
                 lastScreenshotAt=SystemClock.elapsedRealtime()
+                timing?.enter(Stage.SCREENSHOT)
                 bitmap=withTimeoutOrNull(4_000) { screenshot(if(Build.VERSION.SDK_INT>=34)target.id else null) }
                     ?:throw RecognitionException("系统截图响应超时，请检查无障碍状态后重试")
+                timing?.enter(Stage.PREPARE)
                 if(!allowed())throw CancellationException()
                 // A specified-window frame belongs to the validated target even if the user has
                 // returned since acquisition. Legacy full-display capture needs a second owner check.
@@ -279,13 +291,10 @@ open class ScreenCaptureService:AccessibilityService() {
                 // Queueing and inference need only the prepared JPEG. Release the full display copy first.
                 bitmap?.recycle();bitmap=null
                 if(!allowed())throw CancellationException()
-                if(!ledger.tasks.queued(task,image))throw CancellationException("识别记录已删除")
                 ledger.tasks.diagnose(task,"window_details",windowDetails.toList().takeLast(2).joinToString(" | "))
-                val feedbackTask=task
-                enqueued=ledger.captureQueue.enqueue(task,pkg,automatic,processorFactory) { message,loading ->
-                    feedback(message,loading,if(!loading && message.startsWith("已记账"))ledger.tasks.recordId(feedbackTask) else null,automatic)
-                }
+                enqueued=ledger.captureQueue.enqueueCapture(task,pkg,automatic,image,authorization,::acquiring,timing,processorFactory)
                 if(!enqueued)throw RecognitionException("识别任务较多，请稍后重新摇一摇补录")
+                if(timing!=null)lastRecognitionTiming=timing
                 ledger.changed()
             } catch(blocked:PrivacyBlocked) {
                 if(page!=null)paymentMonitor.rejectFrame(page)
@@ -308,6 +317,7 @@ open class ScreenCaptureService:AccessibilityService() {
                 }
                 if(allowed())feedback(message)
             } finally {
+                if(!enqueued)timing?.stop()
                 bitmap?.recycle()
                 if(requestId==id) { busy.set(false);activeAutomatic=null;activePackage=null;job=null;paymentMonitor.schedule() }
             }
@@ -338,21 +348,23 @@ open class ScreenCaptureService:AccessibilityService() {
             if(continuation.isActive)continuation.resumeWithException(RecognitionException("无法获取截图，请检查无障碍状态"))
         }
     }
-    private fun feedback(message:String,loading:Boolean=false,recordId:Long?=null,automatic:Boolean=false) {
-        ledger.channels.status(message);ledger.changed()
-        if(current===this)banner.show(message,loading,recordId=recordId,automatic=automatic)
-    }
+    private fun feedback(message:String) { showQueuedFeedback(message,false,null) }
     internal fun showReadinessFeedback(message:String) { if(current===this)banner.show(message) }
-    /** Also used by disk-backed jobs resumed without a new foreground capture callback. */
-    internal fun showQueuedFeedback(message:String,loading:Boolean,recordId:Long?,automatic:Boolean=false)=feedback(message,loading,recordId,automatic)
+    /** 进度属于单次任务，持久状态仅保留结果，避免撤权后仍展示排队文案。 */
+    internal fun showQueuedFeedback(message:String,loading:Boolean,recordId:Long?,automatic:Boolean=false,
+        taskId:Long?=null,timing:RecognitionTiming?=null):(()->Unit)? {
+        if(!loading) { ledger.channels.status(message);ledger.changed() }
+        if(current===this)return banner.showTimed(message,loading,null,recordId,automatic,timing,taskId)
+        timing?.stop()
+        return null
+    }
     override fun onInterrupt() { cancelAcquisition() }
     private fun releaseConnection() {
         connectionRestore?.cancel();connectionRestore=null
         captureServiceStopped();knownWindows.clear()
         ledger.captureHealth.suspendForMissingPermission()
+        // 由仍持有连接的运行时停止保活，避免旧连接的 onDestroy 误停新连接。
         CaptureRuntime.detach(this)
-        // 无障碍已解绑，保活服务失去意义，立即撤掉常驻通知。
-        CaptureKeepAliveService.stop(this)
         if(current===this)current=null
         ledger.changed()
     }

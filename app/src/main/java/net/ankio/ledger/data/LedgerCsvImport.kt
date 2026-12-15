@@ -87,7 +87,7 @@ object LedgerCsvImport {
         db.beginTransaction()
         try {
             val selected=select(store,document.records)
-            val count=store.merge(selected)
+            val count=store.mergeRestored(selected, emptyList(), emptyList(), emptyList(), WriteKind.CSV)
             db.setTransactionSuccessful()
             Result(count,document.records.size-count,document.errors.size+document.skippedTransfers)
         } finally { db.endTransaction() }

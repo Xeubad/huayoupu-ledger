@@ -28,9 +28,10 @@ class AssistantRuntimeTest {
     private val zone = ZoneId.systemDefault()
     private fun at(day: String) = LocalDate.parse(day).atStartOfDay(zone).toInstant().toEpochMilli()
 
-    private fun row(day: String, amount: Long, merchant: String, note: String = "", category: String = "餐饮") = LedgerRecord(
+    private fun row(day: String, amount: Long, merchant: String, note: String = "", category: String = "餐饮",
+                    direction: Direction = Direction.EXPENSE) = LedgerRecord(
         capture = Capture(Source.MANUAL, "runtime-test", "", at(day)),
-        bill = ParsedBill(amount, Direction.EXPENSE, merchant, category, at(day), null, true, "", true),
+        bill = ParsedBill(amount, direction, merchant, category, at(day), null, true, "", true),
         state = RecordState.POSTED,
         note = note,
     )
@@ -160,7 +161,7 @@ class AssistantRuntimeTest {
         assertTrue("结论应当包含数量提示: $explanation", explanation.contains("10 笔"))
     }
 
-    /** 分类不存在时，本机把可用一级分类回给模型，模型才能换条件重试。 */
+    /** 工具失败时仅回传固定提示，查询词可能来自本地澄清或继承的条件。 */
     @Test
     fun missingCategoryReturnsHintToModel() = withStore { store ->
         store.merge(listOf(row("2026-11-02", 1000, "合成外卖", category = "餐饮")))
@@ -182,9 +183,8 @@ class AssistantRuntimeTest {
             .getString("content")
         val payload = JSONObject(toolContent)
         assertEquals("invalid_filter", payload.getString("status"))
-        assertTrue("message=$toolContent", payload.getString("message").contains("可用一级分类"))
-        assertTrue("message=$toolContent", payload.getString("message").contains("餐饮"))
-        // 提示只带内置分类名，账本记录不能随错误出站。
+        assertTrue(payload.getString("message").contains("查询条件"))
+        assertFalse(toolContent.contains("外卖"))
         assertFalse(toolContent.contains("合成外卖"))
     }
 
@@ -228,9 +228,9 @@ class AssistantRuntimeTest {
         assertEquals("report", cards.single().getString("kind"))
     }
 
-    /** 简单金额可只给最终文字，过程文案和不存在的卡片都不能进入用户界面。 */
+    /** 具体金额按本地查询生成，仍保留追问条件。 */
     @Test
-    fun amountQuestionUsesFinalAnswerAndKeepsCarryWithoutCard() = withStore { store ->
+    fun amountQuestionUsesLocalSummaryAndKeepsCarry() = withStore { store ->
         store.merge(listOf(row("2026-11-02", 1000, "合成外卖", category = "餐饮/外卖"),
             row("2026-11-02", 2000, "合成咖啡", category = "餐饮/咖啡")))
         assertTrue(store.addCategory(net.ankio.ledger.data.CustomCategory("外卖", Direction.EXPENSE, "餐饮")))
@@ -248,14 +248,90 @@ class AssistantRuntimeTest {
                 question = "这个月外卖花了多少", onCard = { cards += it }, onCarry = { carry = it },
             )
         }
-        assertEquals("这个月外卖花了 10.00 元", result.explanation)
-        assertTrue(cards.isEmpty())
+        assertTrue(result.explanation.contains("支出 10.00 元"))
+        assertTrue(result.explanation.contains("餐饮/外卖"))
+        assertTrue(cards.single().getBoolean("localFallback"))
         assertEquals("餐饮/外卖", carry?.getString("category"))
         val messages = transport.requests.last().getJSONArray("messages")
         val sent = JSONObject(messages.getJSONObject(messages.length() - 1).getString("content"))
         assertEquals(1000L, sent.getJSONObject("summary").getJSONObject("totals").getLong("expense"))
         val parent = query.execute("ledger_summary", JSONObject(args).put("category", "餐饮"), null)
         assertEquals(3000L, parent.getJSONObject("card").getJSONObject("totals").getLong("expense"))
+    }
+
+    @Test fun invalidNumbersRestoreLocalCardEvenWhenModelHidesIt() = withStore { store ->
+        store.merge(listOf(
+            row("2026-11-02", 1000, "合成支出"),
+            row("2026-11-03", 500, "合成收入甲", direction = Direction.INCOME),
+            row("2026-11-04", 501, "合成收入乙", direction = Direction.INCOME),
+        ))
+        val args = """{"from":"2026-11-01","through":"2026-11-30"}"""
+        for (claim in listOf("本期支出 10.01 元，共 2 笔", "上期支出 10.00 元", "支出 999.99",
+            "收入 １０００", "支出十万元", "上涨 1%")) {
+            val transport = FakeTransport(listOf(FakeTransport.toolCall("ledger_summary", args),
+                FakeTransport.text("$claim\n[[cards:none]]")))
+            val cards = mutableListOf<JSONObject>()
+            val result = runBlocking {
+                AssistantRuntime(AssistantQueryService(store, zone), transport).run(
+                    "https://example.invalid/v1", "k", "m", "本月支出", onCard = { cards += it })
+            }
+            assertFalse(result.explanation.contains(claim))
+            assertTrue(result.explanation.contains("支出 10.00 元（1 笔）"))
+            assertTrue(result.explanation.contains("收入 10.01 元（2 笔）"))
+            assertEquals(1000L, cards.single().getJSONObject("totals").getLong("expense"))
+        }
+    }
+
+    @Test fun suggestionsUseAlignedLocalExpensesAndExactSources() = withStore { store ->
+        store.merge(listOf(
+            row("2024-02-12", 300, "合成店", category = "餐饮/早餐"),
+            row("2024-03-12", 850, "合成店", category = "餐饮/午餐"),
+            row("2024-03-13", 900, "微信支付", category = "交通/公交"),
+            row("2024-03-30", 3000, "对齐范围外"),
+        ))
+        val query = AssistantQueryService(store, zone) { LocalDate.parse("2024-03-30") }
+        val transport = FakeTransport(emptyList())
+        val runtime = AssistantRuntime(query, transport)
+        fun slice(month: String, day: Int, amount: Long, count: Int) = JSONObject()
+            .put("from", "$month-01").put("through", "$month-$day").put("amountCents", amount).put("count", count)
+        val input = JSONObject().put("metric", "expense").put("period", "month").put("reimbursement", "")
+            .put("range", slice("2024-03", 30, 4750, 3)).put("current", slice("2024-03", 29, 1750, 2))
+            .put("previous", slice("2024-02", 29, 300, 1))
+        val result = runtime.localSuggestions(input, 5000)
+        assertEquals(5000L, result.getLong("budgetCents"))
+        for ((kind, name) in mapOf("merchant" to "合成店", "category" to "交通")) {
+            val change = result.getJSONObject(kind)
+            assertEquals(name, change.getString("name"))
+            for (side in listOf("current", "previous")) {
+                val source = change.getJSONObject(side)
+                val records = query.reportRecords(source.getJSONObject("detail"), name.takeIf { kind == "category" }, 0, 0)
+                assertEquals(source.getLong("amount"), records.getLong("amount"))
+                assertEquals(source.getInt("count"), records.getInt("count"))
+            }
+        }
+        input.getJSONObject("current").put("amountCents", 1751)
+        assertTrue(runCatching { runtime.localSuggestions(input, 5000) }.isFailure)
+        input.getJSONObject("current").put("amountCents", 1750).put("count", 1)
+        assertTrue(runCatching { runtime.localSuggestions(input, 5000) }.isFailure)
+        assertTrue(transport.requests.isEmpty())
+    }
+
+    @Test fun analysisOnlySendsTheApprovedComparison() = withStore { store ->
+        val input = JSONObject("""{"consent":true,"metric":"expense","revision":"secret","history":"secret",
+            "current":{"from":"2024-03-01","through":"2024-03-29","amountCents":1250,"count":3,"merchant":"secret"},
+            "previous":{"from":"2024-02-01","through":"2024-02-29","amountCents":1000,"count":2}}""")
+        val answer = """{"currentCents":1250,"previousCents":1000,"currentCount":3,"previousCount":2,"changePercent":25,"focus":"category"}"""
+        val transport = FakeTransport(listOf(FakeTransport.text(answer)))
+        val result = runBlocking {
+            AssistantRuntime(AssistantQueryService(store, zone), transport).analyze(
+                "https://example.invalid/v1", "k", "m", input)
+        }
+        assertEquals("category", result.getString("focus"))
+        val request = transport.requests.single()
+        assertFalse(request.has("tools"))
+        assertFalse(request.toString().contains("secret"))
+        assertEquals(2, request.getJSONArray("messages").length())
+        assertTrue(request.toString().contains("1250"))
     }
 
     /** 商户有多个匹配时，运行层把候选交给页面，不自己挑一个。 */

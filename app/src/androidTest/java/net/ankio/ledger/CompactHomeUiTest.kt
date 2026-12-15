@@ -17,7 +17,7 @@ import java.io.File
 class CompactHomeUiTest {
     @Test fun captureCompactSurfaces() {
         val inst=InstrumentationRegistry.getInstrumentation();val context=inst.targetContext
-        assumeTrue(context.packageName=="net.ankio.ledger.qa")
+        requireDeviceQaTarget(context)
         assumeTrue(InstrumentationRegistry.getArguments().getString("evidence")=="true")
         val app=context.applicationContext as LedgerApp
         val ids=mutableListOf<Long>();val budget=MonthlyBudget(context);val savedBudget=budget.cents()

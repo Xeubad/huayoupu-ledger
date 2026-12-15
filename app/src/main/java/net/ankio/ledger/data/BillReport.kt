@@ -77,9 +77,8 @@ class BillReports(private val store:LedgerStore) {
         val args=mutableListOf(from.toString(),end.toString())
         if(criteria.direction.isNotEmpty()) { where.append(" AND r.direction=?");args+=criteria.direction }
         if(criteria.category.isNotEmpty()) {
-            // 选一级时包含其全部二级；选“一级/二级”时精确命中。
-            where.append(" AND ${CategoryCatalog.matchesSql("r.category")}")
-            repeat(3) { args += criteria.category }
+            where.append(" AND ${CategoryCatalog.directMatchesSql()}")
+            args += CategoryCatalog.directMatchArgs(criteria.category)
         }
         if(criteria.reimbursement.isNotEmpty()) { where.append(" AND r.requires_reimbursement=?");args+=if(criteria.reimbursement=="required")"1" else "0" }
         if(criteria.tags.isNotEmpty()) {

@@ -34,7 +34,7 @@ class MintDialog(val context: Context, title: String, subtitle: String = "", clo
         }
     }.apply {
         orientation = LinearLayout.VERTICAL
-        background = shape(Color.WHITE, 26)
+        background = shape(Color.rgb(251,247,240), 26)
         setPadding(0,dp(12),0,0)
     }
     init {
@@ -76,7 +76,7 @@ class MintDialog(val context: Context, title: String, subtitle: String = "", clo
         root.tag=pageTag
         // 横杠本身只有 4dp 高，单独给它 16dp 的触摸区，才能稳稳地往上拖。
         val grip=FrameLayout(context).apply { tag="sheet-drag-handle";setPadding(0,dp(6),0,dp(4));isClickable=true }
-        grip.addView(View(context).apply { background=shape(Color.rgb(196,217,206),2);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO },FrameLayout.LayoutParams(dp(30),dp(4),Gravity.CENTER_HORIZONTAL))
+        grip.addView(View(context).apply { background=shape(LINE,2);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO },FrameLayout.LayoutParams(dp(30),dp(4),Gravity.CENTER_HORIZONTAL))
         root.addView(grip,0,LinearLayout.LayoutParams(-1,-2))
         (root.background as GradientDrawable).cornerRadii=floatArrayOf(dp(30).toFloat(),dp(30).toFloat(),dp(30).toFloat(),dp(30).toFloat(),0f,0f,0f,0f)
         root.setOnApplyWindowInsetsListener(null)
@@ -107,7 +107,7 @@ class MintDialog(val context: Context, title: String, subtitle: String = "", clo
     fun button(value: String, primary: Boolean = false) = Button(context).apply {
         text = value; textSize = 14f; isAllCaps = false; minHeight = dp(48); minimumHeight = dp(48)
         setPadding(dp(12),dp(8),dp(12),dp(8)); setTextColor(if(primary)Color.WHITE else GREEN)
-        background = RippleDrawable(ColorStateList.valueOf(0x25308060),shape(if(primary)GREEN else PALE,if(primary)20 else 12),shape(Color.WHITE,if(primary)20 else 12))
+        background = RippleDrawable(ColorStateList.valueOf(0x25C87842),shape(if(primary)GREEN else PALE,if(primary)20 else 12),shape(Color.WHITE,if(primary)20 else 12))
         backgroundTintList = null
         stateListAnimator = null
     }
@@ -129,11 +129,11 @@ class MintDialog(val context: Context, title: String, subtitle: String = "", clo
         }
     }
     companion object {
-        val GREEN = Color.rgb(39,158,128)
-        val PALE = Color.rgb(227,243,239)
-        val INK = Color.rgb(16,20,33)
-        val MUTED = Color.rgb(105,118,139)
-        val LINE = Color.rgb(224,230,236)
+        val GREEN = Color.rgb(140,66,28)
+        val PALE = Color.rgb(246,224,204)
+        val INK = Color.rgb(60,48,40)
+        val MUTED = Color.rgb(105,85,74)
+        val LINE = Color.rgb(220,202,189)
         fun confirm(context: Context, title: String, message: String, positive: String, onConfirm: () -> Unit) {
             val sheet = MintDialog(context,title)
             sheet.content.addView(sheet.text(message,14,MUTED))

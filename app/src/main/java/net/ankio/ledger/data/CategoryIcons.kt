@@ -101,8 +101,11 @@ internal object CategoryIcons {
 data class CategoryIcon(val direction: Direction, val path: String, val icon: String) {
     internal fun validate() {
         require(icon in CategoryIcons.choices) { "分类图标无效" }
-        val parts = path.split('/')
-        require(parts.size in 1..2) { "分类路径无效" }
-        parts.forEach { CustomCategory(it, direction).validate() }
+        if (CategoryCatalog.isTopLevel(direction, path)) return
+        val parent = CategoryCatalog.parentOf(direction, path)
+        if (parent != null && !CategoryCatalog.isTopLevel(direction, parent)) {
+            CustomCategory(parent, direction).validate()
+        }
+        CustomCategory(path.removePrefix("${parent.orEmpty()}/"), direction, parent).validate()
     }
 }

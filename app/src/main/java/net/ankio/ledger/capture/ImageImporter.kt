@@ -14,8 +14,8 @@ import net.ankio.ledger.ocr.RecognitionException
 sealed class ImageImportState {
     data object Idle : ImageImportState()
     data object Working : ImageImportState()
-    data class Finished(val result: IngestResult) : ImageImportState()
-    data class Failed(val message: String) : ImageImportState()
+    data class Finished(val result: IngestResult, val taskId: Long = 0, val origin: String? = null) : ImageImportState()
+    data class Failed(val message: String, val taskId: Long = 0, val origin: String? = null) : ImageImportState()
 }
 
 /** Imports survive Activity recreation. The original Uri is used only for the duration of the job. */
@@ -28,20 +28,38 @@ class ImageImporter(private val app: LedgerApp, private val client: net.ankio.le
     @Volatile var activeTask:Long?=null
         private set
 
+    @Volatile var activeOrigin: String? = null
+        private set
+
+    @Synchronized fun consume(result: ImageImportState): Boolean {
+        if (result !is ImageImportState.Finished && result !is ImageImportState.Failed) return false
+        if (state.value !== result) return false
+        state.value = ImageImportState.Idle
+        return true
+    }
+
+    @Synchronized private fun finish(token: Long, result: ImageImportState) {
+        if (generation != token) return
+        if (result == ImageImportState.Idle) previewBytes = null
+        activeTask = null
+        activeOrigin = null
+        state.value = result
+    }
+
     @Synchronized fun cancel() {
-        generation++; job?.cancel(); job = null; previewBytes = null
+        generation++; job?.cancel(); job = null; previewBytes = null; activeOrigin = null
         activeTask?.let { app.tasks.update(it,"CANCELLED","识别已停止，可以重新导入截图");app.changed() };activeTask=null
         state.value = ImageImportState.Idle
     }
 
-    /** [requireReview] 为 true 时来自系统分享：即使识别可靠也只进待确认，不直接入账。
-     *  返回本次识别任务 ID；已有任务在跑时返回 null（调用方据此提示「正在识别」）。 */
-    @Synchronized fun start(uri: Uri, requireReview: Boolean = false): Long? {
+    /** 手选与系统分享均须确认，来源仅决定识别配置和完成后的界面行为。 */
+    @Synchronized fun start(uri: Uri, origin: String = "image"): Long? {
+        require(origin == "image" || origin == "share")
         if (state.value == ImageImportState.Working) return null
         val token = ++generation
         val recognitionGeneration = app.recognitionSession.generation
         previewBytes = null
-        val origin = if (requireReview) "share" else "image"
+        activeOrigin = origin
         val taskId=app.tasks.create(Source.IMAGE,origin);activeTask=taskId;app.changed()
         state.value = ImageImportState.Working
         job = app.scope.launch {
@@ -53,20 +71,24 @@ class ImageImporter(private val app: LedgerApp, private val client: net.ankio.le
                 }
                 val image = try { client.prepareScreenshot(preview) } finally { preview.recycle() }
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                if (generation != token || app.recognitionSession.generation != recognitionGeneration) throw CancellationException("识别已停止")
-                previewBytes = image
-                app.changed()
-                val processor = CaptureProcessor(app, client)
                 val allowed = { generation == token && app.recognitionSession.generation == recognitionGeneration }
-                val result = if (requireReview) processor.processShared(image, Source.IMAGE, origin, taskId, allowed)
-                    else processor.processPrepared(image, Source.IMAGE, origin, taskId, allowed)
-                if (generation == token) state.value = ImageImportState.Finished(result)
-            } catch (cancelled: CancellationException) { app.tasks.update(taskId,"CANCELLED","识别已停止，可以重新导入截图");app.changed();throw cancelled }
-            catch (error: Exception) {
+                synchronized(this@ImageImporter) {
+                    if (!allowed()) throw CancellationException("识别已停止")
+                    previewBytes = image
+                }
+                app.changed()
+                val result = CaptureProcessor(app, client).processShared(image, Source.IMAGE, origin, taskId, allowed)
+                finish(token, ImageImportState.Finished(result, taskId, origin))
+            } catch (cancelled: CancellationException) {
+                app.tasks.update(taskId,"CANCELLED","识别已停止，可以重新导入截图")
+                finish(token, ImageImportState.Idle)
+                app.changed()
+                throw cancelled
+            } catch (error: Exception) {
                 val message=(error as? RecognitionException)?.userMessage ?: "识别失败，请换一张清晰截图重试"
                 app.tasks.update(taskId,"FAILED",message);app.changed()
-                if (generation == token) state.value = ImageImportState.Failed(message)
-            } finally { if(generation==token)activeTask=null }
+                finish(token, ImageImportState.Failed(message, taskId, origin))
+            }
         }
         return taskId
     }

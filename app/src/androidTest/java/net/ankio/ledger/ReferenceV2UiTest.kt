@@ -30,7 +30,9 @@ class ReferenceV2UiTest {
                 web.ready()
                 web.run("document.querySelector('[aria-label=\"添加记账\"]').click()")
                 web.await("manualOpen && !document.querySelector('#manual-panel').hidden")
-                web.run("document.querySelector('#manual-type [data-type=\"expense\"]').click();document.querySelector('#category-grid [data-category-parent=\"交通\"]').click();document.querySelector('#manual-amount').value='12.34';document.querySelector('#manual-note').value=${quote(prefix + " 支出")};document.querySelector('#manual-note').dispatchEvent(new Event('input',{bubbles:true}))")
+                web.run("document.querySelector('#manual-type [data-type=\"expense\"]').click();document.querySelector('#category-grid [data-category-parent=交通]').click()")
+                web.await("document.querySelector('#category-grid [data-category-parent=交通][aria-expanded=true]') && document.querySelector('#category-grid .category-children [data-category=交通]')")
+                web.run("document.querySelector('#category-grid .category-children [data-category=交通]').click();document.querySelector('#manual-amount').value='12.34';document.querySelector('#manual-note').value=${quote(prefix + " 支出")};document.querySelector('#manual-note').dispatchEvent(new Event('input',{bubbles:true}))")
                 scenario.recreate()
                 web.ready()
                 web.await("manualOpen && !document.querySelector('#manual-panel').hidden && document.querySelector('#manual-amount').value==='12.34' && document.querySelector('#manual-note').value===${quote(prefix + " 支出")} && document.querySelector('#category-grid [data-category-parent=\"交通\"]').classList.contains('active')")
@@ -101,24 +103,43 @@ class ReferenceV2UiTest {
         val prefix = "V2-${UUID.randomUUID()}"
         // Native length limit is deliberately respected despite UUID isolation.
         val category = "分类" + UUID.randomUUID().toString().take(8)
+        val choice = "#category-grid [data-category-parent=\"$category\"]"
+        fun createdCategory() = app.store.customCategories().singleOrNull {
+            it.direction == Direction.EXPENSE && it.name == category && it.parent.isNullOrEmpty()
+        }
+        assertNull(createdCategory())
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val web = WebUiProbe(scenario)
             web.ready()
             try {
-                web.run("go('manual');document.querySelector('#manual-type [data-type=\"expense\"]').click();document.querySelector('#manage-category').click()")
-                web.run("document.getElementById('category-create').click()")
-                web.await("document.querySelector('#new-category-name') && document.querySelector('#save-category')")
+                web.run("document.querySelector('[aria-label=添加记账]').click()")
+                web.await("manualOpen && !document.querySelector('#manual-panel').hidden")
+                web.run("document.querySelector('#manual-type [data-type=expense]').click();document.querySelector('#manage-category').click()")
+                web.await("document.querySelector('#category-manager [data-kind=expense][aria-pressed=true]') && document.querySelector('#category-create:enabled')")
+                web.run("document.querySelector('#category-create').click()")
+                web.await("document.querySelector('#category-editor #new-category-name') && document.querySelector('#new-category-parent').value==='' && document.querySelector('#save-category:enabled')")
                 web.run("document.querySelector('#new-category-name').value=${quote(category)};document.querySelector('#save-category').click()")
-                web.await("JSON.parse(LedgerNative.snapshot()).customCategories.expense.some(c=>c.name===${quote(category)}&&!c.parent)")
-                web.run("closeSheet()")
+                web.await("document.querySelector('#category-manager [data-category-open=\"$category\"]') && JSON.parse(LedgerNative.snapshot()).customCategories.expense.some(c=>c.name===${quote(category)}&&!c.parent)")
+                web.run("document.querySelector('#category-back').click()")
+                web.await("manualOpen && !document.querySelector('#sheet').open && !sheetClosing")
                 scenario.recreate()
                 web.ready()
-                web.await("document.querySelector('#category-grid [data-category-parent=\"$category\"]')")
-                web.run("document.querySelector('#category-grid [data-category-parent=\"$category\"]').click();document.querySelector('#manual-amount').value='3.21';document.querySelector('#manual-note').value=${quote(prefix)};document.querySelector('#manual-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))")
-                web.await("JSON.parse(LedgerNative.snapshot()).records.some(r=>r.note===${quote(prefix)}&&r.category===${quote(category)}&&r.amountCents===321)")
+                web.await("manualOpen && document.querySelector('$choice')")
+                web.run("document.querySelector('$choice').click()")
+                web.await("manualCategory===${quote(category)} && document.querySelector('$choice[aria-pressed=true]')")
+                web.run("document.querySelector('#manual-amount').click()")
+                web.await("!document.querySelector('#manual .entry-keyboard').hidden")
+                web.run("""
+                    for (const key of '3.21') document.querySelector('#manual .entry-keyboard [aria-label="'+key+'"]').click();
+                    document.querySelector('#manual-note').value=${quote(prefix)};
+                    document.querySelector('#manual-note').dispatchEvent(new Event('input',{bubbles:true}));
+                """.trimIndent())
+                web.await("document.querySelector('#manual-amount').value==='3.21' && document.querySelector('#manual .entry-save:enabled')")
+                web.run("document.querySelector('#manual .entry-save').click()")
+                web.await("JSON.parse(LedgerNative.snapshot()).records.some(r=>r.note===${quote(prefix)}&&r.category===${quote(category)}&&r.amountCents===321&&r.direction==='EXPENSE'&&r.source==='MANUAL')")
             } finally {
-                web.run("LedgerNative.deleteCategory(${quote(category)},'expense','')")
                 cleanupRecords(prefix)
+                createdCategory()?.let { app.store.deleteCategory(it); app.changed() }
             }
         }
     }

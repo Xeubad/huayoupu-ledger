@@ -3,6 +3,7 @@ package net.ankio.ledger.core
 enum class Source { OCR, IMAGE, SMS, NOTIFICATION, MANUAL }
 enum class Direction { EXPENSE, INCOME }
 enum class RecordState { POSTED, REVIEW }
+enum class CategoryChoiceSource { USER, BRAND, HISTORY, AI, LOCAL, CHANNEL, FALLBACK }
 
 data class Capture(
     val source: Source,
@@ -22,7 +23,11 @@ data class ParsedBill(
     val reason: String,
     val timeExplicit: Boolean = false,
     val refund: RefundInfo? = null,
-)
+    /** 从识别到入库重判期间保留分类来源，供入库决定学习资格。 */
+    val categorySource: CategoryChoiceSource? = null,
+) {
+    val merchantTrusted: Boolean get() = isTrustedMerchant(merchant)
+}
 
 /** Completed refund evidence; amountCents is always computed locally from these cents. */
 data class RefundInfo(

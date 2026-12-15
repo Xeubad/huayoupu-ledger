@@ -48,24 +48,19 @@ class VisionAiSettings(context: Context) {
     fun visionCapabilityEnabled(): Boolean = preferences.getBoolean("visionEnabled", true)
 
     @Synchronized fun setVisionCapabilityEnabled(enabled: Boolean) {
-        preferences.edit().putBoolean("visionEnabled", enabled).apply()
+        change().putBoolean("visionEnabled", enabled).apply()
     }
 
-    /** 自动记账（payment_auto:）永不走云端；其余手动入口在配置完整时允许。 */
-    fun allows(origin: String): Boolean {
+    @Synchronized internal fun snapshot(): ConsentSnapshot {
         val current = config()
-        return current.enabled && current.consent && current.baseUrl.isNotBlank() &&
-            current.model.isNotBlank() && apiKey() != null && !origin.startsWith("payment_auto:") &&
-            visionCapabilityEnabled()
+        val capability = visionCapabilityEnabled()
+        val key = if (current.enabled && current.consent && current.hasApiKey && capability) apiKey() else null
+        return ConsentSnapshot(current, key, capability, preferences.getLong("visionGeneration", 0))
     }
 
-    /** 自动记账的分类补全：商户记忆未命中时允许模型参与，仅用于给出分类。 */
-    fun allowsAutomaticCategory(origin: String): Boolean {
-        val current = config()
-        return origin.startsWith("payment_auto") && current.enabled && current.consent &&
-            current.baseUrl.isNotBlank() && current.model.isNotBlank() && apiKey() != null &&
-            visionCapabilityEnabled()
-    }
+    fun allows(origin: String): Boolean = allowRemote(RecognitionOrigin.parse(origin), snapshot())
+
+    private fun change() = preferences.edit().putLong("visionGeneration", preferences.getLong("visionGeneration", 0) + 1)
 
     @Synchronized fun save(
         enabled: Boolean,
@@ -76,7 +71,7 @@ class VisionAiSettings(context: Context) {
         retries: Int,
         apiKey: String?,
     ) {
-        val editor = preferences.edit()
+        val editor = change()
             .putBoolean("enabled", enabled)
             .putBoolean("consent", consent)
             .putString("provider", provider)
@@ -89,7 +84,7 @@ class VisionAiSettings(context: Context) {
     }
 
     @Synchronized fun clearApiKey() {
-        preferences.edit().remove(KEY_CIPHER).commit()
+        change().remove(KEY_CIPHER).commit()
     }
 
     private fun key(): SecretKey {

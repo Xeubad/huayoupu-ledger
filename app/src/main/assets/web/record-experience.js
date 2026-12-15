@@ -29,6 +29,12 @@ const RecordExperience=(()=>{
  function restore(value){if(!value)return;manual={accountUid:value.accountUid??null,accountSpecified:true,occurredAt:Number.isFinite(value.occurredAt)?value.occurredAt:Date.now()};manualFields()}
  function init(){
   if(ready)return;ready=true;
+  const pad=document.querySelector('#manual .entry-keyboard');
+  new MutationObserver(()=>{
+   if(pad.hidden&&!$('manual-panel').hidden&&pad.contains(document.activeElement)){
+    $('manual-amount').focus({preventScroll:true});
+   }
+  }).observe(pad,{attributes:true,attributeFilter:['hidden']});
   const fields=document.createElement('div');fields.className='manual-account-time';fields.innerHTML=`<button id="manual-account" type="button"></button><label class="manual-date" for="manual-time">${icon('calendar-days')}<span id="manual-date-label">今天</span>${icon('chevron-down')}<input id="manual-time" type="datetime-local" aria-label="收入或支出交易时间"/></label>`;
   document.querySelector('#manual .entry-import').before(fields);
   $('manual-account').onclick=()=>AccountExperience.choose(manualType==='income'?'选择存入账户':'选择支出账户',manual.accountUid,uid=>setManualAccount(uid));

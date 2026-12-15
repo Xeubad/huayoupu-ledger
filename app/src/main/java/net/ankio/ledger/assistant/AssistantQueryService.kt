@@ -1,5 +1,6 @@
 package net.ankio.ledger.assistant
 
+import net.ankio.ledger.core.isTrustedMerchant
 import net.ankio.ledger.data.BillTags
 import net.ankio.ledger.data.CategoryCatalog
 import net.ankio.ledger.data.LedgerStore
@@ -24,7 +25,7 @@ class AssistantQueryService(
 ) {
 
     /** 解析后的筛选条件；只在本地流转，不进入任何出站内容。 */
-    private data class Filters(
+    internal data class Filters(
         val from: LocalDate,
         val through: LocalDate,
         val direction: String = "",
@@ -504,7 +505,10 @@ class AssistantQueryService(
     private fun resolveMerchant(term: String): String {
         val all = mutableListOf<String>()
         store.readableDatabase.rawQuery("SELECT DISTINCT merchant FROM records WHERE merchant<>'' AND state='POSTED' LIMIT 2000", null).use { c ->
-            while (c.moveToNext()) all += c.getString(0)
+            while (c.moveToNext()) {
+                val name = c.getString(0)
+                if (isTrustedMerchant(name)) all += name
+            }
         }
         all.firstOrNull { it == term }?.let { return it }
         val hits = all.filter { it.contains(term) }
@@ -601,16 +605,52 @@ class AssistantQueryService(
         val amount = ReimbursementStore.statisticalAmountSql()
         val (condition, args) = where(f)
         val column = if (by == "merchant") "r.merchant" else CATEGORY_GROUP
-        val limitSql = if (limit == null) "" else " LIMIT $limit"
+        val limitSql = if (limit == null || by == "merchant") "" else " LIMIT $limit"
         val rows = JSONArray()
         store.readableDatabase.rawQuery(
             "SELECT $column,COALESCE(SUM($amount),0),COUNT(*) FROM records r WHERE $condition GROUP BY 1 ORDER BY 2 DESC,1$limitSql",
             args.toTypedArray(),
         ).use { c ->
-            while (c.moveToNext()) rows.put(JSONObject().put("name", c.getString(0)).put("amount", c.getLong(1)).put("count", c.getInt(2)))
+            while ((limit == null || rows.length() < limit) && c.moveToNext()) {
+                val name = c.getString(0)
+                if (by == "merchant" && !isTrustedMerchant(name)) continue
+                rows.put(JSONObject().put("name", name).put("amount", c.getLong(1)).put("count", c.getInt(2)))
+            }
         }
         return rows
     }
+
+    /** 统计页的金额和笔数只用于核对，建议使用本机重新查询的分组。 */
+    internal fun checkedExpenses(slice: JSONObject, reimbursement: String): Filters {
+        val from = LocalDate.parse(slice.getString("from"))
+        val through = LocalDate.parse(slice.getString("through"))
+        require(from <= through && reimbursement in setOf("", "required", "notRequired"))
+        val filter = Filters(from, through, "EXPENSE", reimbursement = reimbursement)
+        val local = totals(filter)
+        fun integer(key: String): Long = when (val value = slice.get(key)) {
+            is Long -> value
+            is Int -> value.toLong()
+            else -> throw IllegalArgumentException("统计数字无效")
+        }
+        require(integer("amountCents") == local.expense && integer("count") == local.expenseCount.toLong())
+        return filter
+    }
+
+    internal fun isBudgetMonth(filter: Filters): Boolean {
+        val start = filter.from
+        return filter.reimbursement.isEmpty() && start.dayOfMonth == 1 &&
+            filter.through == minOf(start.plusMonths(1).minusDays(1), today())
+    }
+
+    internal fun expenseGroups(filter: Filters, by: String): Map<String, JSONObject> {
+        val rows = group(filter, by)
+        return (0 until rows.length()).associate { index ->
+            val row = rows.getJSONObject(index)
+            row.optString("name") to row
+        }
+    }
+
+    internal fun expenseDetail(filter: Filters, merchant: String?) = detailArgs(filter.copy(merchant = merchant))
 
     /** 报告明细与合计共用筛选；点分类只收窄范围，不替换原查询的二级分类。 */
     fun reportRecords(detail: JSONObject, category: String?, beforeAt: Long, beforeId: Long): JSONObject {

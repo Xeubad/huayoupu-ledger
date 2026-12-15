@@ -71,10 +71,15 @@ object CategoryCatalog {
      */
     fun usable(names: List<String>, direction: Direction, disabled: Set<String>): List<String> {
         if (disabled.isEmpty()) return names
-        val groups = groups(direction)
         return names.filterNot { path ->
-            path in disabled || groups.any { it.name in disabled && path.startsWith(it.name + "/") }
+            path in disabled || parentOf(direction, path) in disabled
         }
+    }
+
+    /** 内置一级名可以包含斜杠（会员/通讯），子名本身不含斜杠。 */
+    fun parentOf(direction: Direction, path: String): String? {
+        if ('/' !in path || isTopLevel(direction, path)) return null
+        return path.substringBeforeLast('/')
     }
 
     /** path 只接受「一级名」或「一级/二级」。 */
@@ -106,6 +111,19 @@ object CategoryCatalog {
      */
     fun matchesSql(column: String = "r.category", path: String = "?"): String =
         "($column = $path OR substr($column, 1, length($path) + 1) = $path || '/')"
+
+    private val slashRootsSql = Direction.entries.flatMap { direction ->
+        topLevelNames(direction).filter { '/' in it }.map { name ->
+            "(r.direction='${direction.name}' AND r.category='${name.replace("'", "''")}')"
+        }
+    }.joinToString(" OR ").ifEmpty { "0" }
+
+    /** 与 parentOf 同口径。选中值命中自身及直属子项，含斜杠的独立一级优先。 */
+    internal fun directMatchesSql(path: String = "?"): String =
+        "(r.category=$path OR (substr(r.category,1,length($path)+1)=$path||'/' " +
+            "AND instr(substr(r.category,length($path)+2),'/')=0 AND NOT ($slashRootsSql)))"
+
+    internal fun directMatchArgs(path: String): List<String> = List(4) { path }
 
     /** 旧库一次性迁移的目标值；null 表示不属于旧内置分类。 */
     fun migrationTarget(direction: Direction?, category: String): String? = when (direction) {

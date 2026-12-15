@@ -1,5 +1,6 @@
 package net.ankio.ledger.data
 
+import net.ankio.ledger.requireDeviceQaTarget
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import android.graphics.Bitmap
@@ -18,9 +19,10 @@ import java.util.zip.ZipInputStream
 class ReportEvidenceTest {
     @Test fun reportFreezesOriginalMaterialsAndUsesMatchingHumanReferencesInSeparateFormats() {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val retain = InstrumentationRegistry.getArguments().getString("evidence") == "true"
+        if (retain) requireDeviceQaTarget(context)
         val key="report-freeze-${UUID.randomUUID()}";val images=ScreenshotStore(context,"$key-images")
         val ledger=LedgerStore(context,"$key.db",images)
-        val retain=context.packageName=="net.ankio.ledger.qa"&&InstrumentationRegistry.getArguments().getString("evidence")=="true"
         val out=File(if(retain)context.filesDir else context.cacheDir,if(retain)"report-export-evidence"else"$key-evidence").apply {mkdirs()}
         val frozen=File(context.cacheDir,"$key-frozen")
         try {

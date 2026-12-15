@@ -8,7 +8,6 @@ import net.ankio.ledger.core.*
 import net.ankio.ledger.data.IngestResult
 import net.ankio.ledger.ocr.*
 import org.junit.Assert.*
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -16,7 +15,7 @@ import org.junit.runner.RunWith
 class PendingReceiptRecognitionTest {
     @Test fun manualPendingReceiptIsFeedbackOnlyWhileAutomaticPaidTransferRemainsRecorded() = runBlocking {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
-        assumeTrue(context.packageName=="net.ankio.ledger.qa")
+        requireDeviceQaTarget(context)
         val app=context.applicationContext as LedgerApp
         val before=app.store.all().map {it.uid}.toSet()
         val created=mutableListOf<Long>();val saved=mutableListOf<Long>()

@@ -1,0 +1,9 @@
+<resources>
+    <color name="shizhang_surface">@color/shizhang_coffee</color>
+    <color name="shizhang_ink">@color/shizhang_cream</color>
+    <color name="shizhang_secondary">#E7CCB6</color>
+    <color name="shizhang_accent">#FFB681</color>
+    <color name="shizhang_selection">#583D2D</color>
+    <color name="shizhang_line">#785743</color>
+    <bool name="shizhang_light_bars">false</bool>
+</resources>

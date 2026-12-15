@@ -18,27 +18,47 @@ class CategoryPickerUiTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val web = WebUiProbe(scenario)
             open(web, "expense")
-            web.run("document.querySelector('[data-category-parent=餐饮]').click()")
+            assertLayout(web, keyboardVisible = false, canSave = false)
+            web.clickRecordControl("#manual-amount")
+            assertLayout(web, keyboardVisible = true, canSave = false)
+            web.clickRecordControl("#manual .entry-keyboard [aria-label=\"1\"]")
+            web.run("""
+                const note=document.getElementById('manual-note');
+                note.value='先填后选';note.dispatchEvent(new Event('input',{bubbles:true}));
+            """.trimIndent())
+            assertEquals("true", web.value("LedgerUI.back()"))
+            web.clickRecordControl("#category-grid [data-category-parent=餐饮]")
             assertEquals("餐饮", web.text("manualCategory"))
             web.await("document.querySelector('.category-children')")
             capture(web, "category-expense-expanded.png")
-            assertLayout(web)
+            assertLayout(web, keyboardVisible = false, canSave = true)
             assertExpandedVisible(web)
-            web.run("document.querySelector('[data-category=\"餐饮/奶茶咖啡\"]').click()")
+            web.clickRecordControl("#category-grid [data-category=\"餐饮/奶茶咖啡\"]")
             assertEquals("餐饮/奶茶咖啡", web.text("manualCategory"))
-            // 点了二级就进金额阶段：分类宫格收起、键盘出现，胶囊回退还能回分类。
-            assertEquals("amount", web.text("manualStage"))
-            assertLayout(web, "amount")
-            web.run("document.querySelector('#manual-stage-cat').click()")
-            assertEquals("category", web.text("manualStage"))
+            assertLayout(web, keyboardVisible = true, canSave = true)
+            web.clickRecordControl("#manual .entry-keyboard [aria-label=\"2\"]")
+            web.clickRecordControl("#manual-type [data-type=income]")
+            assertEquals("income", web.text("manualType"))
+            assertLayout(web, keyboardVisible = false, canSave = true)
+            assertInputPreserved(web)
+            web.clickRecordControl("#manual-type [data-type=expense]")
             assertEquals("餐饮/奶茶咖啡", web.text("manualCategory"))
-            // 回到分类阶段后父级展开状态未知，先确保展开，再点一次验证能收起。
-            if (web.value("!!document.querySelector('.category-children')") != "true") {
-                web.run("document.querySelector('[data-category-parent=餐饮]').click()")
-            }
-            web.await("document.querySelector('.category-children')")
-            web.run("document.querySelector('[data-category-parent=餐饮]').click()")
-            assertTrue(web.value("!document.querySelector('.category-children')") == "true")
+            assertInputPreserved(web)
+            web.clickRecordControl("#category-grid [data-category-parent=餐饮]")
+            web.await("document.querySelector('#category-grid .category-children [data-category=餐饮]')")
+            assertEquals("餐饮/奶茶咖啡", web.text("manualCategory"))
+            web.clickRecordControl("#category-grid .category-children [data-category=餐饮]")
+            assertEquals("餐饮", web.text("manualCategory"))
+            assertInputPreserved(web)
+            web.clickRecordControl("#category-grid [data-category-parent=餐饮]")
+            assertTrue(web.value("!document.querySelector('#category-grid .category-children')") == "true")
+            web.assertManualControls(keyboardVisible = true, canSave = true)
+            assertEquals("true", web.value("LedgerUI.back()"))
+            web.assertManualControls(keyboardVisible = false, canSave = true)
+            assertInputPreserved(web)
+            assertEquals("餐饮", web.text("manualCategory"))
+            assertEquals("true", web.value("LedgerUI.back()"))
+            web.await("!manualOpen && !manualClosing && document.getElementById('manual-panel').hidden")
         }
     }
 
@@ -46,11 +66,13 @@ class CategoryPickerUiTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val web = WebUiProbe(scenario)
             open(web, "income")
-            web.run("document.querySelector('[data-category-parent=职业收入]').click()")
+            web.clickRecordControl("#category-grid [data-category-parent=职业收入]")
             assertEquals("职业收入", web.text("manualCategory"))
             assertExpandedVisible(web)
-            assertLayout(web)
+            assertLayout(web, keyboardVisible = false, canSave = false)
             capture(web, "category-income-expanded.png")
+            web.clickRecordControl("#category-grid .category-children [data-category=职业收入]")
+            assertLayout(web, keyboardVisible = true, canSave = false)
         }
     }
 
@@ -67,14 +89,20 @@ class CategoryPickerUiTest {
                 }
             }
             web.await("innerHeight<=621 && innerWidth<=321")
-            web.run("document.querySelector('[data-category-parent=餐饮]').click()")
-            assertLayout(web)
+            web.clickRecordControl("#category-grid [data-category-parent=餐饮]")
+            assertLayout(web, keyboardVisible = false, canSave = false)
             assertExpandedVisible(web)
-            // 小屏进金额阶段后，键盘和保存键仍要在面板里。
-            web.run("document.querySelector('[data-category=\"餐饮/三餐\"]').click()")
-            assertEquals("amount", web.text("manualStage"))
-            assertLayout(web, "amount")
-            assertTrue("小屏保存文案须完整显示", web.value("(()=>{const e=document.querySelector('.entry-save');return e.scrollWidth<=e.clientWidth+1&&getComputedStyle(e).whiteSpace==='nowrap'})()") == "true")
+            web.clickRecordControl("#category-grid [data-category=\"餐饮/三餐\"]")
+            assertEquals("餐饮/三餐", web.text("manualCategory"))
+            assertLayout(web, keyboardVisible = true, canSave = false)
+            assertTrue("小屏保存文案须完整显示", web.value("""
+                (()=>{const e=document.querySelector('#manual .manual-actions .entry-save'),text=document.createRange();
+                text.selectNodeContents(e);
+                return e.textContent.trim()==='保存入账' && text.getClientRects().length===1 &&
+                    e.scrollWidth<=e.clientWidth+1 && e.scrollHeight<=e.clientHeight+1})()
+            """.trimIndent()) == "true")
+            web.clickRecordControl("#manual .entry-keyboard [aria-label=\"1\"]")
+            assertLayout(web, keyboardVisible = true, canSave = true)
             capture(web, "category-short-phone.png")
         }
     }
@@ -129,13 +157,18 @@ class CategoryPickerUiTest {
                     web.run("document.getElementById('category').click()")
                     web.await("document.getElementById('sheet').open && !document.querySelector('.fluid-active,.fluid-pending')")
                     assertTrue("详情分类弹层的一级、二级选项都须显示本地图标", web.value("""
-                        (()=>Array.from(document.querySelectorAll('#sheet-content [data-category]')).every(b=>{
-                        const icon=b.querySelector('.sheet-row-label>i'),content=icon&&getComputedStyle(icon,'::before').content;
+                        (()=>{const grid=document.getElementById('record-category-grid');
+                        const buttons=Array.from(grid.querySelectorAll('.category-choice'));
+                        return !!grid.querySelector('[data-category-parent]') && !!grid.querySelector('.category-child') && buttons.every(b=>{
+                        const icon=b.querySelector('i'),content=icon&&getComputedStyle(icon,'::before').content;
                         return !!icon && content && content!=='none' && content!=='normal' && content!=='""';
-                        }))()
+                        })})()
                     """.trimIndent()) == "true")
                     assertEquals("餐饮", web.text("readDraft().category"))
                     // 两张卡共用选择器，但选分类只改草稿；落库须分别点击确认记账或保存修改。
+                    web.run("document.querySelector('#record-category-grid [data-category-parent=交通]').click()")
+                    web.await("""document.querySelector('#record-category-grid [data-category="交通/打车"]')""")
+                    assertEquals("餐饮", web.text("readDraft().category"))
                     web.run("document.querySelector('#sheet-content [data-category=\"交通/打车\"]').scrollIntoView({block:'center'})")
                     web.await("(()=>{const b=document.querySelector('#sheet-content [data-category=\"交通/打车\"]').getBoundingClientRect(),s=document.querySelector('#sheet-content').getBoundingClientRect();return b.top>=s.top&&b.bottom<=s.bottom})()")
                     capture(web, "category-$name-picker.png")
@@ -163,9 +196,8 @@ class CategoryPickerUiTest {
             val web = WebUiProbe(scenario)
             web.ready()
             web.run("go('settings');document.getElementById('category-management-entry').click()")
-            web.await("document.getElementById('category-manager')")
-            web.run("document.querySelector('[data-category-edit=餐饮]').click()")
-            web.await("document.getElementById('category-editor') && document.querySelectorAll('[data-icon-choice]').length>1")
+            openCategoryAction(web, "餐饮", "icon")
+            web.await("document.querySelectorAll('#category-editor [data-icon-choice]').length>1")
             // 候选数量与数据层一致，且每个图标都能从打包字体渲染出字形，防止只加数据忘了字体。
             assertTrue(web.value("""
                 (()=>{const buttons=Array.from(document.querySelectorAll('[data-icon-choice]'));
@@ -194,32 +226,21 @@ class CategoryPickerUiTest {
                 val web = WebUiProbe(scenario)
                 web.ready()
                 web.run("go('settings');document.getElementById('category-management-entry').click()")
-                web.await("document.getElementById('category-manager')")
-                web.run("""
-                    document.querySelector('[data-category-edit=交通]').click();
-                    document.getElementById('new-category-name').value='出行费用';
-                    document.querySelector('[data-icon-choice=gift]').click();
-                    document.getElementById('category-editor').requestSubmit();
-                    document.querySelector('[data-category-expand=交通]').click();
-                    document.querySelector('[data-category-edit="交通/打车"]').click();
-                    document.querySelector('[data-icon-choice=house]').click();
-                    document.getElementById('category-editor-back').click();
-                """.trimIndent())
+                renameBuiltIn(web, "交通", "出行费用")
+                setCategoryIcon(web, "交通", "gift")
+                web.run("document.querySelector('[data-category-expand=交通]').click()")
+                openCategoryAction(web, path, "icon")
+                web.run("document.querySelector('[data-icon-choice=house]').click()")
+                web.await("document.querySelector('[data-icon-choice=house][aria-pressed=true]')")
+                cancelIconEditor(web, path)
                 assertEquals(originalIcons.firstOrNull { it.direction == direction && it.path == path }?.icon,
                     app.store.categoryIcons().firstOrNull { it.direction == direction && it.path == path }?.icon)
-                web.run("""
-                    document.querySelector('[data-category-edit="交通/打车"]').click();
-                    document.querySelector('[data-icon-choice=house]').click();
-                    document.getElementById('new-category-name').value='网约车辆';
-                    document.getElementById('category-editor').requestSubmit();
-                """.trimIndent())
-                web.await("document.getElementById('category-manager')?.textContent.includes('网约车辆')")
-                web.run("""
-                    document.querySelector('[data-category-edit="交通/打车"]').click();
-                """.trimIndent())
+                renameBuiltIn(web, path, "网约车辆")
+                setCategoryIcon(web, path, "house")
+                openCategoryAction(web, path, "icon")
                 assertEquals("true", web.value("document.querySelector('[data-icon-choice=house]').getAttribute('aria-pressed')==='true'"))
                 capture(web, "category-management-icon-editor.png")
-                web.run("document.getElementById('category-editor-back').click()")
+                cancelIconEditor(web, path)
                 capture(web, "category-management-custom-icons.png")
                 scenario.recreate()
                 web.ready()
@@ -230,7 +251,8 @@ class CategoryPickerUiTest {
                 web.run("""
                     document.getElementById('category').click();
                 """.trimIndent())
-                assertEquals("出行费用 · 网约车辆", web.text("document.querySelector('#sheet-content [data-category=\"交通/打车\"] .sheet-row-label').textContent"))
+                assertEquals("出行费用", web.text("document.querySelector('#record-category-grid [data-category-parent=交通] span').textContent"))
+                assertEquals("网约车辆", web.text("""document.querySelector('#record-category-grid [data-category="交通/打车"] span').textContent"""))
                 assertEquals("true", web.value("!!document.querySelector('#sheet-content [data-category=\"交通/打车\"] .fa-house')"))
                 web.run("""
                     closeSheet(false);closeRecordPanel(false);go('stats');
@@ -247,20 +269,19 @@ class CategoryPickerUiTest {
                 web.run("document.querySelector('[data-ranking-category=交通]').click()")
                 web.await("document.querySelector('[data-category-record=\"${posted.id}\"]') || document.querySelector('[data-breakdown=\"交通/打车\"]')")
                 web.run("closeSheet(false);beginManual();document.getElementById('manage-category').click()")
-                web.await("document.querySelector('[data-category-expand=交通]')?.textContent==='出行费用'")
-                web.run("document.querySelector('[data-category-type=income]').click()")
-                web.await("document.querySelector('[data-category-expand=职业收入]')")
-                web.run("closeSheet(false);document.querySelector('#category-grid [data-category-parent=交通]').click()")
+                web.await("document.querySelector('#category-manager [data-category-open=交通] span')?.textContent==='出行费用'")
+                web.run("document.querySelector('#category-manager [data-kind=income]').click()")
+                web.await("document.querySelector('#category-manager [data-kind=income][aria-pressed=true]') && document.querySelector('[data-category-expand=职业收入]')")
+                web.run("document.getElementById('category-back').click()")
+                web.await("manualOpen && !document.getElementById('sheet').open && !sheetClosing")
+                web.run("document.querySelector('#category-grid [data-category-parent=交通]').click()")
                 assertEquals("网约车辆", web.text("document.querySelector('#category-grid [data-category=\"交通/打车\"] span').textContent"))
                 assertEquals("true", web.value("!!document.querySelector('#category-grid [data-category-parent=交通] .fa-gift') && !!document.querySelector('#category-grid [data-category=\"交通/打车\"] .fa-house')"))
-                web.run("""
-                    document.getElementById('manage-category').click();
-                    document.querySelector('[data-category-expand=交通]').click();
-                    document.querySelector('[data-category-edit="交通/打车"]').click();
-                    document.querySelector('[data-icon-choice=""]').click();
-                    document.getElementById('category-editor').requestSubmit();
-                """.trimIndent())
-                web.await("document.querySelector('[data-category-edit=\"交通/打车\"]')?.parentElement.querySelector('.fa-taxi')")
+                web.run("document.getElementById('manage-category').click()")
+                web.await("document.querySelector('#category-manager [data-category-expand=交通]')")
+                web.run("document.querySelector('[data-category-expand=交通]').click()")
+                setCategoryIcon(web, path, "", "taxi")
+                assertEquals("网约车辆", web.text("document.querySelector('[data-category-open=\"$path\"] span').textContent"))
                 assertEquals(path, app.store.get(posted.id)!!.bill.category)
             }
         } finally {
@@ -274,41 +295,85 @@ class CategoryPickerUiTest {
         }
     }
 
+    private fun openCategoryAction(web: WebUiProbe, path: String, action: String) {
+        val row = "#category-manager [data-category-open=\"$path\"]"
+        web.await("document.querySelector('$row:enabled')")
+        web.run("document.querySelector('$row').click()")
+        web.await("document.querySelector('#category-manager #category-$action:enabled')")
+        web.run("document.getElementById('category-$action').click()")
+        web.await("document.querySelector('#category-manager #category-editor') && document.querySelector('#save-category:enabled')")
+    }
+
+    private fun renameBuiltIn(web: WebUiProbe, path: String, name: String) {
+        openCategoryAction(web, path, "rename")
+        web.run("document.getElementById('new-category-name').value='$name';document.getElementById('save-category').click()")
+        web.await("document.querySelector('[data-category-open=\"$path\"] span')?.textContent==='$name'")
+    }
+
+    private fun setCategoryIcon(web: WebUiProbe, path: String, choice: String, expected: String = choice) {
+        openCategoryAction(web, path, "icon")
+        web.run("document.querySelector('[data-icon-choice=\"$choice\"]').click()")
+        web.await("document.querySelector('[data-icon-choice=\"$choice\"][aria-pressed=true]')")
+        web.run("document.getElementById('save-category').click()")
+        web.await("document.querySelector('[data-category-open=\"$path\"] .fa-$expected')")
+    }
+
+    private fun cancelIconEditor(web: WebUiProbe, path: String) {
+        web.run("document.getElementById('category-editor-back').click()")
+        web.await("document.querySelector('#category-manager #category-icon')")
+        web.run("document.getElementById('category-back').click()")
+        web.await("document.querySelector('#category-manager [data-category-open=\"$path\"]')")
+    }
+
     private fun open(web: WebUiProbe, type: String) {
         web.ready()
         web.run("closeManual(false);beginManual();document.querySelector('#manual-type [data-type=$type]').click()")
-        web.await("manualOpen && !document.querySelector('#manual-panel').classList.contains('fluid-active')")
+        web.await("manualOpen && !document.querySelector('.fluid-pending,.fluid-active')")
     }
 
     private fun assertExpandedVisible(web: WebUiProbe) {
         assertTrue("展开后父级和第一行二级须同时可见：" + geometry(web), web.value("""
-            (()=>{const g=document.querySelector('#category-grid').getBoundingClientRect(),
-            c=document.querySelector('.category-children button').getBoundingClientRect(),
-            p=document.querySelector('[data-category-parent][aria-expanded=true]').getBoundingClientRect();
-            return p.top>=g.top-1 && c.bottom<=g.bottom+1})()
+            (()=>{const grid=document.querySelector('#category-grid'),g=grid.getBoundingClientRect();
+            return ['[data-category-parent][aria-expanded=true]','.category-children button'].every(selector=>{
+                const e=grid.querySelector(selector),r=e.getBoundingClientRect();
+                return r.top>=g.top-1 && r.bottom<=g.bottom+1 &&
+                    e.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+            })})()
         """.trimIndent()) == "true")
     }
 
-    /** 分类阶段只看分类区，金额阶段才看键盘；两阶段各自都要装得下、且不越出面板。 */
-    private fun assertLayout(web: WebUiProbe, stage: String = "category") {
-        val expectation = if (stage == "category") """
-            (()=>{const g=document.querySelector('#category-grid').getBoundingClientRect(),
-            k=document.querySelector('.entry-keyboard'),
-            p=document.querySelector('#manual-panel').getBoundingClientRect(),
-            f=document.querySelector('#manual-form');
-            if(!k||getComputedStyle(k).display!=='none')return false;
-            return g.height>=64 && g.bottom<=p.bottom+1 && f.scrollHeight<=f.clientHeight+1})()
-        """ else """
-            (()=>{const k=document.querySelector('.entry-keyboard').getBoundingClientRect(),
-            s=document.querySelector('.entry-save').getBoundingClientRect(),
-            p=document.querySelector('#manual-panel').getBoundingClientRect();
-            return k.height>=120 && k.bottom<=p.bottom+1 && s.bottom<=p.bottom+1})()
-        """
-        assertTrue("${'$'}stage 阶段布局不成立：" + geometry(web), web.value(expectation.trimIndent()) == "true")
+    private fun assertInputPreserved(web: WebUiProbe) {
+        assertEquals("12", web.text("document.getElementById('manual-amount').value"))
+        assertEquals("先填后选", web.text("document.getElementById('manual-note').value"))
+    }
+
+    // 同一表单同时排布金额、分类和键盘；矮屏允许滚动，但保存键必须能真正点到。
+    private fun assertLayout(web: WebUiProbe, keyboardVisible: Boolean, canSave: Boolean) {
+        web.assertManualControls(keyboardVisible, canSave)
+        assertTrue("单页布局或保存键不可达：" + geometry(web), web.value("""
+            (()=>{
+                const scroll=document.querySelector('#manual-form .manual-scroll'),frame=scroll.getBoundingClientRect();
+                const amount=scroll.querySelector('#manual-amount'),grid=scroll.querySelector('#category-grid');
+                const save=document.querySelector('#manual .manual-actions .entry-save'),s=save.getBoundingClientRect();
+                const choice=grid.querySelector('[data-category-parent]');
+                if(![amount,choice].every(e=>e && !e.disabled && e.offsetWidth>0 && e.offsetHeight>0 && getComputedStyle(e).visibility==='visible'))return false;
+                if(grid.clientHeight<64 || amount.getBoundingClientRect().bottom>grid.getBoundingClientRect().top+1 || frame.bottom>s.top+1)return false;
+                if(scroll.scrollHeight>scroll.clientHeight+1 && !['auto','scroll'].includes(getComputedStyle(scroll).overflowY))return false;
+                const before=scroll.scrollTop;
+                try {
+                    scroll.scrollTop=0;
+                    const a=amount.getBoundingClientRect();
+                    if(a.top<frame.top-1 || !amount.contains(document.elementFromPoint(a.left+a.width/2,a.top+a.height/2)))return false;
+                    scroll.scrollTop=scroll.scrollHeight;
+                    return grid.getBoundingClientRect().bottom<=frame.bottom+1 && Math.abs(save.getBoundingClientRect().top-s.top)<1 &&
+                        save.contains(document.elementFromPoint(s.left+s.width/2,s.top+s.height/2));
+                } finally { scroll.scrollTop=before }
+            })()
+        """.trimIndent()) == "true")
     }
 
     private fun geometry(web: WebUiProbe) = web.text("""
-        JSON.stringify(['#manual-panel','#manual-form','.entry-import','#category-grid','.category-children','.entry-keyboard'].map(s=>{
+        JSON.stringify(['#manual-panel','#manual-form','.manual-scroll','#category-grid','.category-children','.manual-actions .entry-save','.entry-keyboard'].map(s=>{
         const e=document.querySelector(s);if(!e)return [s,null];const r=e.getBoundingClientRect(),c=getComputedStyle(e);
         return [s,{top:r.top,bottom:r.bottom,height:r.height,client:e.clientHeight,scroll:e.scrollHeight,overflow:c.overflowY,display:c.display}]}))
     """.trimIndent())
@@ -323,4 +388,26 @@ class CategoryPickerUiTest {
         try { instrumentation.targetContext.openFileOutput(name, 0).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } }
         finally { bitmap.recycle() }
     }
+}
+
+internal fun WebUiProbe.assertManualControls(keyboardVisible: Boolean, canSave: Boolean) {
+    await("manualOpen && !manualClosing && !document.querySelector('.fluid-pending,.fluid-active,.sheet-closing')")
+    assertEquals("手记键盘展开状态或常驻保存键不符，展开=$keyboardVisible，可保存=$canSave", "true", value("""
+        (()=>{
+            const form=document.getElementById('manual-form'),panel=document.getElementById('manual-panel').getBoundingClientRect();
+            const pad=form.querySelector('.entry-keyboard'),save=form.querySelector('.manual-actions .entry-save');
+            function visible(e){
+                const r=e.getBoundingClientRect(),style=getComputedStyle(e);
+                return r.width>0 && r.height>0 && style.visibility==='visible' && Number(style.opacity)>0 &&
+                    r.top>=Math.max(panel.top,0)-1 && r.bottom<=Math.min(panel.bottom,innerHeight)+1 &&
+                    e.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+            }
+            if(!visible(save) || save.disabled!==${!canSave} || pad.hidden!==${!keyboardVisible})return false;
+            if(form.querySelector('#manual-amount').getAttribute('aria-expanded')!=='$keyboardVisible')return false;
+            if(pad.hidden)return pad.getClientRects().length===0;
+            const key=pad.querySelector('[aria-label="1"]'),bounds=pad.getBoundingClientRect();
+            return !key.disabled && visible(key) && save.getBoundingClientRect().bottom<=bounds.top+1 &&
+                bounds.bottom<=Math.min(panel.bottom,innerHeight)+1;
+        })()
+    """.trimIndent()))
 }

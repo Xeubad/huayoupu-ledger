@@ -71,7 +71,7 @@ class NativeV2DataTest {
             db.version = 1
         }
         assertEquals(listOf(original), store.all())
-        assertEquals(21, store.readableDatabase.version)
+        assertEquals(LedgerStore.DATABASE_VERSION, store.readableDatabase.version)
         assertTrue(store.accounts().isEmpty())
         assertTrue(store.customCategories().isEmpty())
         store.readableDatabase.rawQuery("SELECT received_at FROM capture_events WHERE event_key = ?",
@@ -103,7 +103,7 @@ class NativeV2DataTest {
         assertEquals(bill, store.get(bill.id))
         assertEquals(account, store.getAccount(account.id))
         assertEquals(listOf(category), store.customCategories())
-        assertEquals(21, store.readableDatabase.version)
+        assertEquals(LedgerStore.DATABASE_VERSION, store.readableDatabase.version)
         assertTrue(store.screenshotIds().isEmpty())
     }
 
@@ -137,8 +137,8 @@ class NativeV2DataTest {
         }
         assertEquals(listOf(postedAccount), store.accounts())
         assertEquals(setOf(expense, income), store.customCategories().toSet())
-        store.deleteCategory(expense)
-        assertEquals(listOf(income), store.customCategories())
+        expectFailure { store.deleteCategory(expense) }
+        assertEquals(setOf(expense, income), store.customCategories().toSet())
         assertEquals(expense.name, store.get(bill.id)!!.bill.category)
         store.deleteAccount(edited.id)
         assertNull(store.getAccount(edited.id))

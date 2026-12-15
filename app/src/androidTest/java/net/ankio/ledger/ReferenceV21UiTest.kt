@@ -17,16 +17,27 @@ import java.util.UUID
 class ReferenceV21UiTest {
     private val app get()=ApplicationProvider.getApplicationContext<LedgerApp>()
     @Test fun keypadPreservesCentsAcrossRecreationAndSearchFindsTheSavedNote() {
+        requireDeviceQaTarget(app)
         val note="V21-${UUID.randomUUID()}"
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val web=WebUiProbe(scenario);web.ready()
-                web.run("beginManual();for(const key of ['1','2','.','3','4','9','.','00'])document.querySelector('.entry-keyboard [aria-label=\"'+key+'\"]').click();document.querySelector('#manual-note').value=${JSONObject.quote(note)};document.querySelector('#manual-note').dispatchEvent(new Event('input',{bubbles:true}))")
+                web.run("beginManual()")
+                web.assertManualControls(keyboardVisible = false, canSave = false)
+                web.clickRecordControl("#manual-amount")
+                for (key in listOf("1", "2", ".", "3", "4", "9", ".", "00")) {
+                    web.clickRecordControl("#manual .entry-keyboard [aria-label=\"$key\"]")
+                }
                 assertEquals("12.34",web.text("document.querySelector('#manual-amount').value"))
+                web.assertManualControls(keyboardVisible = true, canSave = true)
+                web.clickRecordControl("#manual .entry-keyboard [aria-label=收起键盘]")
+                web.assertManualControls(keyboardVisible = false, canSave = true)
+                web.run("document.querySelector('#manual-note').value=${JSONObject.quote(note)};document.querySelector('#manual-note').dispatchEvent(new Event('input',{bubbles:true}))")
                 scenario.recreate();web.ready()
-                web.await("document.querySelector('#manual-amount').value==='12.34' && document.querySelector('#manual-note').value===${JSONObject.quote(note)}")
-                web.run("document.querySelector('.entry-save').click()")
-                web.await("document.querySelector('#ledger').classList.contains('mobile-active')")
+                web.await("manualOpen && document.querySelector('#manual-amount').value==='12.34' && document.querySelector('#manual-note').value===${JSONObject.quote(note)}")
+                web.assertManualControls(keyboardVisible = false, canSave = true)
+                web.clickRecordControl("#manual-form .manual-actions .entry-save")
+                web.await("!manualOpen && !manualClosing && document.querySelector('#ledger').classList.contains('mobile-active')")
                 val saved=app.store.all().single { it.note==note }
                 assertEquals(1234L,saved.bill.amountCents)
                 web.run("document.querySelector('#search-toggle').click();document.querySelector('#ledger-search').value=${JSONObject.quote(note)};document.querySelector('#ledger-search').dispatchEvent(new Event('input'))")

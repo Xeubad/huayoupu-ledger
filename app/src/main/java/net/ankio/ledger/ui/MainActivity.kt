@@ -25,6 +25,8 @@ import net.ankio.ledger.R
 import net.ankio.ledger.capture.ChannelSettings
 import net.ankio.ledger.capture.ImageImportState
 import net.ankio.ledger.capture.CaptureRuntime
+import net.ankio.ledger.capture.ResultPopupConfig
+import net.ankio.ledger.capture.ResultPopupPreferences
 import net.ankio.ledger.capture.ScreenCaptureService
 import net.ankio.ledger.core.RecordState
 import net.ankio.ledger.data.*
@@ -36,13 +38,47 @@ import java.util.Locale
 /** Bundled HTML is the presentation layer; all ledger operations stay in the native local store. */
 class MainActivity : Activity() {
     val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    internal var migrationTargetReader: (() -> TargetSnapshot?)? = null
+    private val migrationWizard = MigrationWizard(this,
+        readTarget = { migrationTargetReader?.invoke() },
+        submit = if (MIGRATION_WRITES_ENABLED) { uri, plan ->
+            ledger.store.applyMigration(uri, plan).also { if (it.status == "COMMITTED") ledger.changed() }
+        } else null
+    )
+
+    internal fun openMigrationWizard() = migrationWizard.open()
+
+    private var cloudMigrationGuide: MintDialog? = null
+
+    internal fun showCloudMigrationGuide() {
+        if (cloudMigrationGuide != null) return
+        val sheet = MintDialog(this, "预览云端备份")
+        cloudMigrationGuide = sheet
+        sheet.dialog.setOnDismissListener { cloudMigrationGuide = null }
+        sheet.content.addView(sheet.text(CLOUD_MIGRATION_GUIDE))
+        sheet.action("知道了", true) { sheet.dismiss() }
+        sheet.show()
+    }
+
     lateinit var webView: WebView
         private set
     lateinit var pageHost: FrameLayout
         private set
     internal var modelPage: EmbeddedModelPage? = null
+    internal var popupPreview: PopupPreview? = null
+        private set
+    private var popupActive = false
+    internal var popupContext: Context = this
+    private val popupPreferences by lazy { ResultPopupPreferences(popupContext) }
     private var csvPreviewSheet: MintDialog? = null
     private var ready = false
+    private var nextImageRequest = IMAGE_REQUEST
+    private var pendingImageRequest: Int? = null
+    private var imageTaskId: Long? = null
+    private var imageContext: String? = null
+    // 手记面板自行跟踪编辑中断。其他入口仅在发起选图的草稿仍一致时展示结果。
+    private val imageContextScript = """(s => s.manualPanel && s.manualImport ? 'manual' :
+        JSON.stringify([s.page,s.manualPanel,s.recordPanel,s.draft,s.manual]))(window.LedgerUI.getState())"""
     private var pendingCaptureRepair=false
     private var pendingRecordId:Long?=null
     private var pendingChannel: ChannelSettings.Channel? = null
@@ -69,7 +105,19 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.NativeControlsTheme)
         super.onCreate(savedInstanceState)
+        if (!ledger.ledgerReady) {
+            message("账本恢复待复核，已暂停写入")
+            finish()
+            return
+        }
         billReports.restore()
+        nextImageRequest = savedInstanceState?.getInt("nextImageRequest", IMAGE_REQUEST) ?: IMAGE_REQUEST
+        pendingImageRequest = savedInstanceState?.getInt("pendingImageRequest")?.takeIf { it > 0 }
+        imageTaskId = savedInstanceState?.getLong("imageTaskId")?.takeIf { it > 0 }
+        imageContext = savedInstanceState?.getString("imageContext")
+        shareTaskId = savedInstanceState?.getLong("shareTaskId")?.takeIf { it > 0 }
+        shareRecordUid = savedInstanceState?.getString("shareRecordUid")
+        shareFlow = shareTaskId != null
         pendingCaptureRepair=intent.action==net.ankio.ledger.capture.CaptureHealth.REPAIR
         pendingRecordId=savedInstanceState?.getLong("pendingRecordId",0)?.takeIf { it>0 }
             ?:intent.takeIf { it.action==OPEN_RECORD }?.getLongExtra("recordId",0)?.takeIf { it>0 }
@@ -147,6 +195,7 @@ class MainActivity : Activity() {
                     savedPageState?.let { state -> dispatch("restoreState", state) }
                     savedPageState = null
                     refresh()
+                    if (imageContext == "manual") imageTaskId?.let { sendImageStatus(it, true) }
                     renderImportState(ledger.importer.state.value)
                     permissionSetup.resume()
                     resumeCaptureRepair()
@@ -189,30 +238,50 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun shareEvent(taskId:Long)=JSONObject().put("origin","share").put("taskId",taskId)
+
+    private fun sendShareStart(taskId:Long) {
+        dispatch("importStatus",shareEvent(taskId).put("working",true)
+            .put("ai",ledger.visionSettings.allows("share")).toString())
+    }
+
+    private fun sendSharePreview(taskId:Long) {
+        if(previewBytes!=null)dispatch("preview",shareEvent(taskId)
+            .put("url","$localOrigin/capture.png?v=${System.nanoTime()}").toString())
+    }
+
     private fun renderImportState(state: ImageImportState) {
-        if (!ready) return
+        if (!ready || state !== ledger.importer.state.value) return
         when (state) {
             ImageImportState.Working -> {
-                dispatch("importStatus", JSONObject().put("working",true).put("taskId",ledger.importer.activeTask)
-                    // 前端据此显示「AI 识别中」，让用户知道这次识别走了云端。
-                    .put("ai",ledger.visionSettings.allows("share")).toString())
+                if (ledger.importer.activeOrigin != "share") return
+                val taskId=ledger.importer.activeTask ?: return
+                sendShareStart(taskId)
                 previewBytes = ledger.importer.previewBytes
-                if (previewBytes != null) dispatch("preview", JSONObject().put("url", "$localOrigin/capture.png?v=${System.nanoTime()}").toString())
+                sendSharePreview(taskId)
             }
             is ImageImportState.Finished -> {
-                ledger.importer.state.value = ImageImportState.Idle
+                if (state.origin == "image") {
+                    finishImage(state, state.taskId, state.result, null)
+                    return
+                }
+                if (state.origin == "share" && shareTaskId != null && state.taskId != shareTaskId) return
+                if (!ledger.importer.consume(state)) return
+                // 冷启动时页面可能只收到终态，前端按任务编号忽略重复开始事件。
+                sendShareStart(state.taskId)
                 refresh()
                 when (val result = state.result) {
                     is IngestResult.Saved -> {
-                        val persisted=ledger.store.get(result.record.id)
+                        val persisted=ledger.store.get(result.record.id)?.takeIf { it.uid == result.record.uid }
                         if(persisted==null) {
-                            dispatch("importStatus", "{\"working\":false}")
+                            endShareFlow()
+                            dispatch("importStatus",shareEvent(state.taskId).put("working",false).toString())
                             message("账单已移除")
                             return
                         }
                         previewBytes = ledger.importer.previewBytes
-                        if (previewBytes != null) dispatch("preview", JSONObject().put("url", "$localOrigin/capture.png?v=${System.nanoTime()}").toString())
-                        dispatch("openRecord", persisted.id.toString())
+                        sendSharePreview(state.taskId)
+                        dispatch("openRecord",shareEvent(state.taskId).put("recordId",persisted.id).toString())
                         val amount=persisted.bill.amountCents
                         // 只有停在待确认的账单才需要等用户确认后返回原应用；
                         // 直接入账或补到已有记录时分享流程到此结束，否则标志位会污染下一次手动导入
@@ -228,15 +297,18 @@ class MainActivity : Activity() {
                         }
                     }
                     IngestResult.DuplicateSkipped -> {
-                        dispatch("importStatus", "{\"working\":false}")
-                        // 重复时不新增草稿，定位到原记录让用户核对
-                        val original=shareTaskId?.let(ledger.tasks::recordId)
-                        if(shareFlow && original!=null) { dispatch("openRecord", original.toString());message("这笔已经记过") }
-                        else message("识别完成，请查看账本")
+                        val original=ledger.tasks.recordId(state.taskId)?.let(ledger.store::get)
+                        if(original!=null) {
+                            dispatch("openRecord",shareEvent(state.taskId).put("recordId",original.id).put("duplicate",true).toString())
+                            message(if(original.state==RecordState.REVIEW)"已有待核账单，请从账本打开后确认" else "这笔已经记过")
+                        } else {
+                            dispatch("importStatus",shareEvent(state.taskId).put("working",false).toString())
+                            message("识别完成，请查看账本")
+                        }
                         endShareFlow()
                     }
                     IngestResult.Ignored -> {
-                        dispatch("importStatus", "{\"working\":false}")
+                        dispatch("importStatus",shareEvent(state.taskId).put("working",false).toString())
                         // 没有识别结果时说明原因：分享/导入页常见的失败其实是 AI 没生效。
                         message(when {
                             ledger.visionSettings.apiKeyBroken() -> "未识别到账单：AI Key 已失效，请到 AI 设置重新填写"
@@ -245,17 +317,36 @@ class MainActivity : Activity() {
                         })
                         endShareFlow()
                     }
-                    is IngestResult.Skipped -> { dispatch("importStatus", "{\"working\":false}");message(result.message);endShareFlow() }
+                    is IngestResult.Skipped -> { dispatch("importStatus",shareEvent(state.taskId).put("working",false).toString());message(result.message);endShareFlow() }
                 }
             }
             is ImageImportState.Failed -> {
-                ledger.importer.state.value = ImageImportState.Idle
-                dispatch("importError", JSONObject.quote(state.message))
-                // 未识别时留在花有谱让用户重试，不自动返回原应用
+                if (state.origin == "image") {
+                    finishImage(state, state.taskId, null, state.message)
+                    return
+                }
+                if (state.origin == "share" && shareTaskId != null && state.taskId != shareTaskId) return
+                if (!ledger.importer.consume(state)) return
+                // 冷启动时页面可能只收到终态，前端按任务编号忽略重复开始事件。
+                sendShareStart(state.taskId)
+                dispatch("importError",shareEvent(state.taskId).put("error",state.message).toString())
+                // 未识别时留在拾账让用户重试，不自动返回原应用
                 endShareFlow()
                 message(state.message)
             }
-            ImageImportState.Idle -> Unit
+            ImageImportState.Idle -> {
+                // consume 也会同步发出 Idle，等结果处理结束后再判断是否为取消。
+                val image = imageTaskId
+                val share = shareTaskId
+                webView.post {
+                    if (ledger.importer.state.value != ImageImportState.Idle) return@post
+                    if (image != null && imageTaskId == image) clearImageTask()
+                    if (share != null && shareTaskId == share && shareRecordUid == null) {
+                        dispatch("importError", shareEvent(share).put("error", "识别已停止，请重新分享截图").toString())
+                        endShareFlow()
+                    }
+                }
+            }
         }
     }
 
@@ -267,7 +358,8 @@ class MainActivity : Activity() {
         if(ready && !permissionSetup.active)requestFeedbackPermission()
         if (previewBytes !== ledger.importer.previewBytes) {
             previewBytes = ledger.importer.previewBytes
-            if (previewBytes != null && ledger.importer.state.value == ImageImportState.Working) dispatch("preview", JSONObject().put("url", "$localOrigin/capture.png?v=${System.nanoTime()}").toString())
+            if (ledger.importer.activeOrigin == "share" && ledger.importer.state.value == ImageImportState.Working)
+                ledger.importer.activeTask?.let(::sendSharePreview)
         }
         if (ready && !isDestroyed) dispatch("refresh", "null")
     }
@@ -279,7 +371,25 @@ class MainActivity : Activity() {
     internal fun setupRequestPermission(channel:ChannelSettings.Channel) { requestChannelPermission(channel);pendingChannel=null }
     internal fun setupEnableChannel(channel:ChannelSettings.Channel) { enableChannel(channel) }
     fun message(value: String) { if (ready) dispatch("message", JSONObject.quote(value)) else Toast.makeText(this, value, Toast.LENGTH_LONG).show() }
+    internal fun openPopupEditor() {
+        if (!popupActive || popupPreview != null || modelPage != null) return
+        PopupEditor(this, popupPreferences.load(), popupPreferences::save).show()
+    }
+
+    internal fun previewSavedPopup() {
+        if (!popupActive || modelPage != null || popupPreview != null) return
+        showPopupPreview(popupPreferences.load())
+    }
+
+    internal fun showPopupPreview(config: ResultPopupConfig) {
+        if (!popupActive || popupPreview != null || modelPage?.isClosing == true) return
+        val preview = PopupPreview(pageHost, config, popupContext) { popupPreview = null }
+        popupPreview = preview
+        preview.show()
+    }
+
     private fun handleBack() {
+        popupPreview?.let { it.back(); return }
         modelPage?.let { it.back(); return }
         if (!ready) { finish(); return }
         webView.evaluateJavascript("window.LedgerUI.back()") { handled -> if (handled != "true") finish() }
@@ -301,6 +411,8 @@ class MainActivity : Activity() {
     }
     override fun onResume() {
         super.onResume()
+        if (!ledger.ledgerReady) return
+        popupActive = true
         // Restore a previously enabled listener after an update/process stop. No new consent.
         captureRestoreResumed=true;restoreEnabledCapture(++captureRestoreEpoch)
         if(ledger.executionLog.active())ledger.executionLog.event("system","permissions","activity_resumed",net.ankio.ledger.data.RecognitionDiagnostics.permissions(ledger))
@@ -311,10 +423,12 @@ class MainActivity : Activity() {
             else { ledger.channels.set(channel, false); ledger.changed(); message("尚未获得授权，功能未开启") }
         }
         if (::webView.isInitialized) { webView.onResume(); refresh();permissionSetup.resume();resumeCaptureRepair() }
+        if (imageTaskId != null) renderImportState(ledger.importer.state.value)
         forkUpdate.resume()
     }
     override fun onNewIntent(intent:Intent) {
         super.onNewIntent(intent);setIntent(intent)
+        if (!ledger.ledgerReady) return
         if(intent.action==net.ankio.ledger.capture.CaptureHealth.REPAIR) { pendingCaptureRepair=true;resumeCaptureRepair() }
         if(intent.action==OPEN_RECORD) { pendingRecordId=intent.getLongExtra("recordId",0).takeIf { it>0 };openPendingRecord() }
         consumeSharedImage(intent)
@@ -325,6 +439,7 @@ class MainActivity : Activity() {
     private var shareTaskId:Long?=null
     // 记 uid 而不是自增 id：记录删除后 id 可能被新记录复用，uid 不会
     private var shareRecordUid:String?=null
+    private var shareReturn: Job? = null
 
     /** 结束本次分享流程：不自动返回原应用，并清掉一次性状态。 */
     private fun endShareFlow() { shareFlow=false;shareTaskId=null;shareRecordUid=null }
@@ -342,10 +457,12 @@ class MainActivity : Activity() {
         val uri=uris.firstOrNull() ?: run { message("没有收到图片，请重新分享");return }
         if(ledger.importer.state.value==ImageImportState.Working) { message("正在识别，请稍候");return }
         // 上一轮分享可能还停在待确认，新一轮分享要覆盖掉旧的一次性状态
+        shareReturn?.cancel()
+        clearImageTask()
         endShareFlow()
         // 先置位再启动：识别可能很快结束，状态回调要能看到本次是分享流程
         shareFlow=true
-        val taskId=ledger.importer.start(uri,requireReview=true)
+        val taskId=ledger.importer.start(uri, origin = "share")
         // 忙时 start 返回 null，本次分享被丢弃，不能留下「完成后返回原应用」的状态
         if(taskId==null) { shareFlow=false;message("正在识别，请稍候");return }
         shareTaskId=taskId
@@ -359,12 +476,23 @@ class MainActivity : Activity() {
     }
 
     /** 用户确认保存了分享识别的账单：短暂提示后回到分享前的应用。 */
-    internal fun shareRecordConfirmed(id:Long) {
+    internal fun shareRecordConfirmed(id:Long,taskId:Long) {
         // 只对本次分享生成的那一笔生效；用户改存别的账单时不该把他踢回原应用
         val uid=ledger.store.get(id)?.uid
-        if(!shareFlow || uid==null || uid!=shareRecordUid)return
+        if(!shareFlow || taskId!=shareTaskId || uid==null || uid!=shareRecordUid)return
         endShareFlow()
-        uiScope.launch { delay(900);if(!isFinishing&&!isDestroyed)finish() }
+        shareReturn = uiScope.launch {
+            val returning = coroutineContext[Job]
+            delay(900)
+            if (isFinishing || isDestroyed || !ready) return@launch
+            // 提示期间若用户又进入了编辑或其他页面，保留当前操作。
+            webView.evaluateJavascript("""(() => {
+                const state = window.LedgerUI?.getState();
+                return state?.page === 'ledger' && !state.recordPanel && !state.manualPanel && !document.querySelector('dialog[open]');
+            })()""", { idle ->
+                if (idle == "true" && shareReturn === returning && !shareFlow && !isFinishing && !isDestroyed) finish()
+            })
+        }
     }
     private fun openPendingRecord() {
         if(!ready)return
@@ -389,6 +517,7 @@ class MainActivity : Activity() {
         else permissionSetup.startAutomatic()
     }
     override fun onPause() {
+        popupActive = false
         forkUpdate.pause()
         captureRestoreResumed=false;++captureRestoreEpoch
         if (::webView.isInitialized) {
@@ -399,21 +528,112 @@ class MainActivity : Activity() {
         }
         super.onPause()
     }
+    override fun onStop() {
+        popupPreview?.dismiss()
+        super.onStop()
+    }
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt("nextImageRequest", nextImageRequest)
+        pendingImageRequest?.let { outState.putInt("pendingImageRequest", it) }
+        imageTaskId?.let { outState.putLong("imageTaskId", it) }
+        imageContext?.let { outState.putString("imageContext", it) }
+        shareTaskId?.let { outState.putLong("shareTaskId", it) }
+        shareRecordUid?.let { outState.putString("shareRecordUid", it) }
         pendingRecordId?.let { outState.putLong("pendingRecordId",it) }
         savedPageState?.let { outState.putString("pageState", it) }
         pendingChannel?.let { outState.putString("pendingChannel", it.key) }
         permissionSetup.saveState()?.let { outState.putString("permissionSetup",it.toString()) }
         super.onSaveInstanceState(outState)
     }
-    override fun onDestroy() { forkUpdate.destroy();csvPreviewSheet?.dismiss();csvPreviewSheet=null;modelPage?.dismiss(false); uiScope.cancel(); webView.removeJavascriptInterface("LedgerNative"); webView.destroy(); super.onDestroy() }
+    override fun onDestroy() {
+        cloudMigrationGuide?.dismiss()
+        migrationWizard.destroy()
+        popupPreview?.dismiss()
+        if (::webView.isInitialized) {
+            forkUpdate.destroy()
+            csvPreviewSheet?.dismiss()
+            csvPreviewSheet = null
+            modelPage?.dismiss(false)
+            webView.removeJavascriptInterface("LedgerNative")
+            webView.destroy()
+        }
+        uiScope.cancel()
+        super.onDestroy()
+    }
 
     fun importImage() {
+        if (pendingImageRequest != null || !ready) return
         if (ledger.importer.state.value == ImageImportState.Working) { message("正在识别，请稍候"); return }
-        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type="image/*"; addCategory(Intent.CATEGORY_OPENABLE) }, IMAGE_REQUEST)
+        shareReturn?.cancel()
+        clearImageTask()
+        val request = nextImageRequest
+        nextImageRequest = if (request == IMAGE_REQUEST || request >= 0x7fff) 0x4000 else request + 1
+        pendingImageRequest = request
+        webView.evaluateJavascript(imageContextScript) { encoded ->
+            if (isDestroyed || pendingImageRequest != request) return@evaluateJavascript
+            imageContext = runCatching { org.json.JSONArray("[$encoded]").getString(0) }.getOrNull()
+            try {
+                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    type = "image/*"
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                }, request)
+            } catch (_: Exception) {
+                pendingImageRequest = null
+                imageContext = null
+                message("打开选图失败，请重试")
+            }
+        }
+    }
+
+    private fun imageEvent(taskId: Long) = JSONObject().put("origin", "image").put("taskId", taskId)
+
+    private fun sendImageStatus(taskId: Long, working: Boolean) {
+        dispatch("importStatus", imageEvent(taskId).put("working", working).toString())
+    }
+
+    private fun clearImageTask() {
+        val taskId = imageTaskId ?: return
+        if (imageContext == "manual") sendImageStatus(taskId, false)
+        imageTaskId = null
+        imageContext = null
+    }
+
+    internal fun openManualImage(taskId: Long, recordId: Long, result: IngestResult) {
+        val event = imageEvent(taskId).put("recordId", recordId)
+            .put("duplicate", result == IngestResult.DuplicateSkipped)
+        dispatch("openRecord", event.toString())
+    }
+
+    private fun finishImage(state: ImageImportState, taskId: Long, result: IngestResult?, failure: String?) {
+        if (!captureRestoreResumed || taskId != imageTaskId || !ledger.importer.consume(state)) return
+        imageTaskId = null
+        val context = imageContext
+        imageContext = null
+        val record = when (result) {
+            is IngestResult.Saved -> ledger.store.get(result.record.id)?.takeIf { it.uid == result.record.uid }
+            IngestResult.DuplicateSkipped -> ledger.tasks.recordId(taskId)?.let(ledger.store::get)
+            else -> null
+        }
+        if (record == null || result == null) {
+            val error = failure ?: when (result) {
+                is IngestResult.Skipped -> result.message
+                IngestResult.Ignored -> "没有识别到账单文字，可换图或手动记账"
+                else -> "未找到对应账单，请查看账本"
+            }
+            if (context == "manual") dispatch("importError", imageEvent(taskId).put("error", error).toString())
+            else message(error)
+            return
+        }
+        refresh()
+        if (context == "manual") return openManualImage(taskId, record.id, result)
+        val event = imageEvent(taskId).put("recordId", record.id)
+            .put("duplicate", result == IngestResult.DuplicateSkipped)
+        webView.evaluateJavascript("""if ($imageContextScript === ${JSONObject.quote(context)}) {
+            window.LedgerUI.event('openRecord', $event)
+        } else { window.LedgerUI.event('message','识别完成，请从账本查看') }""", null)
     }
     fun exportBackup() { startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-        type="application/zip"; addCategory(Intent.CATEGORY_OPENABLE); putExtra(Intent.EXTRA_TITLE,"花有谱完整备份-${java.time.LocalDate.now()}.zip")
+        type="application/zip"; addCategory(Intent.CATEGORY_OPENABLE); putExtra(Intent.EXTRA_TITLE,"拾账完整备份-${java.time.LocalDate.now()}.zip")
     }, EXPORT_REQUEST) }
     private fun prepareRecords(mode:String,from:String,through:String):PreparedCsvExport {
         val records=if(mode=="all")ledger.store.all() else {
@@ -457,7 +677,7 @@ class MainActivity : Activity() {
         val prepared=preparedCsvExports.remove(token) ?: run { message("导出内容已失效，请重新确认");return }
         csvExportContext=prepared
         val scope=if(prepared.mode=="all")"全部" else "${prepared.from}至${prepared.through}"
-        startCsvDocument("花有谱账单-$scope.csv",CSV_PREPARED_REQUEST)
+        startCsvDocument("拾账账单-$scope.csv",CSV_PREPARED_REQUEST)
     }
     /** 测试用：跳过系统文件选择器，由测试直接注入 onActivityResult（monitor 无法拦截系统应用的选择器）。 */
     internal var skipDocumentPickerForTest=false
@@ -469,7 +689,7 @@ class MainActivity : Activity() {
     }
     fun exportBills(format:String) {
         val qianji=LedgerCsvExport.Format.fromKey(format)==LedgerCsvExport.Format.QIANJI
-        startCsvDocument("花有谱-${if(qianji)"钱迹模板" else "全部账单"}-${java.time.LocalDate.now()}.csv",
+        startCsvDocument("拾账-${if(qianji)"钱迹模板" else "全部账单"}-${java.time.LocalDate.now()}.csv",
             if(qianji)CSV_QIANJI_REQUEST else CSV_GENERAL_REQUEST)
     }
     fun importBills() { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -494,7 +714,7 @@ class MainActivity : Activity() {
         }
         val hint=if(preview.format==KapiXlsxImport.FORMAT)
             "仅导入收支。原账户、账本和标签保留在备注中，账户余额不会变化。重复账单跳过，已有账单不覆盖。"
-        else "按表头自动匹配字段；重复账单跳过，已有账单不覆盖。账户和图片不从 CSV 导入，识别开关保持当前设置。钱迹模板需为最终人民币金额；零金额退款请用花有谱通用 CSV。"
+        else "按表头自动匹配字段；重复账单跳过，已有账单不覆盖。账户和图片不从 CSV 导入，识别开关保持当前设置。钱迹模板需为最终人民币金额；零金额退款请用拾账通用 CSV。"
         sheet.content.addView(sheet.text(hint,12,MintDialog.MUTED).apply { setPadding(0,sheet.dp(16),0,0) })
         if(preview.ready>0)sheet.action("确认导入 ${preview.ready} 笔",true) {
             sheet.dismiss()
@@ -513,7 +733,7 @@ class MainActivity : Activity() {
     }
     private fun exportDiagnostics() { startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
         type="application/json";addCategory(Intent.CATEGORY_OPENABLE)
-        putExtra(Intent.EXTRA_TITLE,"花有谱识别诊断-${java.time.LocalDate.now()}.json")
+        putExtra(Intent.EXTRA_TITLE,"拾账识别诊断-${java.time.LocalDate.now()}.json")
     }, DIAGNOSTICS_REQUEST) }
     fun restoreBackup() { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
         type="*/*";putExtra(Intent.EXTRA_MIME_TYPES,arrayOf("application/zip","application/json","application/octet-stream","application/x-zip-compressed"));addCategory(Intent.CATEGORY_OPENABLE)
@@ -521,6 +741,28 @@ class MainActivity : Activity() {
     @Deprecated("Native document picker result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
+        if (requestCode == MigrationWizard.REQUEST) {
+            migrationWizard.selected(data?.data?.takeIf { resultCode == RESULT_OK })
+            return
+        }
+        if (requestCode == pendingImageRequest) {
+            pendingImageRequest = null
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null) {
+                imageContext = null
+                return
+            }
+            val taskId = ledger.importer.start(uri, origin = "image") ?: run {
+                imageContext = null
+                message("正在识别，请稍候")
+                return
+            }
+            endShareFlow()
+            imageTaskId = taskId
+            if (imageContext == "manual") sendImageStatus(taskId, true)
+            message("正在识别账单…")
+            return
+        }
         if (requestCode == ForkUpdate.INSTALL_PERMISSION_REQUEST) {
             forkUpdate.permissionReturned()
             return
@@ -554,10 +796,6 @@ class MainActivity : Activity() {
                 } catch(cancelled:CancellationException) { throw cancelled }
                 catch(_:Exception) { message("诊断导出失败，请检查文件位置") }
             }
-            IMAGE_REQUEST -> {
-                dispatch("navigate", JSONObject.quote("import"))
-                ledger.importer.start(uri)
-            }
             EXPORT_REQUEST,CSV_GENERAL_REQUEST,CSV_QIANJI_REQUEST,CSV_PREPARED_REQUEST -> uiScope.launch {
                 dispatch("fileOperation",JSONObject.quote(if(requestCode==EXPORT_REQUEST)"正在生成完整备份" else "正在导出账单"))
                 try {
@@ -566,7 +804,7 @@ class MainActivity : Activity() {
                         try {
                             val count=temporary.outputStream().use { output ->
                                 when {
-                                    requestCode==EXPORT_REQUEST -> { LedgerArchive.write(ledger.store,ledger.channels,output);null }
+                                    requestCode==EXPORT_REQUEST -> { ledger.store.exportMigration(output);null }
                                     requestCode==CSV_QIANJI_REQUEST -> LedgerCsvExport.write(ledger.store.all(),LedgerCsvExport.Format.QIANJI,output)
                                     // 保存预览时确认的那批账单，避免期间的账本变动改变导出内容。
                                     requestCode==CSV_PREPARED_REQUEST -> LedgerCsvExport.write(prepared?.records?:error("导出内容已失效"),LedgerCsvExport.Format.GENERAL,output)
@@ -580,29 +818,98 @@ class MainActivity : Activity() {
                     }
                     message(if(result==null)"完整备份已导出" else "已导出 $result 笔账单")
                 } catch(cancelled:CancellationException) { throw cancelled }
+                catch(error: LedgerBackup.ProfileLimitExceeded) { message(error.message.orEmpty()) }
                 catch(_:Exception) { message("导出失败，请检查账单或可用空间") }
                 finally { dispatch("fileOperation", "null") }
             }
-            RESTORE_REQUEST -> MintDialog.confirm(this,"恢复本地备份？","将合并备份中的账单、账户、分类及识别截图。已有账单不会覆盖；采集保持暂停，系统授权需要重新确认。旧版备份可能没有截图。","恢复") { uiScope.launch {
-                    dispatch("fileOperation",JSONObject.quote("正在校验并恢复备份"))
-                    try {
-                        val count=withContext(Dispatchers.IO) {
-                            val imported=(contentResolver.openInputStream(uri) ?: error("无法读取")).use { input ->
-                                LedgerArchive.read(input,cacheDir).use { prepared -> LedgerArchive.restore(ledger.store,prepared) }
-                            }
-                            // Restoring data must never silently start collection or restore cloud consent.
-                            ChannelSettings.Channel.entries.forEach { ledger.channels.set(it,false) }
-                            imported
-                        }; CaptureRuntime.stopSafely(); ledger.changed(); message("已恢复 $count 笔账单，采集保持暂停，可按需开启")
-                    } catch(cancelled:CancellationException) { throw cancelled }
-                    catch(_:Exception) { message("恢复失败，备份无效或已损坏，现有账单未修改") }
-                    finally { dispatch("fileOperation","null") }
-                }}
+            RESTORE_REQUEST -> chooseLocalRestore(uri)
         }
     }
+
+    private fun chooseLocalRestore(uri: Uri) {
+        val sheet = MintDialog(this, "恢复本地备份？")
+        sheet.content.addView(sheet.text("完整 ZIP 请进入迁移向导，核对内容、缺项与余额。目前仅预览。", 14, MintDialog.MUTED))
+        sheet.action("从旧版迁移（仅预览）", true) {
+            sheet.dismiss()
+            migrationWizard.open(uri)
+        }
+        sheet.content.addView(sheet.text("普通合并仅用于无资产关联的旧 JSON。相同交易的标识不同时可能重复入账。", 14, MintDialog.MUTED))
+        sheet.action("合并到当前账本") {
+            sheet.dismiss()
+            restoreLocal(uri)
+        }
+        sheet.action("取消") { sheet.dismiss() }
+        sheet.show()
+    }
+
+    private fun restoreLocal(uri: Uri) = uiScope.launch {
+        dispatch("fileOperation", JSONObject.quote("正在校验备份"))
+        try {
+            val count = withContext(Dispatchers.IO) {
+                val prepared = requireNotNull(contentResolver.openInputStream(uri)).buffered().use { input ->
+                    input.mark(2)
+                    val zip = input.read() == 0x50 && input.read() == 0x4b
+                    input.reset()
+                    if (zip) {
+                        withContext(Dispatchers.Main) { migrationWizard.open(uri) }
+                        return@withContext null
+                    }
+                    LedgerArchive.read(input, cacheDir)
+                }
+                prepared.use { backup ->
+                    if (!backup.legacy || !backup.backup.canMergeLegacyJson()) {
+                        withContext(Dispatchers.Main) { migrationWizard.open() }
+                        return@withContext null
+                    }
+                    val confirmed = withContext(Dispatchers.Main) {
+                        dispatch("fileOperation", "null")
+                        confirmLocalRestore(backup).also { accepted ->
+                            if (accepted) dispatch("fileOperation", JSONObject.quote("正在合并备份"))
+                        }
+                    }
+                    if (!confirmed) return@withContext null
+                    LedgerArchive.restoreAndPause(ledger.store, backup, ledger.channels)
+                }
+            } ?: return@launch
+            ledger.changed()
+            message("已合并 $count 笔账单，采集已暂停，可按需开启")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: LedgerArchive.PauseFailed) {
+            ledger.changed()
+            val sheet = MintDialog(this@MainActivity, "合并完成，请检查采集")
+            sheet.content.addView(sheet.text(error.message.orEmpty()))
+            sheet.action("知道了", true) { sheet.dismiss() }
+            sheet.show()
+        } catch (error: Exception) {
+            if (error is LedgerBackup.ProfileLimitExceeded) message(error.message.orEmpty())
+            else message("恢复失败，备份无效或已损坏，现有账单未修改")
+        } finally {
+            dispatch("fileOperation", "null")
+        }
+    }
+
+    private suspend fun confirmLocalRestore(prepared: LedgerArchive.PreparedBackup): Boolean = suspendCancellableCoroutine { result ->
+        val sheet = MintDialog(this, "合并到当前账本？")
+        val summary = "备份含 ${prepared.recordCount} 笔账单。将合并账单、分类、商户档案和识别截图。旧备份可能缺少截图。\n\n" +
+            "相同标识的账单保留本地版本。同一交易的标识不同时会重复入账。合并后暂停采集。"
+        sheet.content.addView(sheet.text(summary))
+        var confirmed = false
+        sheet.action("确认合并", true) {
+            confirmed = true
+            sheet.dismiss()
+        }
+        sheet.action("取消") { sheet.dismiss() }
+        sheet.dialog.setOnDismissListener {
+            if (result.isActive) result.resumeWith(Result.success(confirmed))
+        }
+        result.invokeOnCancellation { runOnUiThread { sheet.dismiss() } }
+        sheet.show()
+    }
+
     fun changeChannel(key: String, enabled: Boolean) {
         val channel = ChannelSettings.Channel.entries.firstOrNull { it.key == key && it == ChannelSettings.Channel.OCR } ?: return
-        if (!enabled) { revokeChannel(key); return }
+        if (!enabled) { pauseChannel(channel); return }
         permissionSetup.start(channel)
     }
     private fun requestChannelPermission(channel: ChannelSettings.Channel) {
@@ -636,7 +943,7 @@ class MainActivity : Activity() {
         if (pendingChannel == channel) pendingChannel = null
         ledger.channels.set(channel, false)
         if (channel.capture) {
-            ScreenCaptureService.current?.cancelChannel(channel)
+            ScreenCaptureService.current?.cancelChannel(channel) ?: ledger.captureQueue.cancelShake()
             if(ledger.channels.captureEnabled())CaptureRuntime.refreshHealth() else CaptureRuntime.stopSafely()
         }
         ledger.changed()
@@ -666,7 +973,7 @@ class MainActivity : Activity() {
             } else try {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 message("请在系统页面关闭对应授权")
-            } catch (_: Exception) { message("请在系统设置中关闭对应权限；花有谱已停止此渠道采集") }
+            } catch (_: Exception) { message("请在系统设置中关闭对应权限；拾账已停止此渠道采集") }
         }
     }
     fun showShakeStatus() {
@@ -715,7 +1022,7 @@ class MainActivity : Activity() {
         sheet.content.addView(privacyDetails)
         var afterDismiss:(()->Unit)?=null
         sheet.fixedActions(
-            sheet.button("管理截图授权").apply { setOnClickListener { afterDismiss={ changeChannel("ocr",false) };sheet.dismiss() } },
+            sheet.button("管理截图授权").apply { setOnClickListener { afterDismiss={ revokeChannel("ocr") };sheet.dismiss() } },
             sheet.button("调试与诊断").apply { setOnClickListener { afterDismiss={ showDiagnostics() };sheet.dismiss() } }
         )
         sheet.onPageDismiss { if(!isFinishing&&!isDestroyed)afterDismiss?.invoke() }
@@ -754,9 +1061,9 @@ class MainActivity : Activity() {
     fun showAbout(origin:android.graphics.RectF?=null,originRadius:Float?=null) {
         if(modelPage?.isClosing==true)modelPage?.dismiss(false)
         if(modelPage!=null)return
-        val sheet=MintDialog(this,"花有谱","少点手动，收支有谱 · ${BuildConfig.VERSION_NAME}",closable=false)
+        val sheet=MintDialog(this,"拾账","少点手动，收支有谱 · ${BuildConfig.VERSION_NAME}",closable=false)
         sheet.label("为什么做这个 App")
-        sheet.content.addView(sheet.text("平时想把账记清楚，却总会遇到这些小麻烦：付款时忘了记，月底想补又记不清；账单散在不同应用里，手动一笔笔填也很费时间。\n\n所以做了花有谱，希望把日常记账变得简单一点。能识别的收支少填几步，需要补充的账单随时记录，让每个月的钱花在哪里更清楚。\n\n无需配置，识别在本机完成，截图和账本保存在本机。",15,MintDialog.INK))
+        sheet.content.addView(sheet.text("平时想把账记清楚，却总会遇到这些小麻烦：付款时忘了记，月底想补又记不清；账单散在不同应用里，手动一笔笔填也很费时间。\n\n所以做了拾账，希望把日常记账变得简单一点。能识别的收支少填几步，需要补充的账单随时记录，让每个月的钱花在哪里更清楚。\n\n无需配置，识别在本机完成，截图和账本保存在本机。",15,MintDialog.INK))
         // 构建时从发行说明取当前版本条目；官方包版本对不上时为空，不会显示这一节。
         sheet.notes(ReleaseNotes.parse(BuildConfig.RELEASE_NOTES))
         var afterDismiss:(()->Unit)?=null
@@ -769,12 +1076,12 @@ class MainActivity : Activity() {
     }
     private fun showLicenses() {
         val sheet=MintDialog(this,"许可与第三方声明")
-        sheet.content.addView(sheet.text("花有谱项目代码以 GPL-3.0 开源，允许使用、修改与再分发。分发衍生程序时，须遵守 GPL 的对应源码与许可要求。\n\n内置识别使用 ${net.ankio.ledger.BuildConfig.LOCAL_OCR_LABEL}，另使用 AndroidX、Kotlin 等基础库；这些第三方内容保留各自许可与署名。\n\nFont Awesome：代码 MIT、字体 SIL OFL 1.1、图标 CC BY 4.0。银行标识权利属于各银行。来源与授权范围见 LICENSE、NOTICE.md。",14,MintDialog.MUTED))
+        sheet.content.addView(sheet.text("拾账项目代码以 GPL-3.0 开源，允许使用、修改与再分发。分发衍生程序时，须遵守 GPL 的对应源码与许可要求。\n\n内置识别使用 ${net.ankio.ledger.BuildConfig.LOCAL_OCR_LABEL}，另使用 AndroidX、Kotlin 等基础库；这些第三方内容保留各自许可与署名。\n\nFont Awesome：代码 MIT、字体 SIL OFL 1.1、图标 CC BY 4.0。银行标识权利属于各银行。来源与授权范围见 LICENSE、NOTICE.md。",14,MintDialog.MUTED))
         var afterDismiss:(()->Unit)?=null
         sheet.action("查看项目开源协议") { afterDismiss={ showOfflineNotices(false,true) };sheet.dismiss() }
         sheet.action("查看第三方依赖声明") { afterDismiss={ showOfflineNotices(false) };sheet.dismiss() }
         sheet.action("字体与图标声明") { afterDismiss={ showOfflineNotices(true) };sheet.dismiss() }
-        sheet.action("返回关于花有谱",true) { afterDismiss={ showAbout() };sheet.dismiss() }
+        sheet.action("返回关于拾账",true) { afterDismiss={ showAbout() };sheet.dismiss() }
         sheet.onPageDismiss { if(!isFinishing&&!isDestroyed)afterDismiss?.invoke() }
         sheet.showEmbedded(this,null,pageTag="licenses-page")
     }

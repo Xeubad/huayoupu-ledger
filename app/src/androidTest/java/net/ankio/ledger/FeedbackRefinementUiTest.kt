@@ -15,7 +15,7 @@ import java.io.File
 class FeedbackRefinementUiTest {
     @Test fun keyboardFocusAndPrivacyDisclosureRemainUsable() {
         val inst=InstrumentationRegistry.getInstrumentation();val context=inst.targetContext
-        assumeTrue(context.packageName=="net.ankio.ledger.qa")
+        requireDeviceQaTarget(context)
         ActivityScenario.launch(MainActivity::class.java).use {scenario ->
             val ui=WebUiProbe(scenario);ui.ready();ui.run("BillReportUI.open()")
             ui.await("!!document.querySelector('#report-from')&&!document.querySelector('.fluid-pending,.fluid-active')")
@@ -48,7 +48,7 @@ class FeedbackRefinementUiTest {
     }
     @Test fun captureFeedbackSurfaces() {
         val inst=InstrumentationRegistry.getInstrumentation();val context=inst.targetContext
-        assumeTrue(context.packageName=="net.ankio.ledger.qa")
+        requireDeviceQaTarget(context)
         assumeTrue(InstrumentationRegistry.getArguments().getString("evidence")=="true")
         val directory=File(context.filesDir,"feedback-evidence").apply {mkdirs()}
         fun capture(name:String) {

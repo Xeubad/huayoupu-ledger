@@ -8,7 +8,6 @@ import net.ankio.ledger.core.*
 import net.ankio.ledger.data.*
 import net.ankio.ledger.ui.MainActivity
 import org.junit.Assert.*
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -18,7 +17,7 @@ class FilterBudgetUiTest {
     private val instrument get()=InstrumentationRegistry.getInstrumentation()
     private val app get()=instrument.targetContext.applicationContext as LedgerApp
     private var captureProbe:WebUiProbe?=null
-    private fun guard(){assumeTrue(app.packageName=="net.ankio.ledger.qa")}
+    private fun guard() = requireDeviceQaTarget(app)
     private fun record(amount:Long):LedgerRecord {
         val now=System.currentTimeMillis()
         return app.store.saveEdited(LedgerRecord(capture=Capture(Source.MANUAL,"qa-budget-filter","",now),

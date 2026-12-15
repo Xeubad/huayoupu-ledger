@@ -1,0 +1,328 @@
+/* 拾账 · 纸色、正文和强调色分别控制，焦糖橙用于描边。 */
+:root {
+  color-scheme: light;
+  --page: #fbf7f0;
+  --ink: #3c3028;
+  --muted: #705b4d;
+  --caramel: #c87842;
+  --surface: #fffdf9;
+  --soft: #f5ecdf;
+  --line: #dfceba;
+  --selected: #ffe0be;
+  --accent: #853f18;
+  --action: #60371e;
+  --on-action: #fffaf1;
+  --danger: #a13224;
+  --green: var(--accent);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #231b17;
+    --ink: #fbf7f0;
+    --muted: #dfcabb;
+    --surface: #322720;
+    --soft: #43342a;
+    --line: #675040;
+    --selected: #60381f;
+    --accent: #ffc38d;
+    --action: #ffc38d;
+    --on-action: #3c3028;
+    --danger: #ffac9b;
+  }
+}
+body, body.native-app, body .workspace, body .screen.app, #settings.mobile-active,
+#manual-panel, #manual-panel #manual, #manual-panel .entry-top, #record-panel.reference-record-panel,
+#record-panel #import, #sheet, .fluid-surface, #detailDialog, #asst-history,
+.bill-report-root, .report-form, .report-scroll, .report-footer, .asst-composer {
+  background: var(--page) !important;
+  color: var(--ink);
+}
+body .bottom-nav, body .card, #settings .card, body .entry, #manual .manual-amount,
+#assets #account-preferences, #assets .asset-breakdown > div, #assets .preference-surface > i:first-child,
+#assets .asset-card, .reference-account-row, #settings > .shake, #settings .payment-app,
+#sheet .sheet-body, #detailDialog .setup-footer, #detailDialog .shake-setup-row,
+.reference-record-fields, #import .actions, #import .note-row, .report-date-range,
+.report-filter-trigger, .report-filter-panel, .report-receipt, .asst-field, .asst-session,
+body .donut-center, body .stats-trend-picked, body .stats-top-row {
+  background: var(--surface) !important;
+  border-color: var(--line);
+  color: var(--ink);
+  box-shadow: none;
+}
+body .bottom-nav {border-top: 1px solid var(--line)}
+#sheet-content .merchant-key-only .merchant-profile-copy :is(b,span) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+#sheet-content .merchant-key-only .merchant-profile-copy span,
+#sheet-content .merchant-key-only .merchant-detail {color: var(--muted)}
+#sheet-content #migration-backup {
+  background: var(--soft);
+  color: var(--accent);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 14px 16px;
+  white-space: normal;
+}
+#migration-backup b {font-size: 16px}
+#migration-backup > span:last-child {font-size: 24px}
+#migration-guide {
+  margin: 12px 4px 4px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+#migration-guide p {margin: 0}
+#migration-guide ol {margin: 10px 0; padding-inline-start: 1.5em; color: var(--ink)}
+#migration-guide li + li {margin-top: 6px}
+#migration-guide li::marker, #migration-guide #migration-status {color: var(--accent); font-weight: 600}
+.cloud-file {flex-wrap: wrap; overflow-wrap: anywhere}
+.cloud-file > span:first-child {flex: 1 1 10em}
+.cloud-file-actions {display: flex; flex-wrap: wrap; gap: 12px; margin-inline-start: auto}
+.cloud-file-actions button {min-height: 44px; padding: 0 6px; color: var(--accent)}
+.cloud-file-actions [data-cloud-delete] {color: var(--danger)}
+.cloud-file .sheet-copy {flex-basis: 100%; margin: 0; color: var(--ink)}
+body .nav-item {color: var(--muted)}
+body .nav-item.active {color: var(--accent);font-weight: 750}
+body .nav-item.active span {text-decoration: underline;text-underline-offset: 3px}
+#ledger .tag.manual, #settings .settings-header > button, #settings .step b, #stats .stats-top-rank {
+  color: var(--accent) !important;
+  background: var(--soft) !important;
+}
+#settings .payment-logo.payment-alipay {background: #0066bd;color: white}
+#import .record-select-surface > .fa-solid {color: var(--accent)}
+#ledger .spark-bars i {background: var(--accent)}
+#ledger .spark-bars i:nth-child(3n) {background: var(--muted)}
+.bottom-nav .nav-item:nth-child(3) {width: 84px;flex-shrink: 0}
+.bottom-nav .nav-add {
+  width: 80px;
+  height: 52px;
+  margin: -8px 0 0;
+  border: 3px solid var(--caramel);
+  border-radius: 28px;
+  background: #3c3028;
+  color: #fbf7f0;
+  box-shadow: 0 4px 10px #3c302822;
+  font-size: 16px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+#ledger .summary, #import .confirm-card, #settings .shake .steps, .reference-record .record-select-surface,
+body .filter, body .segmented, #stats #stats-type, .stats-trend-types, .report-shortcuts,
+body .category-children, body .category-choice, .category-grid .category-choice,
+body .category-icon, body .tag, body .pending, body .entry-number button,
+body .manual-account-time > *, body .preference-surface, .account-type-grid button,
+#account-form .account-balance-field, body .account-name-field, body .asst-question,
+body .asst-empty button, body .asst-actions button, #detailDialog.system-flow .flow-system-steps {
+  background: var(--soft) !important;
+  color: var(--ink);
+  border-color: var(--line);
+  box-shadow: none;
+}
+body :is(h1,h2,h3,.summary-amount,.summary-label,.summary .small,.record-title,.entry-title,
+  .entry-amount,.category-heading,.analysis-total,.donut-center strong,.legend-row,.date-line,
+  .asset-breakdown b,.sheet-title,.stats-summary-table,.stats-top-info,.asst-md,.asst-session-title),
+#assets .asset-breakdown b, #settings .account-preferences > button,
+#import :is(.record-value-shell input,.amount-field,.record-merchant-value,#note,.reference-field > button),
+#stats #stats-type button strong, #stats :is(.category-amount,.category-icon i,.summary-total td),
+#assets :is(.net-amount,.asset-breakdown,.account-preferences-title),
+#import :is(#amount-sign,.record-value,.reference-field>span,#bill-reimbursement-editor>span,#record-account-label),
+#manual :is(.manual-date i,.entry-number,.entry-number>span,input), #sheet :is(input,select,textarea),
+body .entry-number input::placeholder {
+  color: var(--ink) !important;
+  caret-color: var(--accent);
+}
+body :is(.subtitle,.muted,.empty-state,.record-meta,.entry-subtitle,.chevron,.share-hint,.scanning,
+  .entry-note,.sheet-copy,.setting-description,.account-identity small,.ranking-meta,.stats-trend-label,
+  .asst-note,.asst-session-time,.asst-empty p,.report-intro,.report-scope,.stats-top-info small),
+#settings :is(.about-app,.payment-settings > p,.shake > p,.payment-note,.account-preferences .chevron),
+#ledger :is(#home-change,.budget-label,.budget-status,.tag.ai),
+#settings :is(.payment-default-category,.step,.permission,#vision-ai-entry-state),
+#stats :is(.legend-row span,.percentage,.stats-trend-types button,.stats-trend-picked *,
+  .stats-summary-table th,.stats-summary-table td,.stats-trend-label),
+#detailDialog :is(.setup-copy,.setup-message,.shake-setup-copy p), body input::placeholder {
+  color: var(--muted) !important;
+  opacity: 1;
+}
+body :is(.category-tools button,.category-tools > span,.assistant-entry,.month,.back,.category-heading button,
+ .recognition-state,.reference-record .pending,.change,.running,.record-line-icon,.report-filter-trigger > i),
+#settings .account-preferences i, #assets .asset-top, #import .page-title button,
+#stats #stats-type button, body .segmented button, body .filter button {color: var(--accent)}
+body .category-tools button, #sheet :is(input,select,textarea) {
+  color: var(--ink);
+  background: var(--soft);
+  border-color: var(--line);
+}
+body .category-grid .category-choice[aria-expanded=true] {box-shadow: inset 0 0 0 2px var(--accent)}
+body .category-grid .category-choice.active, body .filter button.active, body .segmented button.active,
+#manual .entry-tabs button.active, #stats #stats-type button.active, .stats-trend-types button[aria-pressed=true],
+.report-shortcuts > button[aria-pressed=true], .report-select-options button[aria-pressed=true],
+.account-type-grid button.selected, .asst-session.active {
+  background: var(--selected) !important;
+  color: var(--accent) !important;
+  font-weight: 700;
+  box-shadow: inset 0 -3px var(--accent);
+}
+body .category-choice.active > span, body .category-choice > i {color: inherit;background: none}
+body .primary, body .reference-primary, #import .actions button.primary, #manual .entry-save, #stats .assistant-entry, #assets #add-account,
+#detailDialog.system-flow .permission-cta, body .asst-actions button:first-child,
+body .switch[aria-checked=true], body .ranking-bar i, body .stats-plot i:not(.negative) {
+  background: var(--action) !important;
+  color: var(--on-action) !important;
+  box-shadow: none;
+}
+#assets .account-preferences-title, #stats .stats-trend-label {background: var(--surface) !important}
+#assets .account-preferences i, #manual .entry-import i {color: var(--accent)}
+#manual .entry-number input:focus, #import .record-value-shell:focus-within {box-shadow: inset 0 -2px var(--accent)}
+#import .reference-switch::before {background: var(--muted)}
+#import .reference-switch[aria-checked=true]::before {background: var(--action)}
+#import .reference-switch::after {background: var(--on-action)}
+#import #delete-record, body :is(.recognition-error,.report-error,.asst-note.is-error,.negative,.danger) {color: var(--danger) !important}
+body :is(button,input,textarea,select,summary,[tabindex]):focus-visible {
+  outline: 2px solid var(--accent) !important;
+  outline-offset: 2px;
+}
+body .category-grid button:focus-visible {outline-offset: -3px}
+
+/* 滚动内容和底部操作分开，系统输入法缩小可用高度时保存仍可见。 */
+#manual .manual-body {overflow: hidden;gap: 0}
+.manual-scroll {display: flex;flex: 1;flex-direction: column;min-height: 0;overflow-y: auto;overscroll-behavior: contain}
+#manual .entry-import {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 14px;
+  gap: 10px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+}
+#manual .entry-import i:last-child {margin-left: auto;font-size: 12px}
+#manual .manual-actions {flex: none;display: flex;align-items: center;gap: 10px;padding: 7px 0}
+#manual-hint {color: var(--muted);font-size: 13px;max-width: 46%}
+#manual-hint:empty {display: none}
+#manual .entry-save {flex: 1;min-height: 46px;border-radius: 18px;font-weight: 700;font-size: 17px}
+#manual .entry-save:disabled {background: var(--soft) !important;color: var(--muted) !important;cursor: default;opacity: 1}
+#manual .entry-keyboard {
+  flex: none;
+  padding-top: 4px;
+  border-color: var(--line);
+  grid-template-columns: repeat(4,minmax(0,1fr));
+  grid-auto-rows: clamp(34px,6.3vh,49px);
+  gap: 5px;
+}
+#manual .entry-keyboard button {grid-column: span 1;min-height: 0;background: var(--soft);color: var(--ink);font-size: 21px}
+#manual .entry-keyboard .entry-zero {grid-column: span 2}
+@media (max-height: 490px) {
+  #manual-panel {height: 100dvh}
+  #manual-panel #manual {padding-block: 5px}
+  #manual-panel .entry-top {height: 42px;margin: 0;padding: 0}
+  #manual .manual-actions {padding: 3px 0}
+  #manual .entry-save {min-height: 39px}
+  #manual .entry-keyboard {grid-template-columns: repeat(7,minmax(0,1fr));grid-auto-rows: 39px}
+  #manual .entry-keyboard .entry-zero {grid-column: span 1}
+}
+
+/* 我的 · 分类管理 */
+#category-management-entry {
+  display:flex; align-items:center; gap:14px; width:100%; padding:14px 18px; margin:0 0 16px;
+  background:var(--surface); color:var(--ink); border:1px solid var(--line); border-radius:20px;
+  font-size:17px; text-align:left;
+}
+#category-management-entry i {
+  display:grid; place-items:center; width:42px; height:42px; border-radius:15px;
+  background:var(--selected); color:var(--accent); border:1px solid var(--caramel);
+}
+#category-management-entry .chevron {margin-left:auto; color:var(--accent); font-size:24px}
+#sheet.category-sheet .sheet-heading {display:none}
+#sheet.category-sheet #sheet-content {padding:0; overflow:hidden}
+#category-manager {
+  display:flex; flex-direction:column; height:100%; max-width:660px; margin:auto;
+  background:var(--page); color:var(--ink); overflow-wrap:anywhere; font-size:16px;
+}
+#category-manager :is(header,footer) {display:flex; align-items:center; gap:12px; flex:none}
+#category-manager header {padding:max(12px,env(safe-area-inset-top)) 14px 10px}
+#category-manager h2 {font-size:1.3em; margin:0; line-height:1.35; overflow:auto; max-height:18dvh}
+#category-manager :where(button:not(.switch)) {
+  background:transparent; color:inherit; border:none; min-height:44px; min-width:44px;
+  padding:6px; font:inherit; box-shadow:none; border-radius:14px; overflow-wrap:anywhere;
+}
+#category-manager button:disabled {opacity:.5}
+#category-manager button:focus-visible {outline:2px solid var(--accent); outline-offset:-3px}
+#category-manager button:not(:disabled):active {background:var(--selected)}
+#category-manager #category-back {background:var(--surface); color:var(--accent)}
+#category-manager .cat-scroll {overflow:auto; flex:1; min-height:0; overscroll-behavior:contain; padding:4px 14px 16px}
+#category-manager footer {
+  padding:12px 16px max(16px,env(safe-area-inset-bottom)); justify-content:center; border-top:1px solid var(--line);
+}
+#category-manager footer button {background:var(--soft); flex:1; max-width:250px; font-weight:700; min-height:48px; border-radius:24px}
+#category-manager #category-create {flex:0 1 210px}
+#category-manager #category-error {color:var(--danger); padding:8px 18px; max-height:16dvh; overflow:auto}
+#category-error:empty {display:none}
+#category-manager .cat-direction {
+  display:flex; margin:0 0 14px; padding:4px; background:var(--soft); border-radius:18px;
+}
+#category-manager .cat-direction button {flex:1; font-weight:600; color:var(--muted)}
+#category-manager .cat-direction [aria-pressed=true] {background:var(--surface); color:var(--accent); box-shadow:0 2px 6px #54290014}
+.cat-card {background:var(--surface); border-radius:18px; margin:0 0 10px; border:1px solid var(--line); padding:0 12px}
+.category-manager-row, .cat-toggle, #category-manager #category-stored, #category-manager .cat-action {
+  display:flex; align-items:center; min-height:58px; gap:6px; width:100%;
+}
+.category-manager-row {user-select:none; -webkit-user-select:none}
+#category-manager [data-category-open], #category-manager #category-stored {
+  display:flex; align-items:center; text-align:left; gap:11px; padding:6px 0; font-weight:600; flex:1; min-width:0;
+}
+#category-manager [data-category-open] i, #category-stored i:first-child {
+  display:grid; place-items:center; width:34px; height:34px; flex:none; background:var(--soft); color:var(--accent); border-radius:12px;
+}
+#category-manager [data-category-child] {
+  color:var(--accent); background:var(--soft); font-size:.82em; white-space:nowrap; padding:5px 10px;
+}
+#category-manager [data-category-expand], #category-manager .cat-moves button {color:var(--accent)}
+#category-manager [data-category-expand][aria-expanded=true] {background:var(--selected)}
+.cat-sortable :is([data-category-child],[data-category-expand]) {display:none}
+.cat-sortable [data-category-open] {touch-action:none; cursor:grab}
+#category-manager .cat-moves {display:flex; flex:none; font-weight:700}
+.category-manager-row.dragging {background:var(--selected); border-radius:12px; box-shadow:0 0 0 2px var(--caramel)}
+.cat-kids {margin:0 0 8px 12px; padding:4px 0 4px 12px; border-left:2px solid var(--line)}
+#category-manager .cat-child [data-category-open] {font-size:.93em; font-weight:500}
+#category-manager .cat-child {min-height:48px}
+#category-manager .cat-child i {width:28px; height:28px; background:transparent}
+#category-stored i:last-child {margin-left:auto}
+#category-manager small, #category-manager p {color:var(--muted); font-size:.88em; line-height:1.55}
+#category-manager small {display:block; font-weight:400}
+.category-manager-row small {max-width:40%}
+#category-manager .cat-context {margin:0 4px 12px}
+#category-manager .cat-action, .cat-toggle {justify-content:space-between; padding:12px 4px; text-align:left; border-radius:0}
+#category-manager .cat-action + .cat-action, #category-manager .cat-toggle + .cat-action,
+#category-manager .category-manager-row + .category-manager-row {border-top:1px solid var(--line)}
+#category-manager .cat-action i {color:var(--muted); font-size:.8em}
+#category-manager .cat-toggle .switch {flex:none; background:var(--muted)}
+#category-manager .cat-toggle .switch::after {background:var(--on-action)}
+#category-manager .cat-danger {color:var(--danger)}
+#category-manager .cat-delete {background:var(--danger) !important; color:var(--surface) !important}
+#category-manager .cat-form, #category-manager .cat-summary {display:grid; grid-template-columns:minmax(0,1fr); padding:18px; gap:12px}
+#category-manager .cat-form label {color:var(--ink); margin:0; font-size:.94em; font-weight:600}
+#category-manager .cat-form :is(select,input:not([type=checkbox])) {
+  display:block; width:100%; min-width:0; max-width:100%; margin:0; padding:10px; font:inherit; min-height:48px;
+  border:1px solid var(--line); border-radius:12px;
+}
+#category-manager #category-dates {display:grid; gap:10px}
+#category-manager .cat-check {display:flex; gap:10px; align-items:center; min-height:44px}
+#category-manager .cat-check input {width:22px; height:22px; accent-color:var(--accent); margin:0}
+#category-manager .cat-summary div {display:flex; justify-content:space-between; gap:10px}
+#category-manager .cat-summary p {margin:0}
+#category-manager .category-icon-picker {padding:0; min-width:0; border:none; margin:0}
+#category-manager .category-icon-grid {grid-template-columns:repeat(auto-fit,minmax(46px,1fr)); margin-top:12px}
+#category-manager .category-icon-grid button {background:var(--soft); min-height:50px; padding:0}
+#category-manager .category-icon-grid [aria-pressed=true] {background:var(--selected); color:var(--accent); box-shadow:inset 0 0 0 2px var(--accent)}
+@media(max-width:360px) {
+  #category-manager .cat-scroll {padding-inline:8px}
+  .category-branch.cat-card {padding-inline:8px}
+  #category-manager [data-category-open] {gap:6px}
+}

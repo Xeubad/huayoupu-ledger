@@ -24,9 +24,9 @@ class CloudBackupService(
     /** 连通性检查；失败时抛出带服务端信息的异常。 */
     fun check() = client(settings.config()).check()
 
-    fun backup(): String {
-        val config = settings.config()
-        val client = client(config)
+    fun backup(): String = backup(client(settings.config()))
+
+    internal fun backup(client: CloudBackupClient): String {
         val name = "huayoupu-backup-${STAMP.format(LocalDateTime.now())}.zip"
         val temporary = File.createTempFile("ledger-cloud-", ".zip", cacheDir)
         try {
@@ -40,13 +40,15 @@ class CloudBackupService(
         }
     }
 
-    /** 下载并恢复；返回恢复的账单数。恢复后由界面负责暂停采集。 */
-    fun restore(name: String): Int {
+    /** 下载并恢复，成功后暂停本机采集。 */
+    fun restore(name: String): Int = restore(name, client(settings.config()))
+
+    internal fun restore(name: String, client: CloudBackupClient): Int {
         val temporary = File.createTempFile("ledger-cloud-restore-", ".zip", cacheDir)
         try {
-            client(settings.config()).download(name, temporary)
+            client.download(name, temporary)
             return temporary.inputStream().use { LedgerArchive.read(it, cacheDir) }.use {
-                LedgerArchive.restore(store, it)
+                LedgerArchive.restoreAndPause(store, it, channels)
             }
         } finally {
             temporary.delete()

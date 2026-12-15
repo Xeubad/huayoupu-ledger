@@ -18,7 +18,6 @@ import net.ankio.ledger.core.Source
 import net.ankio.ledger.data.IngestResult
 import net.ankio.ledger.data.LedgerRecord
 import org.junit.Assert.*
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.UUID
@@ -30,7 +29,7 @@ class NativeFeedbackLifecycleTest {
     @Test fun oneNativeHandoffCannotDuplicateReviveOrOutliveItsResult() {
         val inst=InstrumentationRegistry.getInstrumentation()
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
-        assumeTrue(app.packageName=="net.ankio.ledger.qa")
+        requireDeviceQaTarget(app)
         val now=System.currentTimeMillis()
         val record=(app.store.ingest(Capture(Source.OCR,"com.tencent.mm","合成原生交接 ${UUID.randomUUID()}",now),
             ParsedBill(2250,Direction.EXPENSE,"合成测试商户","餐饮",now,"SYNTHETIC-${UUID.randomUUID()}",true,"",timeExplicit=true)) as IngestResult.Saved).record

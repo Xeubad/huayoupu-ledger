@@ -5,6 +5,7 @@ import android.content.Context
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import net.ankio.ledger.capture.ChannelSettings
+import net.ankio.ledger.core.isTrustedMerchant
 import net.ankio.ledger.ocr.RecognitionSession
 import net.ankio.ledger.ocr.OcrClient
 import net.ankio.ledger.ocr.CategoryHint
@@ -16,8 +17,18 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import net.ankio.ledger.data.*
 
 class LedgerApp : Application() {
+    var ledgerReady = false
+        get() = field && !MigrationGate.process.locked
+        private set
+
     override fun onCreate() {
         super.onCreate()
+        if (!store.recoverMigration()) {
+            taskRecovery.completeExceptionally(IllegalStateException("账本恢复待复核，暂停写入"))
+            return
+        }
+        store.categoryOperations.recover()
+        ledgerReady = true
         recognitionSession
         // 清理 0.5.119/0.5.120 发布过的分享快捷方式，避免撤掉入口后仍留在分享面板
         runCatching { ShortcutManagerCompat.removeAllDynamicShortcuts(this) }
@@ -96,18 +107,22 @@ class LedgerApp : Application() {
     // 识别阶段只读分类建议：商户档案 > 历史统计，合法值由账本下发（含自定义分类）。
     val recognizer by lazy {
         OcrClient(this, categoryMemory = CategoryMemory { merchant, direction ->
-            val name = merchant.trim().takeIf { it.isNotEmpty() }
+            val name = merchant.trim().takeIf(::isTrustedMerchant)
             val key = name?.let(MerchantNames::key)
-            val current = key?.let { store.merchantProfile(it, direction) }
-            // 当前商户档案优先，其余按最近更新，最多 5 条；只取名称和分类。
-            val hints = (listOfNotNull(current) + store.recentProfiles(direction))
+            val current = key?.let { store.merchantProfile(it, direction) }?.takeIf { it.category.isNotBlank() }
+            // 旧版空名称档案仍可按键取分类，提示词只使用可信名称。
+            val named = current?.takeIf { isTrustedMerchant(it.merchantName) }
+            val hints = (listOfNotNull(named) + store.recentProfiles(direction, trustedOnly = true))
                 .distinctBy { it.merchantKey }.take(MerchantProfiles.RECENT_LIMIT)
                 .map { CategoryHint(it.merchantName, it.category) }
             CategoryMemory.Suggestion(
                 memory = current?.category,
+                manual = key?.let { store.merchantPreference(it, direction) },
+                brand = key?.let { store.resolveAlias(it, direction)?.preference(it, direction) },
                 history = name?.let { store.categoryHistory(it, direction) }.orEmpty(),
                 categories = store.categoryNames(direction),
                 profiles = hints,
+                catalogPaths = store.catalogPaths(direction),
             )
         })
     }

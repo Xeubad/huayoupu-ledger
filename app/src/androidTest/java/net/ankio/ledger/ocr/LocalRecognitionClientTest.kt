@@ -33,6 +33,37 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class LocalRecognitionClientTest {
+    @Test fun automaticAlipayPackageStaysLocalEvenWithVisionConfigured()=runBlocking {
+        val app=ApplicationProvider.getApplicationContext<LedgerApp>()
+        val isolated=object:android.content.ContextWrapper(app) {
+            override fun getApplicationContext():android.content.Context=this
+            override fun getSharedPreferences(name:String,mode:Int)=app.getSharedPreferences("synthetic_alipay_timing",mode)
+        }
+        val settings=VisionAiSettings(isolated)
+        settings.save(true,true,"custom","https://example.invalid/v1","synthetic",0,"synthetic")
+        val pkg=net.ankio.ledger.core.PaymentApps.ALIPAY
+        assertFalse(settings.allows(pkg))
+        assertFalse(settings.allows("payment_auto:$pkg"))
+        var outbound=0
+        val vision=VisionAiClient(VisionAiTransport { _,_,_ -> outbound++;error("禁止外发") })
+        val bill=net.ankio.ledger.core.ParsedBill(1234L,Direction.EXPENSE,"合成计时商户","其他",1_800_000_000_000L,null,true,"")
+        val local=RecognitionBackend { _,_,_,_,expenseOnly,origin ->
+            assertTrue(expenseOnly)
+            assertEquals(pkg,origin)
+            RecognitionResult("",bill,engine="local")
+        }
+        val client=OcrClient(app,local,vision,settings)
+        for(liveAt in listOf(null,1_800_000_000_000L)) {
+            val result=client.recognizePrepared(byteArrayOf(1),expenseOnly=true,livePaymentAt=liveAt,origin=pkg)
+            assertEquals("local",result.engine)
+        }
+        for (entry in listOf(RecognitionOrigin.queued(pkg, true), RecognitionOrigin.parse("payment_auto:$pkg"))) {
+            val result = client.recognizePrepared(byteArrayOf(1), {}, { true }, null, true, entry)
+            assertEquals("local", result.engine)
+        }
+        assertEquals(0,outbound)
+    }
+
     @Test fun cancelledQueuedImageNeverDecodesPixels()=runBlocking {
         val image=Bitmap.createBitmap(1800,1800,Bitmap.Config.ARGB_8888)
         val truncated=try {

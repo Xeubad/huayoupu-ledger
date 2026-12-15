@@ -6,28 +6,38 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
 import net.ankio.ledger.LedgerApp
 import net.ankio.ledger.ocr.OcrClient
+import net.ankio.ledger.ocr.RecognitionOrigin
 import net.ankio.ledger.core.Capture
 import net.ankio.ledger.core.Source
 import net.ankio.ledger.data.IngestResult
+import net.ankio.ledger.data.isImportedImage
 
 /** Shared local persistence pipeline; the bundled recognizer reads the exact stored image. */
 class CaptureProcessor(private val app: LedgerApp, private val client: OcrClient = app.recognizer) {
     suspend fun process(bitmap: Bitmap, source: Source, origin: String, taskId:Long?=null, beforeAccept:suspend ()->Unit={}, allowed: () -> Boolean): IngestResult {
         return processRecognition(source,origin,taskId,false,beforeAccept,allowed) { guard ->
-            recognize(client.prepareScreenshot(bitmap), taskId, origin, guard)
+            recognize(client.prepareScreenshot(bitmap), taskId, source, RecognitionOrigin.parse(origin), guard)
         }
     }
     suspend fun processPrepared(image:ByteArray,source:Source,origin:String,taskId:Long,allowed:()->Boolean):IngestResult =
-        processRecognition(source,origin,taskId,false,{},allowed) { guard -> recognize(image, taskId, origin, guard) }
-    /** 系统分享进来的图片：即使识别可靠也只进待确认，由用户确认后才入账。 */
-    suspend fun processShared(image:ByteArray,source:Source,origin:String,taskId:Long,allowed:()->Boolean):IngestResult =
-        processRecognition(source,origin,taskId,true,{},allowed) { guard -> recognize(image, taskId, origin, guard) }
+        processRecognition(source,origin,taskId,false,{},allowed) { guard -> recognize(image, taskId, source, RecognitionOrigin.parse(origin), guard) }
+    internal suspend fun processPrepared(image: ByteArray, entry: RecognitionOrigin, taskId: Long, allowed: () -> Boolean): IngestResult =
+        processRecognition(Source.OCR, entry.channel, taskId, false, {}, allowed) { guard ->
+            recognize(image, taskId, Source.OCR, entry, guard)
+        }
 
-    private suspend fun recognize(image:ByteArray,taskId:Long?,origin:String,guard:()->Boolean):net.ankio.ledger.ocr.RecognitionResult {
+    /** 手动选图和系统分享：即使识别可靠也只进待确认，由用户确认后才入账。 */
+    suspend fun processShared(image:ByteArray,source:Source,origin:String,taskId:Long,allowed:()->Boolean):IngestResult =
+        processRecognition(source,origin,taskId,true,{},allowed) { guard -> recognize(image, taskId, source, RecognitionOrigin.parse(origin), guard) }
+
+    private suspend fun recognize(image:ByteArray,taskId:Long?,source:Source,entry:RecognitionOrigin,guard:()->Boolean):net.ankio.ledger.ocr.RecognitionResult {
         val prepared:(ByteArray)->Unit={ bytes -> taskId?.let { app.tasks.prepared(it,bytes);app.changed() } }
         val liveAt=taskId?.let(app.tasks::livePaymentAt)
         val expenseOnly=taskId?.let(app.tasks::automatic)?:false
-        return client.recognizePrepared(image,onPrepared=prepared,stillAllowed=guard,livePaymentAt=liveAt,expenseOnly=expenseOnly,origin=origin)
+        val stored = taskId?.let { app.tasks.storedOrigin(it, source) }
+        val verified = if (stored != null && entry.matches(source, stored) && expenseOnly == entry.automatic) entry
+            else entry.copy(kind = RecognitionOrigin.Kind.UNKNOWN, packageName = entry.channel)
+        return client.recognizePrepared(image, prepared, guard, liveAt, expenseOnly, verified)
     }
 
     private fun recordedMessage(cents:Long?)=if(cents==null)"已记账" else "已记账 ¥${net.ankio.ledger.core.Money.display(cents)}"
@@ -35,12 +45,16 @@ class CaptureProcessor(private val app: LedgerApp, private val client: OcrClient
     private suspend fun processRecognition(source:Source,origin:String,taskId:Long?,requireReview:Boolean,beforeAccept:suspend ()->Unit,allowed:()->Boolean,
         recognize:suspend (()->Boolean)->net.ankio.ledger.ocr.RecognitionResult):IngestResult {
         require(source == Source.OCR || source == Source.IMAGE)
-        val guard={ allowed() && (taskId==null || app.tasks.exists(taskId)) }
+        val gate = net.ankio.ledger.data.MigrationGate.process
+        val ticket = gate.ticket()
+        val guard={ gate.valid(ticket) && allowed() && (taskId==null || app.tasks.exists(taskId)) }
         try {
             val identity=taskId?.let(app.tasks::paymentIdentity)
             if(identity!=null && (app.store.hasCaptureEvent(identity) || app.tasks.legacyFrameRecords(taskId).any { app.store.get(it)!=null })) {
-                if(!guard())throw CancellationException("识别已停止")
-                app.store.rememberCaptureEvent(identity)
+                synchronized(app.store) {
+                    if(!guard())throw CancellationException("识别已停止")
+                    app.store.rememberCaptureEvent(identity)
+                }
                 val record=(app.tasks.recordForPaymentIdentity(identity)?.let(app.store::get)
                     ?:app.tasks.legacyFrameRecords(taskId).firstNotNullOfOrNull(app.store::get))
                 app.tasks.update(taskId,"DUPLICATE",recordedMessage(record?.bill?.amountCents),record?.id)
@@ -48,7 +62,10 @@ class CaptureProcessor(private val app: LedgerApp, private val client: OcrClient
                 app.changed();return IngestResult.DuplicateSkipped
             }
             taskId?.let { app.tasks.diagnose(it,"stage","local_recognition") }
+            val timing=currentCoroutineContext()[RecognitionTiming]
+            timing?.enter(RecognitionTiming.Stage.LOCAL)
             val recognized = recognize(guard)
+            timing?.enter(RecognitionTiming.Stage.SAVE)
             taskId?.let { app.tasks.diagnose(it,"engine",recognized.engine) }
             currentCoroutineContext().ensureActive()
             beforeAccept()
@@ -85,11 +102,17 @@ class CaptureProcessor(private val app: LedgerApp, private val client: OcrClient
                         val capture=Capture(source,origin,recognized.rawText)
                         // The primary legacy field may still be a Taobao order ID;
                         // resolve an Alipay/WeChat alias through the scoped index first.
-                        val original=recognized.bill?.let { app.store.matchingIdentity(capture,it) } ?: run {
+                        val imported = requireReview && capture.isImportedImage()
+                        val original=recognized.bill?.let {
+                            app.store.matchingImageReview(capture, it, recognized.screenshot, imported)
+                                ?: app.store.matchingIdentity(capture, it)
+                        } ?: run {
                             val exact=recognized.bill?.let { bill -> net.ankio.ledger.core.DuplicateDetector.find(capture,bill,app.store.all().map { it.existing() }) } as? net.ankio.ledger.core.Duplicate.Exact
                             exact?.id?.let(app.store::get)
                         }
-                        app.tasks.update(id,"DUPLICATE",recordedMessage(original?.bill?.amountCents ?: recognized.bill?.amountCents),original?.id)
+                        val message = if (original?.state == net.ankio.ledger.core.RecordState.REVIEW) "已在待确认中"
+                            else recordedMessage(original?.bill?.amountCents ?: recognized.bill?.amountCents)
+                        app.tasks.update(id,"DUPLICATE",message,original?.id)
                     }
                     IngestResult.Ignored -> app.tasks.update(id,"NO_BILL", if((origin=="share"||origin=="image") && !app.visionSettings.allows(origin))
                         "未识别到账单：本次未使用 AI，请检查「AI 设置」" else "未识别到单笔账单，可换到账单详情页重试")

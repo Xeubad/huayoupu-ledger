@@ -7,11 +7,38 @@ import com.google.adk.kt.runners.InMemoryRunner
 import com.google.adk.kt.sessions.SessionKey
 import com.google.adk.kt.types.Content
 import com.google.adk.kt.types.Part
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withTimeout
+import net.ankio.ledger.core.Money
+import net.ankio.ledger.core.isTrustedMerchant
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
+
+/** 两期取并集，保留新增或本期已无消费的来源。金额相同时沿用查询顺序。 */
+internal fun largestExpenseChange(
+    kind: String,
+    current: Map<String, JSONObject>,
+    previous: Map<String, JSONObject>,
+): String? {
+    var selected: String? = null
+    var largest = 0L
+    for (name in current.keys + previous.keys) {
+        if (name.isBlank() || name.length > 1024) continue
+        if (kind == "merchant" && !isTrustedMerchant(name)) continue
+        val now = current[name]?.getLong("amount") ?: 0L
+        val prior = previous[name]?.getLong("amount") ?: 0L
+        val difference = abs(now - prior)
+        if (difference > largest) {
+            largest = difference
+            selected = name
+        }
+    }
+    return selected
+}
 
 /** 一轮运行的结果；卡片已在运行过程中通过回调交给本地页面。 */
 data class AssistantResult(
@@ -30,6 +57,45 @@ class AssistantRuntime(
     private val queryService: AssistantQueryService,
     private val transport: AssistantTransport,
 ) {
+    /** 预算使用完整所选月，变化只看统计页实际参与比较的两段。 */
+    fun localSuggestions(input: JSONObject, budgetCents: Long): JSONObject {
+        require(input.getString("metric") == "expense")
+        val reimbursement = input.getString("reimbursement")
+        fun checked(key: String) = queryService.checkedExpenses(input.getJSONObject(key), reimbursement)
+        val range = checked("range")
+        val current = checked("current")
+        val previous = checked("previous")
+        require(current.from == range.from && current.through <= range.through && previous.through < current.from)
+        val result = JSONObject()
+        if (input.getString("period") == "month" && budgetCents in 1..Money.MAX_CENTS && queryService.isBudgetMonth(range)) {
+            result.put("budgetCents", budgetCents)
+        }
+        for (kind in listOf("merchant", "category")) {
+            val now = queryService.expenseGroups(current, kind)
+            val prior = queryService.expenseGroups(previous, kind)
+            val name = largestExpenseChange(kind, now, prior) ?: continue
+            val merchant = name.takeIf { kind == "merchant" }
+            fun side(filter: AssistantQueryService.Filters, row: JSONObject?) = JSONObject()
+                .put("amount", row?.getLong("amount") ?: 0L).put("count", row?.getInt("count") ?: 0)
+                .put("detail", queryService.expenseDetail(filter, merchant))
+            result.put(kind, JSONObject().put("name", name)
+                .put("current", side(current, now[name])).put("previous", side(previous, prior[name])))
+        }
+        return result
+    }
+
+    /** 单次非流式请求，无历史、工具和自动重试。页面用预览时的本地副本校验各字段。 */
+    suspend fun analyze(baseUrl: String, apiKey: String, model: String, input: JSONObject): JSONObject =
+        withTimeout(TIMEOUT_MS) {
+            val body = AssistantOutbound.analysisBody(model, input)
+            val response = transport.complete(baseUrl.trimEnd('/') + "/chat/completions", apiKey, body)
+            require(!response.has("error"))
+            val message = response.getJSONArray("choices").getJSONObject(0).getJSONObject("message")
+            val text = message.getString("content")
+            require(text.length <= 1024)
+            JSONObject(text)
+        }
+
     suspend fun run(
         baseUrl: String,
         apiKey: String,
@@ -121,10 +187,20 @@ class AssistantRuntime(
                 cards.values.toList().takeLast(MAX_CARDS).forEach(onCard)
                 return AssistantResult(status = "failed", error = "模型没有给出文字回答，请重试")
             }
+            if (AssistantNumbers.containsNumber(explanation)) {
+                val local = cards.values.toList().takeLast(MAX_CARDS)
+                local.forEach { onCard(it.put("localFallback", true)) }
+                return AssistantResult(status = "ok", explanation = AssistantNumbers.localAnswer(local))
+            }
             val selected = CARD_MARKER.matchEntire(marker)?.groupValues?.get(1)
                 ?.split(',')?.map(String::trim).orEmpty()
             if ("none" !in selected) selected.distinct().mapNotNull(cards::get).take(MAX_CARDS).forEach(onCard)
             return AssistantResult(status = "ok", explanation = explanation)
+        } catch (error: Exception) {
+            if (error !is CancellationException || error is TimeoutCancellationException) {
+                cards.values.toList().takeLast(MAX_CARDS).forEach(onCard)
+            }
+            throw error
         } finally {
             runner.close()
         }
@@ -141,10 +217,10 @@ class AssistantRuntime(
             var totalAmount = 0L
             for (i in 0 until rows.length()) {
                 val row = rows.getJSONObject(i)
-                val merchant = row.optString("merchant").trim().let { if (it.isEmpty() || it in GENERIC_MERCHANTS) "其他" else it }
+                val merchant = row.optString("merchant").trim()
                 val amount = row.optLong("amount", 0L)
-                merchantMap[merchant] = merchantMap.getOrDefault(merchant, 0L) + amount
                 totalAmount += amount
+                if (isTrustedMerchant(merchant)) merchantMap[merchant] = merchantMap.getOrDefault(merchant, 0L) + amount
             }
 
             val sortedMerchants = merchantMap.entries
@@ -152,8 +228,9 @@ class AssistantRuntime(
                 .take(3)
 
             return buildString {
-                append("共查到 ${rows.length()} 笔账单，合计 ${centsToText(totalAmount)} 元。\n")
-                append("主要花在：")
+                append("共查到 ${rows.length()} 笔账单，合计 ${centsToText(totalAmount)} 元。")
+                if (sortedMerchants.isEmpty()) return@buildString
+                append("\n主要花在：")
                 append(sortedMerchants.joinToString("、") { "${it.key}(${centsToText(it.value)}元)" })
                 append("。")
                 // 明细不出卡片，别让用户往下找；商户多时点明总数。
@@ -166,7 +243,7 @@ class AssistantRuntime(
         var unknown = false
         for (i in 0 until rows.length()) {
             val merchant = rows.getJSONObject(i).optString("merchant").trim()
-            if (merchant.isEmpty() || merchant in GENERIC_MERCHANTS) unknown = true else seen += merchant
+            if (isTrustedMerchant(merchant)) seen += merchant else unknown = true
         }
         return buildList {
             if (seen.isNotEmpty()) add("查到的商户：${seen.joinToString("、")}。")
@@ -194,7 +271,7 @@ class AssistantRuntime(
         if (history.isEmpty()) return question
         val recent = history.takeLast(MAX_HISTORY_TURNS)
         return buildString {
-            appendLine("最近对话（仅供理解追问，不包含任何金额数据）：")
+            appendLine("最近对话（仅含用户问句与结果状态，供理解追问）：")
             for ((q, status) in recent) appendLine("- 用户：$q（结果：$status）")
             appendLine()
             append("本轮问题：$question")
@@ -209,9 +286,9 @@ class AssistantRuntime(
         const val TIMEOUT_MS = 90_000L
         const val MAX_LLM_CALLS = 16
         const val MAX_TOOL_CALLS = 12
-        const val MAX_HISTORY_TURNS = 6
         const val MAX_CARDS = 2
         val CARD_MARKER = Regex("\\[\\[cards:([^\\]\\r\\n]*)]]")
-        val GENERIC_MERCHANTS = setOf("支付宝支出", "微信支付", "导入账单", "给商家看订单")
     }
 }
+
+internal const val MAX_HISTORY_TURNS = 6

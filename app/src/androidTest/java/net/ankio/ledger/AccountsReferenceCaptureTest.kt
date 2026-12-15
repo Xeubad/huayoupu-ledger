@@ -8,7 +8,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import net.ankio.ledger.core.*
 import net.ankio.ledger.data.*
 import net.ankio.ledger.ui.MainActivity
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -17,7 +16,7 @@ import org.junit.runner.RunWith
 class AccountsReferenceCaptureTest {
     @Test fun captureReferenceSurfaces() {
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
-        assumeTrue(app.packageName=="net.ankio.ledger.qa")
+        requireDeviceQaTarget(app)
         val previous=app.store.defaultAccount()?.uid
         val channels=app.store.channelDefaultAccounts()
         val account=app.store.saveAccount(LedgerAccount(name="合成日常账户",kind="wechat",amountCents=288800))

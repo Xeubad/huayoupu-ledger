@@ -8,6 +8,8 @@ import com.google.adk.kt.tools.ToolContext
 import com.google.adk.kt.types.FunctionDeclaration
 import com.google.adk.kt.types.Schema
 import com.google.adk.kt.types.Type
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import org.json.JSONObject
@@ -50,6 +52,7 @@ class AssistantModel(
         android.util.Log.d("Assistant", "模型返回：文本=${text.length} 字，工具调用=${finalCalls.map { it.name }}")
         if (chunks == 0 || (text.isBlank() && finalCalls.isEmpty())) {
             // 上游要么把流式请求当普通请求整段返回，要么流里没有可用内容；退回一次性读取兜底。
+            currentCoroutineContext().ensureActive()
             emit(AssistantOutbound.response(transport.complete(url, apiKey, body.put("stream", false))))
             return@flow
         }
@@ -90,7 +93,7 @@ class LedgerTool(
         }
         onResult(declaration.name, result)
         return AssistantOutbound.toolPayload(
-            declaration.name, result.getString("status"), result.optJSONObject("card"), result.optString("message"),
+            declaration.name, result.getString("status"), result.optJSONObject("card"),
         )
     }
 }

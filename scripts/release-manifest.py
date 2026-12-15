@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """生成和应用内更新共用的 update.json。
 
-这份清单放在 release 资源里，路径固定为
-`https://github.com/Xeubad/huayoupu-ledger/releases/latest/download/update.json`，
-应用只做一次 GET，不需要 token，也不消耗 GitHub 的接口配额。
+拾账需要显式指定独立发布地址。
 
 清单里只放判断要不要更新（versionCode）、校验下载完整性（sha256/size）和展示说明
 （notes）需要的东西。真伪不靠清单：Android 安装器会拒绝签名不一致的升级包。
@@ -15,11 +13,32 @@ import hashlib
 import json
 import pathlib
 import re
+import subprocess
 import sys
+from urllib.parse import unquote, urlsplit
 
 SCHEMA = 'huayoupu.update'
-DEFAULT_REPO = 'Xeubad/huayoupu-ledger'
+PACKAGE = 'asia.xeu.shizhang'
 SHA256 = re.compile(r'^[0-9a-f]{64}$')
+
+
+def require_package(package):
+    if package != PACKAGE:
+        raise ValueError(f'package 必须是 {PACKAGE}')
+
+
+def check_apk_package(apk):
+    package = subprocess.check_output(['apkanalyzer', 'manifest', 'application-id', str(apk)], text=True)
+    require_package(package.strip())
+
+
+def check_url(url):
+    if not isinstance(url, str) or not url.startswith('https://') or not urlsplit(url).hostname:
+        raise ValueError('apk.url 必须是 https 地址')
+    if not url.endswith('.apk'):
+        raise ValueError('apk.url 必须指向 .apk')
+    if re.search(r'/huayoupu-ledger(?:/|$)', unquote(url), re.I):
+        raise ValueError('拾账不能使用旧版发布渠道')
 
 
 def sha256_of(path):
@@ -62,8 +81,8 @@ def parse_notes(text, limit=20, max_chars=120):
 
 
 def build_manifest(*, version_name, version_code, tag, apk_name, apk_size, apk_sha256,
-                   notes, repo=DEFAULT_REPO, channel='stable', min_sdk=30,
-                   published_at=None, package='net.ankio.ledger', apk_url=None):
+                   notes, repo=None, channel='stable', min_sdk=30,
+                   published_at=None, package=PACKAGE, apk_url=None):
     version_code = int(version_code)
     if version_code <= 0:
         raise ValueError(f'versionCode 必须为正整数：{version_code}')
@@ -73,10 +92,13 @@ def build_manifest(*, version_name, version_code, tag, apk_name, apk_size, apk_s
         raise ValueError('安装包大小必须为正数')
     if not tag.startswith('v'):
         raise ValueError(f'tag 必须以 v 开头：{tag}')
-    # 0.5.114-xeu-V1.0.1 及更早的客户端直接用这份 url 交给 DownloadManager，
-    # 国内网络直连 github.com 后 302 到 release-assets.githubusercontent.com 常被卡死，
-    # 所以允许发布方把它换成可用的镜像前缀（镜像必须是 https 且返回同一份字节）。
+    require_package(package)
+    if not apk_url and not repo:
+        raise ValueError('必须指定拾账独立仓库或 APK 地址')
+    if repo and not re.fullmatch(r'[\w.-]+/[\w.-]+', repo):
+        raise ValueError('仓库格式必须为 owner/repo')
     url = apk_url or f'https://github.com/{repo}/releases/download/{tag}/{apk_name}'
+    check_url(url)
     return {
         'schema': SCHEMA,
         'channel': channel,
@@ -97,10 +119,8 @@ def validate_manifest(document):
     if not isinstance(document.get('versionCode'), int) or document['versionCode'] <= 0:
         raise ValueError('versionCode 缺失或非法')
     apk = document.get('apk') or {}
-    if not str(apk.get('url', '')).startswith('https://'):
-        raise ValueError('apk.url 必须是 https 地址')
-    if not str(apk.get('url', '')).endswith('.apk'):
-        raise ValueError('apk.url 必须指向 .apk')
+    require_package(document.get('package'))
+    check_url(apk.get('url'))
     if not SHA256.match(str(apk.get('sha256', ''))):
         raise ValueError('apk.sha256 非法')
     if not isinstance(apk.get('size'), int) or apk['size'] <= 0:
@@ -111,16 +131,18 @@ def validate_manifest(document):
     return document
 
 
-def manifest_from_build_info(build_info_path, notes_path, *, repo=DEFAULT_REPO, channel='stable', min_sdk=30,
+def manifest_from_build_info(build_info_path, notes_path, *, repo=None, channel='stable', min_sdk=30,
                              apk_url=None):
     build_info_path = pathlib.Path(build_info_path)
     info = json.loads(build_info_path.read_text(encoding='utf-8'))
+    require_package(info.get('package'))
     apk = build_info_path.parent / info['filename']
     if not apk.is_file():
         raise SystemExit(f'找不到 build-info.json 里记录的 APK：{apk}')
     actual = sha256_of(apk)
     if actual != info['sha256']:
         raise SystemExit(f'APK 校验值和 build-info.json 不一致：{actual}')
+    check_apk_package(apk)
     notes = parse_notes(pathlib.Path(notes_path).read_text(encoding='utf-8')) if notes_path else []
     return validate_manifest(build_manifest(
         version_name=info['version'],
@@ -133,20 +155,20 @@ def manifest_from_build_info(build_info_path, notes_path, *, repo=DEFAULT_REPO, 
         repo=repo,
         channel=channel,
         min_sdk=min_sdk,
-        package=info.get('package', 'net.ankio.ledger'),
+        package=info['package'],
         apk_url=apk_url,
     ))
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='生成或校验花有谱的 update.json')
+    parser = argparse.ArgumentParser(description='生成或校验拾账的 update.json')
     parser.add_argument('--build-info', help='CI 写的 build-info.json；给出后版本号、文件名、sha256 都从它读')
     parser.add_argument('--apk', help='直接指定 APK（与 --version-name/--version-code 一起用）')
     parser.add_argument('--version-name')
     parser.add_argument('--version-code', type=int)
     parser.add_argument('--tag', help='默认 v{versionName}')
     parser.add_argument('--notes', help='RELEASE_NOTES.md；取其中的列表项')
-    parser.add_argument('--repo', default=DEFAULT_REPO)
+    parser.add_argument('--repo', help='拾账独立发布仓库 owner/repo')
     parser.add_argument('--channel', default='stable')
     parser.add_argument('--min-sdk', type=int, default=30)
     parser.add_argument('--out', help='输出路径；省略则打印到标准输出')
@@ -168,6 +190,7 @@ def main(argv=None):
         if not (args.apk and args.version_name and args.version_code):
             parser.error('需要 --build-info，或者同时给出 --apk/--version-name/--version-code')
         apk = pathlib.Path(args.apk)
+        check_apk_package(apk)
         notes = parse_notes(pathlib.Path(args.notes).read_text(encoding='utf-8')) if args.notes else []
         document = validate_manifest(build_manifest(
             version_name=args.version_name,
@@ -178,6 +201,7 @@ def main(argv=None):
             apk_sha256=sha256_of(apk),
             notes=notes,
             repo=args.repo,
+            apk_url=args.apk_url,
             channel=args.channel,
             min_sdk=args.min_sdk,
         ))

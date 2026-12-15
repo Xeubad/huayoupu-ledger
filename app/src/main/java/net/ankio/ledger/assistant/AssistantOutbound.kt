@@ -7,12 +7,16 @@ import com.google.adk.kt.types.FunctionCall
 import com.google.adk.kt.types.Part
 import com.google.adk.kt.types.Schema
 import com.google.adk.kt.types.Type
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -22,11 +26,37 @@ import java.net.URL
 import kotlin.coroutines.coroutineContext
 
 /**
- * 出站序列化的唯一入口。所有请求都从 ADK 的 [LlmRequest] 按白名单字段重新构造，
+ * 出站序列化的唯一入口。普通请求从 ADK 的 [LlmRequest] 按白名单字段重新构造，
  * 不直接序列化框架对象，避免把本地卡片、候选或数据库记录带出去。
  */
 object AssistantOutbound {
     private val MESSAGE_KEYS = setOf("role", "content", "tool_calls", "tool_call_id")
+
+    /** 一次解读只发送预览中的问句与可比区间，不接入会话回放或工具。 */
+    fun analysisBody(model: String, input: JSONObject): JSONObject {
+        require(input.opt("consent") == true)
+        val metric = input.getString("metric")
+        require(metric in setOf("income", "expense", "balance"))
+        val summary = JSONObject().put("metric", metric)
+        for (key in listOf("current", "previous")) {
+            val slice = input.getJSONObject(key)
+            val period = dates(slice, "from", "through")
+            require(period.getValue("from") <= period.getValue("through"))
+            val values = numbers(slice, "amountCents", "count")
+            require(values.size == 2 && values.values.all { it is Int || it is Long })
+            require(values.getValue("count").toLong() >= 0)
+            summary.put(key, JSONObject(period + values))
+        }
+        val instructions = """仅返回一个 JSON 对象。原样填写本期和上期金额（整数分）currentCents、previousCents，
+            |笔数 currentCount、previousCount。changePercent 为 (本期金额-上期金额)/上期金额×100，
+            |保留正负号，四舍五入为整数；上期金额非正或指标为 balance 时填 null。
+            |根据金额与频次变化选择复核重点 focus，只填 category（分类）或 merchant（商户）。""".trimMargin()
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", instructions))
+            .put(JSONObject().put("role", "user").put("content", "请解读本期与上期的变化，建议优先复核什么？\n$summary"))
+        return JSONObject().put("model", model).put("messages", messages).put("temperature", 0)
+            .put("stream", false).also(::validate)
+    }
 
     private val toolStatuses = setOf("ok", "no_match", "needs_clarification", "invalid_filter", "unsupported", "unavailable")
 
@@ -87,20 +117,20 @@ object AssistantOutbound {
         val card = (result.response["summary"] as? Map<*, *>)?.let { JSONObject(it) }
         val payload = toolPayload(
             result.name, result.response["status"] as? String, card,
-            result.response["message"] as? String,
         )
         return JSONObject().put("role", "tool").put("tool_call_id", result.id ?: result.name)
             .put("content", JSONObject(payload).toString())
     }
 
     /** 仅允许各工具对应的统计字段。分组按原顺序匿名发送，名称及筛选条件留在手机。 */
-    internal fun toolPayload(tool: String, status: String?, card: JSONObject?, message: String? = null): Map<String, Any> {
+    internal fun toolPayload(tool: String, status: String?, card: JSONObject?): Map<String, Any> {
         val safeStatus = status?.takeIf { it in toolStatuses } ?: "unavailable"
         val payload = mutableMapOf<String, Any>("status" to safeStatus)
-        // 条件无效或未命中时把本机提示回给模型，模型才知道该改哪个参数；提示只含用户输入词
-        // 和内置分类名，不含账本记录。澄清候选含真实商户，仍只回状态。
-        if (safeStatus in setOf("invalid_filter", "no_match", "unavailable")) {
-            message?.trim()?.takeIf { it.isNotEmpty() }?.let { payload["message"] = it.take(200) }
+        // 本地错误可能包含澄清时选中的商户、账户或继承的条件。
+        when (safeStatus) {
+            "invalid_filter" -> payload["message"] = "查询条件无效，请检查条件或改用用户原话中的关键词"
+            "no_match" -> payload["message"] = "没有符合条件的账单"
+            "unavailable" -> payload["message"] = "本地查询暂不可用"
         }
         if (safeStatus != "ok" || card == null) return payload
         val kind = card.opt("kind") as? String ?: return payload
@@ -295,10 +325,28 @@ interface AssistantTransport {
 
 /** 零依赖 HTTP 实现；超时同时覆盖连接与读取，取消时中断协程。 */
 class HttpAssistantTransport(private val timeoutMs: Int = 30_000) : AssistantTransport {
+    // 阻塞读取期间不会经过协程挂起点。由独立 IO 协程在取消和正常收尾时关闭连接。
+    private suspend fun <T> HttpURLConnection.connected(block: suspend () -> T): T = coroutineScope {
+        val closer = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                disconnect()
+            }
+        }
+        try {
+            ensureActive()
+            block()
+        } finally {
+            closer.cancel()
+        }
+    }
+
     override suspend fun complete(url: String, apiKey: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
         val parsed = URL(url)
         require(parsed.protocol == "http" || parsed.protocol == "https") { "仅支持 HTTP 或 HTTPS 地址" }
         val connection = (parsed.openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
             requestMethod = "POST"
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
@@ -308,7 +356,7 @@ class HttpAssistantTransport(private val timeoutMs: Int = 30_000) : AssistantTra
             // 部分中转/CDN 会强制压缩，未解压的响应无法解析，这里明确要求原样传输。
             setRequestProperty("Accept-Encoding", "identity")
         }
-        try {
+        connection.connected {
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             coroutineContext.ensureActive()
             val code = connection.responseCode
@@ -318,8 +366,6 @@ class HttpAssistantTransport(private val timeoutMs: Int = 30_000) : AssistantTra
             if (code !in 200..299) throw AssistantHttpException(code, text.take(200))
             // 服务地址填错时常返回 HTML 错误页，这里给出可照做的提示而不是笼统的中断。
             runCatching { JSONObject(text) }.getOrElse { throw AssistantProtocolException("模型服务返回的不是有效数据") }
-        } finally {
-            connection.disconnect()
         }
     }
 
@@ -328,6 +374,7 @@ class HttpAssistantTransport(private val timeoutMs: Int = 30_000) : AssistantTra
         val parsed = URL(url)
         require(parsed.protocol == "http" || parsed.protocol == "https") { "仅支持 HTTP 或 HTTPS 地址" }
         val connection = (parsed.openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
             requestMethod = "POST"
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
@@ -337,7 +384,7 @@ class HttpAssistantTransport(private val timeoutMs: Int = 30_000) : AssistantTra
             setRequestProperty("Accept", "text/event-stream")
             setRequestProperty("Accept-Encoding", "identity")
         }
-        try {
+        connection.connected {
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
             if (code !in 200..299) {
@@ -355,8 +402,6 @@ class HttpAssistantTransport(private val timeoutMs: Int = 30_000) : AssistantTra
                     runCatching { JSONObject(data) }.getOrNull()?.let { emit(it) }
                 }
             }
-        } finally {
-            connection.disconnect()
         }
     }.flowOn(Dispatchers.IO)
 }

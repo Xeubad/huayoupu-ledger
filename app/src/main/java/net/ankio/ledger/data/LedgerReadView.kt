@@ -109,7 +109,7 @@ class LedgerReadView(private val store:LedgerStore) {
         if(search.isBlank()) { where.append(" AND r.occurred_at>=? AND r.occurred_at<?");args+=w.start.toString();args+=w.end.toString() }
         else {
             // 新旧名称都可搜到；命中一级改名时包含其下的二级账单。
-            val renamed = "EXISTS (SELECT 1 FROM category_names n WHERE n.direction=r.direction AND ${CategoryCatalog.matchesSql("r.category", "n.path")} AND n.name LIKE ? ESCAPE '\\')"
+            val renamed = "EXISTS (SELECT 1 FROM category_names n WHERE n.direction=r.direction AND ${CategoryCatalog.directMatchesSql("n.path")} AND n.name LIKE ? ESCAPE '\\')"
             val text="r.merchant LIKE ? ESCAPE '\\' OR r.category LIKE ? ESCAPE '\\' OR $renamed OR r.note LIKE ? ESCAPE '\\' OR r.transaction_id LIKE ? ESCAPE '\\' OR CASE r.source WHEN 'OCR' THEN '摇一摇' WHEN 'IMAGE' THEN '图片导入' WHEN 'MANUAL' THEN '手动' WHEN 'SMS' THEN '自动 · 短信' WHEN 'NOTIFICATION' THEN '自动 · 通知' END LIKE ? ESCAPE '\\'"
             // 整串是数字时同时按金额匹配，并与关键字取并集：输「40」既命中备注里的 40，
             // 也命中 40 元档（4000..4099 分）与 40.50 元。
@@ -121,8 +121,8 @@ class LedgerReadView(private val store:LedgerStore) {
         if(tag.isNotEmpty()) { where.append(" AND r.state='POSTED' AND instr(r.tags,?)>0");args+=BillTags.toStorage(listOf(tag)) }
         // null 表示不按分类筛选；传一级时同时包含它的二级，传“一级/二级”时精确命中。
         if(category!=null) {
-            where.append(" AND ${CategoryCatalog.matchesSql("r.category")} AND r.state='POSTED'")
-            args+=category;args+=category;args+=category
+            where.append(" AND ${CategoryCatalog.directMatchesSql()} AND r.state='POSTED'")
+            args+=CategoryCatalog.directMatchArgs(category)
         }
 
         if(beforeAt!=null) {
@@ -185,7 +185,7 @@ class LedgerReadView(private val store:LedgerStore) {
                 val value = cursor.getLong(2)
                 val count = cursor.getInt(3)
                 totals.put(key, totals.getLong(key) + value).put(key + "Count", totals.getInt(key + "Count") + count)
-                val parent = name.substringBefore('/')
+                val parent = CategoryCatalog.parentOf(Direction.valueOf(direction), name) ?: name
                 subcategories.put(JSONObject().put("direction", direction).put("name", name)
                     .put("parent", parent).put("amount", value).put("count", count))
                 val agg = parentTotals.getOrPut(direction to parent) { LongArray(2) }
@@ -247,7 +247,7 @@ class LedgerReadView(private val store:LedgerStore) {
         store.readableDatabase.rawQuery("SELECT direction,category,SUM($amount),COUNT(*) FROM records r WHERE state='POSTED' AND occurred_at>=? AND occurred_at<? AND NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=r.id)$scope$statisticalScope GROUP BY direction,category ORDER BY SUM($amount) DESC",arrayOf(w.start.toString(),w.end.toString())).use { c ->
             while(c.moveToNext()){
                 val direction=c.getString(0);val name=c.getString(1);val value=c.getLong(2);val count=c.getInt(3)
-                val parent=name.substringBefore('/')
+                val parent=CategoryCatalog.parentOf(Direction.valueOf(direction), name) ?: name
                 subcategories.put(JSONObject().put("direction",direction).put("name",name).put("parent",parent).put("amount",value).put("count",count))
                 val agg=parents.getOrPut(direction to parent){LongArray(2)};agg[0]+=value;agg[1]+=count
             }

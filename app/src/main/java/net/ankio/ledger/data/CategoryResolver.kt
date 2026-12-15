@@ -13,14 +13,10 @@ object CategoryResolver {
     const val LOCAL = "local"
     const val FALLBACK = "fallback"
 
-    /** 历史统计至少 1 笔、且最高频分类占比 ≥60% 才采用；最近一笔即可代表当前习惯。 */
-    private const val HISTORY_MIN_SAMPLES = 1
-    private const val HISTORY_MIN_SHARE = 0.6
-
     /** 兜底分类不写进商户档案，否则「其他支出」会永久挡住 AI 和本地规则。 */
     fun isFallback(category: String): Boolean = category in setOf("", "其他", "其他支出", "其他收益")
 
-    data class Decision(val category: String, val source: String)
+    data class Decision(val category: String, val source: String, val choiceSource: ChoiceSource)
 
     fun resolve(
         direction: Direction,
@@ -30,27 +26,21 @@ object CategoryResolver {
         localCategory: String?,
         validCategories: Set<String>,
     ): Decision {
-        valid(memory, validCategories)?.let { return Decision(it, MEMORY) }
-        dominant(history, validCategories)?.let { return Decision(it, HISTORY) }
-        valid(aiSuggestion, validCategories)?.let { return Decision(it, AI) }
-        valid(localCategory, validCategories)?.let { return Decision(it, LOCAL) }
-        return Decision(fallback(direction, validCategories), FALLBACK)
+        // 旧接口的调用者已经按商户筛过候选，不把旧档案标成手选。
+        return resolve(DecisionInput(direction, "legacy", validCategories, history = history.orEmpty(),
+            ai = aiSuggestion, local = localCategory, legacyMemory = memory))
     }
 
-    private fun valid(value: String?, validCategories: Set<String>): String? =
-        value?.trim()?.takeIf { it.isNotEmpty() && it in validCategories }
-
-    private fun dominant(history: Map<String, Int>?, validCategories: Set<String>): String? {
-        val counts = history?.filterKeys { it in validCategories }?.filterValues { it > 0 } ?: return null
-        val total = counts.values.sum()
-        if (total < HISTORY_MIN_SAMPLES) return null
-        val (category, count) = counts.maxByOrNull { it.value } ?: return null
-        // 并列最高频时取先出现项；占比不足则放弃，交给下一来源。
-        return category.takeIf { count.toDouble() / total >= HISTORY_MIN_SHARE }
-    }
-
-    private fun fallback(direction: Direction, validCategories: Set<String>): String {
-        val preferred = if (direction == Direction.INCOME) "其他收益" else "其他支出"
-        return preferred.takeIf { it in validCategories } ?: "其他"
+    fun resolve(input: DecisionInput): Decision {
+        val result = decide(input)
+        val source = when (result.source) {
+            ChoiceSource.USER, ChoiceSource.BRAND -> MEMORY
+            ChoiceSource.HISTORY -> if (input.validPath(input.legacyMemory) != null) MEMORY else HISTORY
+            ChoiceSource.AI -> AI
+            ChoiceSource.LOCAL -> LOCAL
+            ChoiceSource.CHANNEL -> "channel"
+            ChoiceSource.FALLBACK -> FALLBACK
+        }
+        return Decision(result.path, source, result.source)
     }
 }

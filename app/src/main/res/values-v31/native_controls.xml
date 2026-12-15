@@ -1,5 +1,5 @@
 <resources>
-    <color name="native_control_surface">#EBFFFFFF</color>
+    <color name="native_control_surface">@color/shizhang_surface</color>
     <style name="NativeControlsDialog" parent="NativeControlsDialogBase">
         <item name="android:windowBackgroundBlurRadius">24dp</item>
         <item name="android:windowBlurBehindEnabled">true</item>

@@ -14,7 +14,6 @@ import net.ankio.ledger.core.*
 import net.ankio.ledger.data.*
 import net.ankio.ledger.ui.MainActivity
 import org.junit.Assert.*
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
@@ -28,7 +27,7 @@ class BillDetailFidelityTest {
     private val app get()=ApplicationProvider.getApplicationContext<LedgerApp>()
 
     @Test fun exactReadingDisplayPreservesEditableFactsAndSecondaryControlsAcrossRecreation() {
-        assumeTrue(app.packageName=="net.ankio.ledger.qa")
+        requireDeviceQaTarget(app)
         val prior=app.store.defaultAccount()?.uid
         val account=app.store.saveAccount(LedgerAccount(name="合成详情验证",kind="cash",amountCents=100000))
         val at=System.currentTimeMillis()
@@ -37,7 +36,9 @@ class BillDetailFidelityTest {
             selectedAccountUid=account.uid,accountSelectionSpecified=true)
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario->
-                val web=WebUiProbe(scenario);web.ready();web.run("openRecord(${record.id})")
+                val web=WebUiProbe(scenario);web.ready()
+                web.clickRecordControl("[data-filter=expense]")
+                web.clickRecordControl("#entries [data-record=\"${record.id}\"]")
                 web.await("recordPanelOpen && !!document.querySelector('.record-amount-value .record-value') && !document.querySelector('.fluid-active,.fluid-pending')")
                 assertEquals("54",web.text("document.getElementById('amount').value"))
                 assertEquals("54",web.text("document.querySelector('.record-amount-value .record-value').textContent"))
@@ -46,12 +47,16 @@ class BillDetailFidelityTest {
                 assertEquals("false",web.value("editorDirty()"))
                 assertEquals("true",web.value("(()=>{const group=document.querySelector('.amount-field').getBoundingClientRect(),card=document.querySelector('.confirm-card').getBoundingClientRect();return Math.abs(group.x+group.width/2-card.x-card.width/2)<2})()"))
                 assertEquals("true",web.value("getComputedStyle(document.getElementById('note')).textAlign==='left' && document.getElementById('note').placeholder==='添加备注信息...'"))
-                web.run("document.getElementById('category').click();document.getElementById('record-more-button').click();document.getElementById('bill-labels-button').click()")
+                web.clickRecordControl("#category")
+                web.clickRecordControl("#record-more-button")
+                web.clickRecordControl("#record-more #record-supplement[open] #bill-labels-button")
                 web.await("document.getElementById('new-label')!==null")
                 assertEquals("true",web.value("document.getElementById('import').contains(document.getElementById('bill-labels-editor')) && document.getElementById('record-supplement').hidden"))
                 web.run("document.getElementById('new-label').value='合成标签';document.getElementById('new-label-form').requestSubmit();document.getElementById('labels-apply').click()")
                 web.await("!document.getElementById('sheet').open")
-                web.run("document.getElementById('category').click();document.querySelector('[data-category=购物]').click()")
+                web.run("document.getElementById('category').click();document.querySelector('#record-category-grid [data-category-parent=购物]').click()")
+                web.await("document.querySelector('#record-category-grid [data-category-parent=购物][aria-expanded=true]') && document.querySelector('#record-category-grid .category-children [data-category=购物]')")
+                web.run("document.querySelector('#record-category-grid .category-children [data-category=购物]').click()")
                 web.await("!document.getElementById('sheet').open")
                 assertEquals("购物",web.text("readDraft().category"))
                 web.run("document.getElementById('note').value='左对齐备注';document.getElementById('note').dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('record-reimbursement-switch').click()")
@@ -85,7 +90,7 @@ class BillDetailFidelityTest {
     }
 
     @Test fun captureReferenceAndVariantStates() {
-        assumeTrue(app.packageName=="net.ankio.ledger.qa")
+        requireDeviceQaTarget(app)
         val prior=app.store.defaultAccount()?.uid
         val channels=app.store.channelDefaultAccounts()
         val account=app.store.saveAccount(LedgerAccount(name="微信零钱",kind="wechat",amountCents=200000))
@@ -99,17 +104,24 @@ class BillDetailFidelityTest {
             app.store.saveEdited(result.record.copy(requiresReimbursement=true))
             ActivityScenario.launch(MainActivity::class.java).use { scenario->
                 val web=WebUiProbe(scenario);web.ready();SystemClock.sleep(800)
-                web.run("go('ledger');refresh();openRecord(${result.record.id})")
+                web.clickRecordControl("#month")
+                web.run("document.getElementById('month-picker').value='2026-11'")
+                web.clickRecordControl("#month-apply")
+                web.clickRecordControl("[data-filter=expense]")
+                web.clickRecordControl("#entries [data-record=\"${result.record.id}\"]")
                 web.await("recordPanelOpen && document.getElementById('import').classList.contains('reference-record')")
                 shot(scenario,web,"reference")
                 web.run("document.getElementById('record-account').click()")
                 web.await("document.querySelector('[data-account-uid=\"${account.uid}\"]')!==null")
                 shot(scenario,web,"account-picker")
-                web.run("closeSheet(false);document.getElementById('category').click()")
+                web.clickRecordControl("#sheet .sheet-heading button")
+                web.clickRecordControl("#category")
                 shot(scenario,web,"category-picker")
-                web.run("document.getElementById('record-more-button').click()")
+                web.clickRecordControl("#record-more-button")
+                web.await("document.querySelector('#record-more #record-supplement[open]')?.getClientRects().length")
                 shot(scenario,web,"supplement")
-                web.run("closeSheet(false);document.getElementById('record-panel').scrollTop=0;document.getElementById('record-original').click()")
+                web.clickRecordControl("#sheet .sheet-heading button")
+                web.clickRecordControl("#record-original")
                 shot(scenario,web,"original")
                 web.run("closeSheet(false);document.getElementById('record-originals').hidden=true;document.getElementById('record-panel').scrollTop=0")
                 web.run("document.getElementById('merchant').value='一家有很长名字的充电服务商（南门停车场店）';document.getElementById('category').dataset.value='生活缴费 / 新能源汽车充电';document.getElementById('note').value='停车场充电，开发票后报销';RecordExperience.render()")
@@ -153,4 +165,12 @@ class BillDetailFidelityTest {
         val bitmap=InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()!!
         try{app.openFileOutput("fidelity-$name.png",0).use{bitmap.compress(Bitmap.CompressFormat.PNG,100,it)}}finally{bitmap.recycle()}
     }
+}
+
+// 详情相关用例共用真实可见控件，等面板动画完成并滚动到可点击位置。
+internal fun WebUiProbe.clickRecordControl(selector: String) {
+    await("document.querySelector('$selector')?.getClientRects().length && !document.querySelector('.fluid-pending,.fluid-active,.sheet-closing')")
+    run("document.querySelector('$selector').scrollIntoView({block:'center'})")
+    await("(()=>{const e=document.querySelector('$selector'),r=e.getBoundingClientRect();return !e.disabled && e.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))})()")
+    run("document.querySelector('$selector').click()")
 }

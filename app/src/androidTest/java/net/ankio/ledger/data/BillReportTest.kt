@@ -1,5 +1,6 @@
 package net.ankio.ledger.data
 
+import net.ankio.ledger.requireDeviceQaTarget
 import android.graphics.BitmapFactory
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
@@ -117,8 +118,8 @@ class BillReportTest {
         val oversized=report.copy(rows=listOf(rows.first().copy(merchant="超长账单商户",
             tags=listOf("超长标签 "+"跨省出差项目归集".repeat(40)),
             note=(1..63).joinToString("\n") { "长备注第${it.toString().padStart(2,'0')}行" })))
-        val retain=context.packageName=="net.ankio.ledger.qa" &&
-            InstrumentationRegistry.getArguments().getString("evidence")=="true"
+        val retain = InstrumentationRegistry.getArguments().getString("evidence") == "true"
+        if (retain) requireDeviceQaTarget(context)
         val directory=if(retain)java.io.File(context.filesDir,"report-evidence").apply {mkdirs()} else context.cacheDir
         listOf("pagination-ordinary" to report,"pagination-long" to oversized).forEach { (name,snapshot) ->
             val file=java.io.File(directory,"$name.pdf")

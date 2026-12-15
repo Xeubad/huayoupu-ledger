@@ -35,6 +35,6 @@ internal fun ResultColors.categoryPictogram(context: Context, category: String, 
         else -> R.drawable.category_tag
     }
     return requireNotNull(context.getDrawable(resource)).mutate().apply {
-        setTint(if (dark) 0xff8ce5c8.toInt() else 0xff278b75.toInt())
+        setTint(primary)
     }
 }

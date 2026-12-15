@@ -1,7 +1,27 @@
 package net.ankio.ledger.core
 
+import java.text.Normalizer
 import java.time.LocalDateTime
 import java.time.ZoneId
+
+private val channelPlaceholders = setOf(
+    "支付宝", "支付宝扣款", "支付宝支付", "支付宝支出", "支付宝收入", "微信支付", "微信扣款", "微信支出", "微信收入",
+    "美团支付", "淘宝支出", "支出记账", "收入记账", "导入账单", "给商家看订单",
+    "", "null", "未知", "其他", "未知商户", "未知商家", "未填写商户", "未填写商家", "待补全商户",
+    "商家", "商户", "收款方", "付款方", "微信用户", "用户",
+)
+
+fun isChannelPlaceholder(text: String): Boolean =
+    Normalizer.normalize(text, Normalizer.Form.NFKC).filterNot(Char::isWhitespace).lowercase() in channelPlaceholders
+
+fun isTrustedMerchant(name: String): Boolean = LocalOcrBillParser.cleanMerchantName(name) != null
+
+fun merchantFallback(origin: String, direction: Direction?): String = when (origin.substringAfter(':')) {
+    PaymentApps.TAOBAO -> "淘宝支出"
+    PaymentApps.WECHAT -> if (direction == Direction.INCOME) "微信收入" else "微信支出"
+    PaymentApps.ALIPAY -> if (direction == Direction.INCOME) "支付宝收入" else "支付宝支出"
+    else -> if (direction == Direction.INCOME) "收入记账" else "支出记账"
+}
 
 /** Coordinates refer to the exact bitmap passed to OCR. Reading order from OCR is not trusted. */
 data class LocalOcrLine(
@@ -26,11 +46,17 @@ object LocalOcrBillParser {
     private val refundLabel = Regex("^(?:累计(?:成功)?退款(?:$amountWord)?|退款总额|已(?:成功)?退款(?:$amountWord)?|已退$amountWord|已退)[：:]?")
     private val singleRefundLabel = Regex("^(?:本次退款(?:$amountWord)?|退款$amountWord)[：:]?")
     private val refundIntent = Regex("累计(?:成功)?退款|退款总额|已(?:成功|部分|全部|全额)?退款|已退金额|退款(?:成功|完成|处理中|申请中|审核中|失败|金额|单号)|本次退款")
-    private val merchantLabel = Regex("^(?:商[户戶](?:全称|名称|金称|各称)|商家名称|店铺名称|收款方(?:全称|名称)?(?!备注|服务)|付款方(?:全称|名称)?(?!备注|服务)|交易对方|对方账户|对方账号)[：:]?")
+    // “付款方式”和“收款方式”不能按交易方标签截成“式：…”。
+    private val merchantLabel = Regex("^(?:商[户戶](?:全称|名称|金称|各称)|商家名称|店铺名称|[收付]款方(?!式)(?:全称|名称)?(?!备注|服务)|交易对方|对方账户|对方账号)[：:]?")
+    private val namedMerchantLabel = Regex("^(?:商[户戶]名称|商家名称|店铺名称|收款方(?!式|全称|备注|服务)(?:名称)?)[：:]?")
     private val paymentTimeLabel = Regex("^(?:原(?:支付|付款|交易|转账)时间|支付时间|付款时间|交易时间|转账时间)[：:]?")
     private val idLabel = Regex("^(?:(?:原)?(?:微信|支付宝)?(?:支付|付款|交易|转账|订单))(?:编号|单号|号)[：:]?")
     private val datePattern = Regex("(20[0-9]{2})[年/.-]([0-9]{1,2})[月/.-]([0-9]{1,2})日?\\s*([0-9]{1,2})[:：]([0-9]{2})(?:[:：]([0-9]{2}))?")
-    private val uiText = Regex("支付成功|付款成功|转账成功|交易成功|账单详情|交易详情|转账详情|全部账单|返回商家|完成|当前状态|账单服务|收款方服务|支付方式|付款方式|零钱|余额|银行卡|对订单有疑惑|电子凭证|退款|返回|服务由|¥|^[+-]?[0-9,.]+$")
+    private val uiText = Regex("支付成功|付款成功|转账成功|交易成功|账单详情|交易详情|转账详情|全部账单|返回商家|完成|当前状态|账单服务|收款方服务|对订单有疑惑|电子凭证|退款|返回|服务由|¥|^[+-]?[0-9,.]+$")
+    private val channelFragment = Regex("微信|扣款|支付|付款|收款|转账|支出|收入")
+    private val paymentMethod = Regex("(?:支付宝余额|零钱余额|账户余额|零钱|余额宝?|花呗|银行卡(?:\\([0-9]+\\))?)(?:支付|扣款)?")
+    private val paymentMethodLabel = Regex("^(?:支付|付款|收款|扣款)(?:方式|渠道)")
+    private val paymentDetail = Regex("(?:当前状态|交易状态|账户余额|零钱余额|余额|银行卡):.*")
     private val ignoredMoney = Regex("优惠|红包|立减|折扣|优惠券|积分|余额|手续费|服务费|奖励|最多|最高|原价|订单金额|退款|已退")
     private val storeStatistics = Regex("好评率\\s*[0-9]|客服.*[0-9]\\s*秒.*回复|[0-9]\\s*秒.*回复|(?:已售|粉丝)\\s*[0-9]|[0-9][0-9.,万亿wWkK+＋]*人(?:喜欢|收藏|关注)")
     private val merchantNavigation = Regex("^(?:附近门店|前往小程序|商家小程序|小程序|门店|服务|交易服务|喜欢|收藏)\\s*[>〉›→]?$" )
@@ -58,8 +84,11 @@ object LocalOcrBillParser {
     private val shopEntry = Regex("^进店(?:逛逛|看看)?[>〉]?$")
     private val shoppingPage = Regex("订单编号|订单信息|实付款|实付价|先用后付")
     private val storeNamePrefix = Regex("^(.{2,60}?(?:旗舰店|专卖店|专营店|官方店))")
-    private val scanPaymentRecipient = Regex("^(?:扫二维码付款|二维码付款|扫码付款)[-—:：]?给?(.+)$")
-    private val scanPaymentPrefix = Regex("^(?:扫二维码付款|二维码付款|扫码付款)[-—:：]?")
+    private val scanPaymentPrefix = Regex("^(?:扫二维码付款|二维码付款|扫码付款)[-—:：]?给?[：:]?")
+    private val transferPrefix = Regex("^转账给[：:]?")
+    private val partyMetadata = Regex("(?:收款方|付款方)?(?:信息|账号|账户|帐号|帐户|备注|服务)(?::.*|[a-zA-Z0-9]*\\*+.*)?")
+    private val splitNameLabel = Regex("^名称(?:\\s*[:：]\\s*|\\s+)")
+    private val maskedAccount = Regex("[a-zA-Z0-9._@+-]*\\*{2,}[a-zA-Z0-9._@+-]*")
     private val disclosureSuffix = Regex("[>〉]$")
     private val numericMerchant = Regex("[0-9]{8,}|[:：][0-9]{2}")
     private val genericMerchantLabel = Regex("^(?:商品|收单机构|付款方备注|收款方备注|转账单号|商户单号|商戶单号|对方|去看看|推荐|广告)$")
@@ -122,14 +151,8 @@ object LocalOcrBillParser {
         }
         if (expenseOnly && (direction == Direction.INCOME || isRefund)) return null
         val reasons = mutableListOf<String>()
-        val merchant = merchant(clean, header, width, height).ifBlank {
-            when(origin.substringAfter(':')) {
-                PaymentApps.TAOBAO -> "淘宝支出"
-                PaymentApps.WECHAT -> if(direction==Direction.INCOME)"微信收入" else "微信支出"
-                PaymentApps.ALIPAY -> if(direction==Direction.INCOME)"支付宝收入" else "支付宝支出"
-                else -> if(direction==Direction.INCOME)"收入记账" else "支出记账"
-            }
-        }
+        val merchant = merchant(clean, header, width, height, origin.substringAfter(':') == PaymentApps.ALIPAY)
+            ?: merchantFallback(origin, direction)
         val otherTimes=labeledValues(clean,nonPaymentTimeLabel)
             .mapNotNull { parseDate(it,capturedAt) }.toSet()
         val visibleTimes = clean.mapNotNull { parseDate(it.text, capturedAt) }.filterNot { it in otherTimes }.distinct()
@@ -214,10 +237,11 @@ object LocalOcrBillParser {
     }
 
     /** Labels and values are frequently emitted as separate OCR blocks in arbitrary order. */
-    private fun labeledValues(lines: List<LocalOcrLine>, label: Regex): List<String> = lines.flatMapIndexed { index, line ->
+    private fun labeledValues(lines: List<LocalOcrLine>, label: Regex, preserveSpaces: Boolean = false): List<String> = lines.flatMapIndexed { index, line ->
         val compactText = line.text.replace(" ", "")
         val match = label.find(compactText) ?: return@flatMapIndexed emptyList()
-        val remainder = compactText.substring(match.range.last + 1).trim(' ', ':', '：')
+        val remainder = if (preserveSpaces) withoutLabel(line.text, match.value.length)
+            else compactText.substring(match.range.last + 1).trim(' ', ':', '：')
         if (remainder.isNotEmpty()) return@flatMapIndexed listOf(remainder)
         val geometric = line.bottom > line.top && line.right > line.left
         if (geometric) {
@@ -280,7 +304,47 @@ object LocalOcrBillParser {
         return prominent.maxBy { it.third }.let { it.first to it.second }
     }
 
-    private fun merchant(lines: List<LocalOcrLine>, header: Pair<LocalOcrLine, Long>?, width: Int, height: Int): String {
+    private fun withoutLabel(text: String, compactLength: Int): String {
+        var count = 0
+        for ((index, char) in text.withIndex()) {
+            if (char.isWhitespace()) continue
+            count++
+            if (count == compactLength) return text.substring(index + 1).trimStart { it.isWhitespace() || it == ':' || it == '：' }
+        }
+        return ""
+    }
+
+    private fun isPaymentDetail(value: String): Boolean {
+        if (channelFragment.matches(value) || paymentMethod.matches(value) || paymentDetail.matches(value)) return true
+        paymentMethodLabel.find(value)?.let { label ->
+            val method = value.substring(label.value.length)
+            return method.isEmpty() || method.startsWith(':') || method.endsWith("银行") ||
+                paymentMethod.matches(method) || isChannelPlaceholder(method)
+        }
+        val label = paymentTimeLabel.find(value) ?: idLabel.find(value) ?: amountLabel.find(value) ?: return false
+        return label.value.endsWith(':') || value.length == label.value.length || value[label.value.length].isDigit()
+    }
+
+    /** 共享本地与模型的商户判断。仅用紧凑文本校验，保留店名内的空格和原始字符。 */
+    fun cleanMerchantName(raw: String): String? {
+        val name = raw.trimStart { it.isWhitespace() || it == ':' || it == '：' }.trimEnd()
+        val compact = normalize(name).filterNot(Char::isWhitespace)
+        val prefix = merchantLabel.find(compact) ?: transferPrefix.find(compact) ?: scanPaymentPrefix.find(compact)
+        val value = compact.substring(prefix?.value?.length ?: 0).trimStart(':')
+        if ('¥' in value || isChannelPlaceholder(value) || isPaymentDetail(value) ||
+            isMerchantInterfaceText(value) || paid.matches(value) ||
+            received.matches(value) || pending.matches(value) || uiText.matches(value) ||
+            partyMetadata.matches(value) || maskedAccount.matches(value)) return null
+        return if (prefix == null) name else withoutLabel(name, prefix.value.length)
+    }
+
+    private fun merchant(lines: List<LocalOcrLine>, header: Pair<LocalOcrLine, Long>?, width: Int, height: Int, alipay: Boolean): String? {
+        val ordered = lines.sortedWith(compareBy({ it.top }, { it.left }))
+        fun field(label: Regex) = labeledValues(ordered, label, preserveSpaces = true).asSequence()
+            .mapNotNull { cleanMerchantName(it.replaceFirst(splitNameLabel, "")) }
+            .firstOrNull { plausibleMerchant(it, explicit = true) }
+        // 明确的商户名优先，页尾法人全称仍排在招牌之后。
+        if (alipay) field(namedMerchantLabel)?.let { return it }
         // A store row in an order is not centered above the amount like a wallet bill.
         lines.firstOrNull { shopEntry.matches(it.text.replace(" ","")) }?.let { entry ->
             lines.filter { it.right<=entry.left && it.bottom>it.top && plausibleMerchant(it.text) &&
@@ -297,9 +361,7 @@ object LocalOcrBillParser {
             stores.singleOrNull()?.let { return it }
         }
         goodsSectionMerchant(lines)?.let { return it }
-        lines.firstOrNull { scanPaymentRecipient.matches(it.text) }?.let {
-            return it.text.replace(scanPaymentPrefix, "").removePrefix("给").take(80)
-        }
+        field(scanPaymentPrefix)?.let { return it }
         val headerLine = header?.first
         if (width > 0 && headerLine != null && headerLine.bottom > headerLine.top) {
             // Merchant cards repeat the trading name immediately below the amount.
@@ -325,9 +387,9 @@ object LocalOcrBillParser {
         }
         // Wallets show the trading name above the amount; the legal full name below
         // can be a different person or company and must not break the icon anchor.
-        labeledValues(lines, merchantLabel).firstOrNull(::plausibleMerchant)?.let { return it.take(80) }
+        field(merchantLabel)?.let { return it }
         // In text-only documents accept a clear named transaction header, never an arbitrary label.
-        return lines.firstOrNull { it.text.startsWith("转账给") && it.text.length > 3 }?.text?.removePrefix("转账给")?.take(80).orEmpty()
+        return field(transferPrefix)
     }
 
     /** A goods-cost section may be far below the wallet-style amount header. Only
@@ -357,8 +419,10 @@ object LocalOcrBillParser {
         return compact in setOf("全称","名称") || storeStatistics.containsMatchIn(compact) || merchantNavigation.matches(compact)
     }
 
-    private fun plausibleMerchant(value: String): Boolean = value.length in 2..80 &&
-        !uiText.containsMatchIn(value) && !isMerchantInterfaceText(value) && !fieldLabel(value) && !datePattern.containsMatchIn(value) &&
+    private fun plausibleMerchant(value: String, explicit: Boolean = false): Boolean = value.length in 2..80 &&
+        !uiText.containsMatchIn(if (explicit) value.replace(paid, "") else value) &&
+        isTrustedMerchant(value) && !fieldLabel(value) && !datePattern.containsMatchIn(value) &&
+        !merchantLabel.containsMatchIn(value.replace(" ", "")) && !scanPaymentPrefix.containsMatchIn(value) && !value.startsWith("转账给") &&
         !numericMerchant.containsMatchIn(value) &&
         !genericMerchantLabel.matches(value)
 

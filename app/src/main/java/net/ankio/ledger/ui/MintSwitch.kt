@@ -9,6 +9,8 @@ import android.graphics.RectF
 import android.view.View
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import net.ankio.ledger.R
+import kotlin.math.abs
 
 /**
  * 47×29dp 的胶囊开关，和 WebView 里的 `.switch` 同形，给原生弹窗用。
@@ -19,10 +21,10 @@ class MintSwitch(context: Context) : View(context) {
     private fun dp(value: Int) = value * density
 
     private val track = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val knob = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val knob = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.getColor(R.color.shizhang_surface) }
     private val rect = RectF()
-    private val trackOff = Color.parseColor("#C3C9D4")
-    private val trackOn = Color.parseColor("#278E73")
+    private val trackOff = context.getColor(R.color.shizhang_line)
+    private val trackOn = context.getColor(R.color.shizhang_accent)
 
     /** 0 关闭、1 打开；动画期间取中间值，所以轨道颜色和圆点位置都跟着它走。 */
     private var progress = 0f
@@ -40,26 +42,30 @@ class MintSwitch(context: Context) : View(context) {
     }
 
     fun setChecked(checked: Boolean, animate: Boolean = true) {
-        if (isChecked == checked && (animator == null || !animate)) {
-            isChecked = checked
-            progress = if (checked) 1f else 0f
-            invalidate()
-            return
-        }
+        val motion = animate && isAttachedToWindow && ValueAnimator.areAnimatorsEnabled()
+        if (motion && isChecked == checked) return
+        animator?.cancel()
+        animator = null
         isChecked = checked
         val target = if (checked) 1f else 0f
-        if (!animate) {
-            animator?.cancel()
+        if (!motion || progress == target) {
             progress = target
             invalidate()
             return
         }
-        animator?.cancel()
         animator = ValueAnimator.ofFloat(progress, target).apply {
-            duration = 180
-            addUpdateListener { progress = it.animatedValue as Float; invalidate() }
+            duration = (160 * abs(target - progress)).toLong().coerceAtLeast(1L)
+            addUpdateListener {
+                progress = it.animatedValue as Float
+                invalidate()
+            }
             start()
         }
+    }
+
+    override fun onDetachedFromWindow() {
+        setChecked(isChecked, animate = false)
+        super.onDetachedFromWindow()
     }
 
     private fun toggle() {

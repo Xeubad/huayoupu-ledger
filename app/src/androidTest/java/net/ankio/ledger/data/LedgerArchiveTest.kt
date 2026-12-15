@@ -1,6 +1,8 @@
 package net.ankio.ledger.data
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.test.core.app.ApplicationProvider
@@ -54,7 +56,158 @@ class LedgerArchiveTest {
     private fun rejected(bytes:ByteArray) {
         try { LedgerArchive.read(ByteArrayInputStream(bytes),cache).use { };fail("invalid archive accepted") }
         catch(_:Exception) { }
+        try { LedgerArchive.readMigration(bytes.inputStream(),cache).use { };fail("迁移接受了损坏的 ZIP") }
+        catch(_:Exception) { }
         assertTrue(cache.listFiles().orEmpty().isEmpty())
+    }
+
+    private fun migrationChannels(failCommit: Boolean = false): ChannelSettings {
+        val isolated = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                val preferences = super.getSharedPreferences("${cache.name}-$name", mode)
+                if (!failCommit) return preferences
+                return object : SharedPreferences by preferences {
+                    override fun edit(): SharedPreferences.Editor {
+                        val editor = preferences.edit()
+                        return object : SharedPreferences.Editor by editor {
+                            override fun putBoolean(key: String?, value: Boolean) = apply { editor.putBoolean(key, value) }
+                            override fun commit(): Boolean = false
+                        }
+                    }
+                }
+            }
+        }
+        return ChannelSettings(isolated).apply {
+            setWechatAuto(true)
+            set(ChannelSettings.Channel.OCR, true)
+        }
+    }
+
+    @Test fun pauseWriteFailureReportsTheAlreadyCommittedMigration() {
+        val source = store()
+        val bill = record()
+        source.merge(listOf(bill))
+        val target = store()
+        val channels = migrationChannels(failCommit = true)
+        assertTrue(channels.captureEnabled())
+        LedgerArchive.readMigration(archive(source).inputStream(), cache).use { prepared ->
+            val failure = assertThrows(LedgerArchive.PauseFailed::class.java) {
+                LedgerArchive.restoreAndPause(target, prepared, channels)
+            }
+            assertEquals(1, failure.restoredCount)
+            assertTrue(failure.message.orEmpty().contains("采集"))
+        }
+        assertEquals(bill.uid, target.all().single().uid)
+    }
+
+    @Test fun migratedDuplicateCannotBeAutomaticallyPostedByAnotherCapture() {
+        val source = store()
+        val draft = record().copy(
+            capture = Capture(Source.OCR, PaymentApps.WECHAT, "微信支付 合成实付款22.50", at),
+            state = RecordState.REVIEW,
+            reason = "疑似与已有账单重复，请核对后保存"
+        )
+        source.merge(listOf(draft))
+        val target = store()
+        LedgerArchive.readMigration(archive(source).inputStream(), cache).use { prepared ->
+            assertEquals(1, LedgerArchive.restore(target, prepared))
+        }
+        val restored = target.all().single()
+        assertTrue(DuplicateDetector.find(draft.capture, draft.bill, listOf(restored.existing())) is Duplicate.Exact)
+        target.ingest(draft.capture, draft.bill, eventKey = "再识别")
+        val saved = target.all().single()
+        assertEquals(draft.uid, saved.uid)
+        assertNull(saved.duplicateId)
+        assertTrue(saved.requiresDuplicateConfirmation)
+        assertEquals(RecordState.REVIEW, saved.state)
+    }
+
+    @Test fun migrationPreviewsWithoutCreatingDatabaseAndRechecksEmptyInsideTransaction() {
+        val source = store()
+        source.merge(listOf(record()))
+        val target = store()
+        val channels = migrationChannels()
+        val dbFile = context.getDatabasePath(stores.last().first)
+        target.requireEmptyForMigration()
+        LedgerArchive.readMigration(archive(source).inputStream(), cache).use { prepared ->
+            assertFalse(dbFile.exists())
+            assertEquals(listOf("预算", "分类排序"), prepared.migration!!.missing)
+            target.saveAccount(LedgerAccount(name = "预览期间新增", amountCents = 500))
+            assertThrows(LegacyMigration.NonEmpty::class.java) { target.requireEmptyForMigration() }
+            assertThrows(LegacyMigration.NonEmpty::class.java) { LedgerArchive.restoreAndPause(target, prepared, channels) }
+            assertTrue(target.all().isEmpty())
+            assertEquals(500L, target.accounts().single().amountCents)
+            assertTrue(channels.captureEnabled())
+        }
+        val hidden = store()
+        hidden.merge(listOf(record()))
+        val id = hidden.all().single().id
+        assertTrue(hidden.softDelete(id))
+        assertTrue(hidden.all().isEmpty())
+        assertThrows(LegacyMigration.NonEmpty::class.java) { hidden.requireEmptyForMigration() }
+        assertTrue(hidden.undoDelete(id))
+    }
+
+    @Test fun migrationDeduplicatesBeforePostingAndOnlyPausesAfterCommit() {
+        val source = store()
+        val account = LedgerAccount(name = "合成账户", amountCents = 1250)
+        val bill = record().copy(accountUid = account.uid, accountEffect = -2250)
+        source.merge(listOf(bill), listOf(account))
+        val archive = entries(archive(source))
+        val root = JSONObject(archive.getValue("manifest.json").toString(Charsets.UTF_8))
+        val rows = root.getJSONObject("ledger").getJSONArray("records")
+        rows.put(JSONObject(rows.getJSONObject(0).toString()))
+        archive["manifest.json"] = root.toString().toByteArray()
+        val target = store()
+        val channels = migrationChannels()
+        LedgerArchive.readMigration(zip(archive).inputStream(), cache).use { prepared ->
+            assertEquals(1, prepared.migration!!.duplicates)
+            assertTrue(channels.captureEnabled())
+            assertEquals(1, LedgerArchive.restoreAndPause(target, prepared, channels))
+        }
+        assertFalse(channels.captureEnabled())
+        assertEquals(bill.uid, target.all().single().uid)
+        assertEquals(1250L, target.accounts().single().amountCents)
+        rows.getJSONObject(1).put("note", "不同内容")
+        archive["manifest.json"] = root.toString().toByteArray()
+        assertThrows(LegacyMigration.Conflict::class.java) { LedgerArchive.readMigration(zip(archive).inputStream(), cache).close() }
+        root.put("version", 99)
+        archive["manifest.json"] = root.toString().toByteArray()
+        rejected(zip(archive))
+    }
+
+    @Test fun migrationBalanceMismatchRollsBackImagesOriginalsAndLedgerTogether() {
+        val source = store()
+        val target = store()
+        val channels = migrationChannels()
+        val account = LedgerAccount(name = "合成账户", amountCents = 12345)
+        source.merge(listOf(record().copy(requiresReimbursement = true)), listOf(account))
+        val bill = source.all().single()
+        val screenshot = image(7)
+        source.restoreHistory(bill.id, listOf(RestoredCaptureHistory(
+            RecordCaptureHistory(1, at, "payment", 2250, 0, "合成截图", true), screenshot)))
+        val attachment = ReimbursementStore(context, source).importAttachment(listOf(bill.uid),
+            "合成.txt", "text/plain", "explanation", "合成资料".byteInputStream())
+        val original = File(source.reimbursementDirectory, attachment.getString("sha256"))
+        try {
+            val targetOwner = "ledger:${stores.last().first}:1"
+            target.writableDatabase.execSQL("""CREATE TRIGGER perturb_balance AFTER INSERT ON accounts
+                BEGIN UPDATE accounts SET amount=amount+1 WHERE id=NEW.id; END""")
+            LedgerArchive.readMigration(archive(source).inputStream(), cache).use { prepared ->
+                assertEquals(1, prepared.originalFiles.size)
+                assertThrows(LegacyMigration.Mismatch::class.java) { LedgerArchive.restoreAndPause(target, prepared, channels) }
+            }
+            target.requireEmptyForMigration()
+            assertTrue(target.reimbursementDirectory.listFiles().orEmpty().isEmpty())
+            assertFalse(ScreenshotStore.get(context).contains(targetOwner))
+            assertArrayEquals(screenshot, source.historyScreenshot(bill.id, 1))
+            assertEquals("合成资料", original.readText())
+            assertTrue(channels.enabled(ChannelSettings.Channel.OCR))
+            assertTrue(channels.automaticEnabled())
+        } finally {
+            original.delete()
+        }
     }
 
     @After fun close() {

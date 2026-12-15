@@ -1,11 +1,12 @@
 package net.ankio.ledger.capture
 
 import kotlinx.coroutines.*
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import kotlin.coroutines.EmptyCoroutineContext
 import net.ankio.ledger.LedgerApp
+import net.ankio.ledger.core.PaymentApps
+import net.ankio.ledger.capture.RecognitionTiming.Stage
 import net.ankio.ledger.ocr.RecognitionException
-import net.ankio.ledger.core.Source
+import net.ankio.ledger.ocr.RecognitionOrigin
 import net.ankio.ledger.data.IngestResult
 
 /** Disk-backed images, bounded pending count, one model call at a time. Acquisition has its own lock. */
@@ -14,51 +15,114 @@ class PaymentRecognitionQueue(private val app:LedgerApp,
     private val hasCapturePermission:()->Boolean={app.channels.permitted(ChannelSettings.Channel.OCR)}) {
     private data class Entry(val automatic:Boolean,val pkg:String,val job:Job)
     private val jobs=linkedMapOf<Long,Entry>()
-    private val modelPermit=Semaphore(1)
+    private val modelSlot=RecognitionSlot()
     @Synchronized fun hasCapacity()=jobs.size<MAX_PENDING
     @Synchronized fun size()=jobs.size
 
-    @Synchronized fun enqueue(id:Long,pkg:String,automatic:Boolean,
-        factory:()->CaptureProcessor={CaptureProcessor(app)},feedback:(String,Boolean)->Unit={message,loading->deliver(id,message,loading,automatic)}):Boolean {
+    internal fun authorization(automatic:Boolean,pkg:String):RecognitionAuthorization {
+        val channel=ChannelSettings.Channel.OCR
+        return RecognitionAuthorization(
+            channelGeneration={ if(automatic)app.channels.automaticGeneration(pkg) else app.channels.generation(channel) },
+            sessionGeneration={ app.recognitionSession.generation },
+            permitted={ hasCapturePermission() && if(automatic)app.channels.autoAllowed(pkg) else app.channels.enabled(channel) }
+        )
+    }
+
+    fun enqueue(id:Long,pkg:String,automatic:Boolean,
+        factory:()->CaptureProcessor={CaptureProcessor(app)},feedback:((String,Boolean)->Unit)?=null):Boolean =
+        register(id,pkg,automatic,authorization(automatic,pkg),null,factory,feedback)
+
+    // QUEUED 一旦写入即可被 resume 发现。持锁到注册结束，失败时先撤销可恢复状态。
+    @Synchronized internal fun enqueueCapture(id:Long,pkg:String,automatic:Boolean,image:ByteArray,
+        authorization:RecognitionAuthorization,acquiring:()->Boolean,timing:RecognitionTiming?,factory:()->CaptureProcessor):Boolean {
         if(jobs.containsKey(id))return true
         if(!hasCapacity())return false
-        val epoch=if(automatic)app.channels.automaticGeneration(pkg) else app.channels.generation(ChannelSettings.Channel.OCR)
-        val recognitionEpoch=app.recognitionSession.generation
-        fun allowed()=app.tasks.exists(id) && app.recognitionSession.generation==recognitionEpoch &&
-            hasCapturePermission() &&
-            if(automatic)app.channels.autoAllowed(pkg) && app.channels.automaticGeneration(pkg)==epoch
-            else app.channels.enabled(ChannelSettings.Channel.OCR) && app.channels.generation(ChannelSettings.Channel.OCR)==epoch
-        val work=app.scope.launch(start=CoroutineStart.LAZY) {
-            try {
-                taskRecovery.await()
-                modelPermit.withPermit {
-                    if(!allowed())throw CancellationException("识别授权已关闭")
-                    val image=app.tasks.image(id)?:throw RecognitionException("本次截图已失效，请重新摇一摇补录")
-                    feedback("正在识别…",true)
-                    val result=factory().processPrepared(image,Source.OCR,pkg,id,::allowed)
-                    if(allowed()) {
-                        var message=completedMessage(id,result)
-                        if(message.startsWith("已记账 ¥") && app.tasks.recordId(id)?.let { app.captureHealth.successful(it,pkg) }!=true)
-                            message="账单已移除，未新增记账"
-                        feedback(message,false)
+        try {
+            authorization.persist(acquiring) { app.tasks.queued(id,image) }
+            return register(id,pkg,automatic,authorization,timing,factory,null)
+        } catch(error:Exception) {
+            cancelTask(id)
+            throw error
+        }
+    }
+
+    private fun cancelTask(id:Long) {
+        app.tasks.update(id,"CANCELLED","识别已停止，未新增账单")
+    }
+
+    @Synchronized private fun register(id:Long,pkg:String,automatic:Boolean,authorization:RecognitionAuthorization,
+        timing:RecognitionTiming?,factory:()->CaptureProcessor,feedback:((String,Boolean)->Unit)?):Boolean {
+        if(jobs.containsKey(id))return true
+        if(!hasCapacity())return false
+        fun allowed()=app.tasks.exists(id) && authorization.valid()
+        if(!allowed()) {
+            timing?.stop()
+            cancelTask(id)
+            app.changed()
+            return true
+        }
+        timing?.enter(Stage.QUEUE)
+        val work=app.scope.launch(timing ?: EmptyCoroutineContext,start=CoroutineStart.LAZY) {
+            val worker=coroutineContext.job
+            fun active()=worker.isActive && allowed()
+            var withdraw:(()->Unit)?=null
+            fun report(message:String,loading:Boolean) {
+                if(feedback!=null)feedback(message,loading)
+                else {
+                    val cleanup=deliver(id,message,loading,automatic,if(loading)null else timing)
+                    if(loading && cleanup!=null) {
+                        withdraw?.invoke()
+                        withdraw=cleanup
                     }
                 }
+            }
+            try {
+                taskRecovery.await()
+                modelSlot.run(::active,queued={
+                    if(automatic && pkg==PaymentApps.ALIPAY)report("已排队",true)
+                }) {
+                    timing?.enter(Stage.LOAD)
+                    val image=app.tasks.image(id)?:throw RecognitionException("本次截图已失效，请重新摇一摇补录")
+                    requireRecognitionActive(::active)
+                    report("正在识别…",true)
+                    requireRecognitionActive(::active)
+                    val processor=factory()
+                    requireRecognitionActive(::active)
+                    val result=processor.processPrepared(image,RecognitionOrigin.queued(pkg, automatic),id,::active)
+                    requireRecognitionActive(::active)
+                    var message=completedMessage(id,result)
+                    if(message.startsWith("已记账 ¥") && app.tasks.recordId(id)?.let { app.captureHealth.successful(it,pkg) }!=true)
+                        message="账单已移除，未新增记账"
+                    requireRecognitionActive(::active)
+                    timing?.enter(Stage.FEEDBACK)
+                    report(message,false)
+                }
             } catch(cancelled:CancellationException) {
-                app.tasks.update(id,"CANCELLED","识别已停止，未新增账单")
+                timing?.stop()
+                cancelTask(id)
             } catch(error:Exception) {
-                val message=(error as? RecognitionException)?.userMessage?:"识别失败，请重新补录"
-                app.tasks.update(id,"FAILED",message)
-                if(allowed())feedback(message,false)
+                timing?.stop()
+                if(!active())cancelTask(id)
+                else {
+                    val message=(error as? RecognitionException)?.userMessage?:"识别失败，请重新补录"
+                    app.tasks.update(id,"FAILED",message)
+                    if(active())report(message,false)
+                }
+            } finally {
+                withdraw?.invoke()
             }
         }
         jobs[id]=Entry(automatic,pkg,work)
-        // Cancellation can win before a lazy coroutine enters its body, so a
-        // body-level finally cannot be the owner of queue removal.
-        work.invokeOnCompletion {
-            synchronized(this@PaymentRecognitionQueue) { jobs.remove(id) }
+        // 延迟启动的协程可能在进入协程体前被取消，移除前先阻止恢复旧任务。
+        work.invokeOnCompletion { cause ->
+            if(cause!=null)timing?.stop()
+            synchronized(this@PaymentRecognitionQueue) {
+                if(cause is CancellationException)cancelTask(id)
+                jobs.remove(id)
+            }
             app.changed()
             runCatching { app.screenshots.cleanup() }
-            resume()
+            if(app.scope.isActive)resume()
         }
         work.start();return true
     }
@@ -78,12 +142,14 @@ class PaymentRecognitionQueue(private val app:LedgerApp,
         IngestResult.Ignored -> "未识别到金额，请重试"
         is IngestResult.Skipped -> result.message
     }
-    private fun deliver(id:Long,message:String,loading:Boolean,automatic:Boolean) {
+    private fun deliver(id:Long,message:String,loading:Boolean,automatic:Boolean,timing:RecognitionTiming?):(()->Unit)? {
         val linked=if(!loading && message.startsWith("已记账 ¥"))app.tasks.recordId(id)?.takeIf { app.store.get(it)!=null } else null
         val display=if(!loading && message.startsWith("已记账 ¥") && linked==null)"账单已移除，未新增记账" else message
         val service=ScreenCaptureService.current
-        if(service!=null)service.showQueuedFeedback(display,loading,linked,automatic)
-        else { app.channels.status(display);app.changed() }
+        if(service!=null)return service.showQueuedFeedback(display,loading,linked,automatic,id,timing)
+        if(!loading) { app.channels.status(display);app.changed() }
+        timing?.stop()
+        return null
     }
 
     /** Called after service connection as well as application start, never while permission is still binding. */
@@ -92,14 +158,20 @@ class PaymentRecognitionQueue(private val app:LedgerApp,
         if(!hasCapturePermission())return
         for((id,origin) in app.tasks.pendingQueued()) {
             if(jobs.containsKey(id))continue
-            val automatic=origin.startsWith("payment_auto:")
-            val pkg=origin.substringAfter(':',"")
-            val allowed=if(automatic)app.channels.autoAllowed(pkg)
-                else net.ankio.ledger.core.CapturePrivacy.manualPackageAllowed(pkg) && origin.startsWith("shake:") && app.channels.enabled(ChannelSettings.Channel.OCR)
+            val entry = RecognitionOrigin.parse(origin)
+            val automatic = entry.automatic
+            val pkg = entry.packageName.orEmpty()
+            val original=authorization(automatic,pkg)
+            val allowed = when (entry.kind) {
+                RecognitionOrigin.Kind.PAYMENT -> app.channels.autoAllowed(pkg)
+                RecognitionOrigin.Kind.SHAKE -> app.channels.enabled(ChannelSettings.Channel.OCR)
+                else -> false
+            }
             if(!allowed) { app.tasks.update(id,"CANCELLED","识别授权已关闭，未新增账单");continue }
             if(!hasCapacity())break
-            if(feedback==null)enqueue(id,pkg,automatic,factory)
-            else enqueue(id,pkg,automatic,factory) { message,loading->feedback(id,message,loading) }
+            register(id,pkg,automatic,original,null,factory,feedback?.let { send ->
+                { message,loading -> send(id,message,loading) }
+            })
         }
     }
     @Synchronized fun cancelAutomatic(pkg:String?=null) {

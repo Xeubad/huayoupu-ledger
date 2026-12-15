@@ -1,13 +1,14 @@
 <resources>
-    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+    <style name="AppTheme" parent="ShizhangBase" />
+    <style name="ShizhangBase" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#176B52</item>
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowLightNavigationBar">true</item>
-        <item name="android:statusBarColor">#F8FAFC</item>
-        <item name="android:navigationBarColor">#F8FAFC</item>
+        <item name="android:colorAccent">@color/shizhang_accent</item>
+        <item name="android:windowLightStatusBar">@bool/shizhang_light_bars</item>
+        <item name="android:windowLightNavigationBar">@bool/shizhang_light_bars</item>
+        <item name="android:statusBarColor">@color/shizhang_surface</item>
+        <item name="android:navigationBarColor">@color/shizhang_surface</item>
         <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:windowBackground">#F8FAFC</item>
+        <item name="android:windowBackground">@color/shizhang_surface</item>
     </style>
-    <string name="accessibility_description">仅在你主动选择的应用出现已适配的支付结果页，或你主动摇一摇时，才会核对页面并获取截图。截图在本机识别，不上传。不读取聊天，不代你点击、收款或支付。后台代扣未出现结果页时可能漏记。也可以从其他应用把图片分享给「花有谱识别」，不依赖此授权。可在花有谱撤销共用的无障碍授权。</string>
+    <string name="accessibility_description">仅在你主动选择的应用出现已适配的支付结果页，或你主动摇一摇时，才会核对页面并获取截图。截图在本机识别，不上传。不读取聊天，不代你点击、收款或支付。后台代扣未出现结果页时可能漏记。也可以从其他应用把图片分享给「拾账识别」，不依赖此授权。可在拾账撤销共用的无障碍授权。</string>
 </resources>

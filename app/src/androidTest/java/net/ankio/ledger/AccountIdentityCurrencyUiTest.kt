@@ -9,7 +9,6 @@ import net.ankio.ledger.core.*
 import net.ankio.ledger.data.*
 import net.ankio.ledger.ui.MainActivity
 import org.junit.Assert.*
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -18,7 +17,7 @@ import org.junit.runner.RunWith
 class AccountIdentityCurrencyUiTest {
     @Test fun captureAndVerifyIdentityCurrencyAndSpacing() {
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
-        assumeTrue(app.packageName=="net.ankio.ledger.qa")
+        requireDeviceQaTarget(app)
         val verify=InstrumentationRegistry.getArguments().getString("currencyStage")=="after"
         val previous=app.store.defaultAccount()?.uid
         val channels=app.store.channelDefaultAccounts()
@@ -41,7 +40,7 @@ class AccountIdentityCurrencyUiTest {
                     InstrumentationRegistry.getInstrumentation().waitForIdleSync();SystemClock.sleep(300)
                     val bitmap=InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()!!
                     try {app.openFileOutput("currency-$name.png",0).use {bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)}} finally {bitmap.recycle()}
-                    val metrics=web.text("JSON.stringify({width:innerWidth,height:innerHeight,elements:[...document.querySelectorAll('#net-amount,#net-amount>small,.summary-amount,.summary-amount>small,.analysis-total,.analysis-total>small,.account-detail-identity,.account-detail-identity b,.account-detail-tags,.account-detail-actions,.account-detail-actions button,.account-balance-line,.account-balance-line strong,.account-detail-row>strong,.entry-amount,.amount-field,#amount-sign,#manual-account,.manual-date,.manual-account-time,.entry-number>span,#manual-amount,.account-balance-field>span,#account-amount')].filter(e=>e.getBoundingClientRect().width).map(e=>({selector:e.id||e.className,text:e.textContent,rect:[e.getBoundingClientRect().x,e.getBoundingClientRect().y,e.getBoundingClientRect().width,e.getBoundingClientRect().height],fontSize:getComputedStyle(e).fontSize,fontWeight:getComputedStyle(e).fontWeight,scrollWidth:e.scrollWidth,clientWidth:e.clientWidth}))})")
+                    val metrics=web.text("JSON.stringify({width:innerWidth,height:innerHeight,elements:[...document.querySelectorAll('#net-amount,#net-amount>small,.summary-amount,.summary-amount>small,#analysis-label,#analysis-total,#stats-expense,.account-detail-identity,.account-detail-identity b,.account-detail-tags,.account-detail-actions,.account-detail-actions button,.account-balance-line,.account-balance-line strong,.account-detail-row>strong,.entry-amount,.amount-field,#amount-sign,#manual-account,.manual-date,.manual-account-time,.entry-number>span,#manual-amount,.account-balance-field>span,#account-amount')].filter(e=>e.getBoundingClientRect().width).map(e=>({selector:e.id||e.className,text:e.textContent,rect:[e.getBoundingClientRect().x,e.getBoundingClientRect().y,e.getBoundingClientRect().width,e.getBoundingClientRect().height],fontSize:getComputedStyle(e).fontSize,fontWeight:getComputedStyle(e).fontWeight,scrollWidth:e.scrollWidth,clientWidth:e.clientWidth}))})")
                     app.openFileOutput("currency-$name.json",0).use {it.write(metrics.toByteArray())}
                 }
                 web.run("refresh();go('assets')");web.await("page==='assets'");shot("assets")
@@ -49,13 +48,22 @@ class AccountIdentityCurrencyUiTest {
                     assertEquals("总资产(CNY)",web.text("document.querySelector('.asset-top>span').textContent.trim()"))
                     assertEquals("true",web.value("getComputedStyle(document.querySelector('#net-amount>small')).fontSize===getComputedStyle(document.querySelector('#net-amount')).fontSize"))
                 }
-                web.run("AccountExperience.open(${account.id})");web.await("page==='account-detail'");shot("account-detail")
+                web.run("AccountExperience.open(${account.id})")
+                web.await("page==='account-detail' && document.getElementById('account-month')")
+                web.run("document.getElementById('account-month').click()")
+                web.await("document.getElementById('account-month-picker')")
+                web.run("document.getElementById('account-month-picker').value='2026-11';document.getElementById('account-month-apply').click()")
+                web.await("!document.getElementById('sheet').open && !sheetClosing && document.getElementById('account-month').textContent.trim()==='2026年11月'")
+                val expenseRow = "#account-detail-rows [data-account-record=\"${expense.id}\"] strong"
+                val incomeRow = "#account-detail-rows [data-account-record=\"${income.id}\"] strong"
+                web.await("document.querySelector('$expenseRow') && document.querySelector('$incomeRow')")
+                shot("account-detail")
                 if(verify) {
                     assertTrue(web.text("document.querySelector('.account-detail-identity').textContent").contains(account.name))
                     assertTrue(web.text("document.querySelector('.account-detail-tags').textContent").contains("微信默认"))
                     assertEquals("true",web.value("(()=>{const a=document.querySelector('.account-detail-actions').getBoundingClientRect(),b=document.querySelector('.account-balance-line').getBoundingClientRect();return a.top<b.top && a.left>=b.right+7})()"))
-                    assertTrue(web.text("document.querySelector('#account-detail-rows').textContent").contains("− ¥ 54.69"))
-                    assertTrue(web.text("document.querySelector('#account-detail-rows').textContent").contains("+ ¥ 3,000"))
+                    assertEquals("− ¥ 54.69",web.text("document.querySelector('$expenseRow').textContent"))
+                    assertEquals("+ ¥ 3,000",web.text("document.querySelector('$incomeRow').textContent"))
                 }
                 web.run("AccountExperience.open(${long.id})");shot("account-detail-long")
                 if(verify)assertEquals("true",web.value("(()=>{const a=document.querySelector('.account-detail-identity').getBoundingClientRect(),b=document.querySelector('.account-detail-actions').getBoundingClientRect();return a.right<=b.left-7})()"))
@@ -69,10 +77,47 @@ class AccountIdentityCurrencyUiTest {
                 if(verify)assertEquals("+ ¥",web.text("document.getElementById('amount-sign').textContent"))
                 web.run("closeRecordPanel(false);beginManual();document.querySelector('#manual-type [data-type=income]').click();RecordExperience.setManualAccount('${long.uid}')");shot("manual-income")
                 if(verify)assertEquals("true",web.value("(()=>{const a=document.querySelector('#manual-account').getBoundingClientRect(),b=document.querySelector('.manual-date').getBoundingClientRect();return b.left-a.right>=15 && getComputedStyle(document.querySelector('.entry-number>span')).fontSize===getComputedStyle(document.querySelector('#manual-amount')).fontSize})()"))
-                web.run("closeManual(false);go('stats');drawStats()");shot("statistics")
-                if(verify)assertEquals("true",web.value("getComputedStyle(document.querySelector('.analysis-total>small')).fontSize===getComputedStyle(document.querySelector('.analysis-total')).fontSize"))
-                web.run("go('assets');editAccount(${account.id})");shot("account-editor")
-                if(verify)assertEquals("true",web.value("getComputedStyle(document.querySelector('.account-balance-field>span')).fontSize===getComputedStyle(document.querySelector('#account-amount')).fontSize"))
+                web.run("closeManual(false);go('stats');document.querySelector('#stats-type [data-type=expense]').click()")
+                web.await("page==='stats' && document.querySelector('#stats-type .active #stats-expense')?.offsetWidth>0 && document.getElementById('analysis-total').offsetHeight>0 && document.getElementById('analysis-total').innerText!=='—'")
+                shot("statistics")
+                if (verify) {
+                    assertEquals("支出总计", web.text("document.getElementById('analysis-label').innerText"))
+                    assertEquals("true", web.value("""(() => {
+                        const total = document.getElementById('analysis-total');
+                        const amount = total.innerText;
+                        if (!/^¥ [0-9]/.test(amount) || amount !== document.getElementById('stats-expense').innerText) return false;
+                        // 符号和数字共用一个文本节点，按实际排版检查两者的字号和间距。
+                        const text = total.firstChild;
+                        if (total.childNodes.length !== 1 || text.nodeType !== Node.TEXT_NODE) return false;
+                        const style = getComputedStyle(total);
+                        const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+                        const range = document.createRange();
+                        range.setStart(text, 0);
+                        range.setEnd(text, 1);
+                        const symbol = range.getBoundingClientRect();
+                        range.setStart(text, 2);
+                        range.setEnd(text, 3);
+                        const digit = range.getBoundingClientRect();
+                        return style.visibility === 'visible' && Math.abs(parseFloat(style.fontSize) - 2 * rem) < 0.1 &&
+                            symbol.width > 0 && digit.width > 0 && digit.left > symbol.right &&
+                            symbol.top < digit.bottom && digit.top < symbol.bottom;
+                    })()""".trimIndent()))
+                }
+                web.run("go('assets');editAccount(${account.id})")
+                web.await("document.getElementById('sheet').open && !sheetClosing && document.querySelector('#account-form .account-balance-field>span')?.offsetWidth>0 && document.getElementById('account-amount')?.offsetWidth>0")
+                shot("account-editor")
+                if (verify) {
+                    assertEquals("编辑账户", web.text("document.getElementById('sheet-title').innerText"))
+                    assertEquals("¥", web.text("document.querySelector('#account-form .account-balance-field>span').innerText"))
+                    assertEquals("true", web.value("""(() => {
+                        const symbol = document.querySelector('#account-form .account-balance-field>span');
+                        const amount = document.getElementById('account-amount');
+                        return amount.value.length > 0 && getComputedStyle(symbol).visibility === 'visible' &&
+                            getComputedStyle(amount).visibility === 'visible' &&
+                            getComputedStyle(symbol).fontSize === getComputedStyle(amount).fontSize &&
+                            amount.getBoundingClientRect().left - symbol.getBoundingClientRect().right >= 10;
+                    })()""".trimIndent()))
+                }
                 web.run("closeSheet(false)")
             }
         } finally {
@@ -85,7 +130,7 @@ class AccountIdentityCurrencyUiTest {
     }
     @Test fun nameLimitIsActionableAndHistoricalBalancesRemainEditable() {
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
-        assumeTrue(app.packageName=="net.ankio.ledger.qa")
+        requireDeviceQaTarget(app)
         val legacy=LedgerAccount(name="合成历史长名称工商银行日常储蓄账户尾号8848",amountCents=5410)
         app.store.merge(emptyList(),listOf(legacy))
         val account=app.store.accounts().single {it.uid==legacy.uid}

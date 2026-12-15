@@ -1,9 +1,9 @@
 <resources>
     <!-- Native chooser surfaces use these roles; the HTML page palette stays unchanged. -->
-    <color name="native_control_surface">#FFFFFF</color>
-    <color name="native_control_ink">#303537</color>
-    <color name="native_control_secondary">#626A6F</color>
-    <color name="native_control_accent">#50585C</color>
+    <color name="native_control_surface">@color/shizhang_surface</color>
+    <color name="native_control_ink">@color/shizhang_ink</color>
+    <color name="native_control_secondary">@color/shizhang_secondary</color>
+    <color name="native_control_accent">@color/shizhang_accent</color>
     <style name="NativeControlsTheme" parent="AppTheme">
         <item name="android:colorAccent">@color/native_control_accent</item>
         <item name="android:colorControlActivated">@color/native_control_accent</item>

@@ -33,6 +33,7 @@ object LedgerArchive {
         internal val iconAssets: Map<String, String> = emptyMap(),
         internal val originalFiles: Map<String, File> = emptyMap(),
         val legacy: Boolean = false,
+        internal val migration: LegacyMigration.Preview? = null,
     ) : Closeable {
         val recordCount get() = backup.records.size
         private var closed = false
@@ -49,7 +50,7 @@ object LedgerArchive {
     /** The caller owns output. A complete manifest is written only after all images succeed. */
     fun write(store: LedgerStore, channels: ChannelSettings, output: OutputStream): Summary = synchronized(store) {
         val records = store.all()
-        val ledger = JSONObject(LedgerBackup.encode(records, channels, store.accounts(), store.customCategories(),store.defaultAccount()?.uid,store.channelDefaultAccounts(),AccountTransfers(store).list(),store.categoryRenames(),store.categoryIcons()))
+        val ledger = LedgerBackup.encodeMetadata(store, records, channels)
         val reimbursements = ReimbursementStore(store.reimbursementContext, store)
         val reimbursement = reimbursements.backupMetadata()
         ledger.put("reimbursement", reimbursement)
@@ -115,7 +116,11 @@ object LedgerArchive {
     }
 
     /** ZIP is staged and checked before restore; old JSON backups keep their original validation. */
-    fun read(input: InputStream, cacheDir: File): PreparedBackup {
+    fun read(input: InputStream, cacheDir: File): PreparedBackup = read(input, cacheDir, false)
+
+    internal fun readMigration(input: InputStream, cacheDir: File): PreparedBackup = read(input, cacheDir, true)
+
+    private fun read(input: InputStream, cacheDir: File, migration: Boolean): PreparedBackup {
         val stream = PushbackInputStream(BufferedInputStream(input), 4)
         val prefix = ByteArray(4)
         var count = 0
@@ -126,7 +131,10 @@ object LedgerArchive {
         }
         stream.unread(prefix, 0, count)
         if (count < 4 || !prefix.contentEquals(byteArrayOf(0x50, 0x4b, 0x03, 0x04))) {
-            return stream.use { PreparedBackup(LedgerBackup.decode(it), null, legacy = true) }
+            return stream.use {
+                require(!migration) { "请选择旧版导出的 ZIP 备份" }
+                PreparedBackup(LedgerBackup.decode(it), null, legacy = true)
+            }
         }
         require(cacheDir.isDirectory || cacheDir.mkdirs()) { "无法创建备份缓存" }
         val directory = File.createTempFile("ledger-archive-", ".tmp", cacheDir)
@@ -210,7 +218,9 @@ object LedgerArchive {
                 }
                 historyAssets[uid] = references
             }
+            val preview = if (migration) LegacyMigration.prepare(ledger) else null
             val backup = LedgerBackup.decodeMetadata(ledger)
+            if (migration) LegacyMigration.validateReferences(backup)
             for (record in backup.records) backup.histories[record.uid]?.let { LedgerBackup.validateHistory(record, it) }
             val uids = backup.records.map { it.uid }.toSet()
             val iconAssets = linkedMapOf<String, String>()
@@ -229,7 +239,7 @@ object LedgerArchive {
                 require(originalReferences.add(hash) && originals.getValue(hash).length()==a.getLong("size")) { "原件大小无效或重复" }
             }
             require(originalReferences==originals.keys) { "备份包含未关联的报销原件" }
-            return PreparedBackup(backup, directory, files, historyAssets, iconAssets, originals)
+            return PreparedBackup(backup, directory, files, historyAssets, iconAssets, originals, migration = preview)
         } catch (error: Throwable) {
             directory.listFiles()?.forEach { it.delete() }
             directory.delete()
@@ -237,13 +247,31 @@ object LedgerArchive {
         }
     }
 
+    /** 账本已提交，仅采集状态需要人工核对。云端恢复也会展示此消息。 */
+    class PauseFailed(val restoredCount: Int, cause: Exception? = null) : IllegalStateException(
+        "已恢复 $restoredCount 笔账单，采集暂停未能确认。请检查采集开关和待识别任务，请勿重复导入。", cause)
+
+    /** 和识别入账采用相同的锁顺序，提交成功后才暂停，避免旧任务在两步之间入账。 */
+    fun restoreAndPause(store: LedgerStore, prepared: PreparedBackup, channels: ChannelSettings): Int =
+        synchronized(channels) {
+            val count = restore(store, prepared)
+            val paused = try {
+                channels.pauseAfterRestore()
+            } catch (error: Exception) {
+                throw PauseFailed(count, error)
+            }
+            if (!paused) throw PauseFailed(count)
+            count
+        }
+
     /** Repeated imports are idempotent. Existing edits, evidence and capture permissions survive. */
     fun restore(store: LedgerStore, prepared: PreparedBackup): Int = synchronized(store) {
         prepared.ensureOpen()
         if (prepared.legacy) return@synchronized LedgerBackup.restore(store, prepared.backup)
-        LedgerBackup.restore(store, prepared.backup, prepared.originalFiles) { record ->
+        val migrationOwners = prepared.migration?.let { mutableListOf<String>() }
+        LedgerBackup.restoreBatch(store, prepared.backup, prepared.originalFiles, migrationOwners) { record ->
             prepared.backup.histories[record.uid]?.let { entries ->
-                store.restoreHistory(record.id, entries) { restored ->
+                store.restoreHistory(record.id, entries, migrationOwners) { restored ->
                     prepared.historyAssets[record.uid]?.get(restored.entry.sequence)?.let { hash ->
                         attachmentBytes(prepared, hash)
                     }

@@ -17,7 +17,6 @@ import net.ankio.ledger.core.Source
 import net.ankio.ledger.data.IngestResult
 import net.ankio.ledger.ui.MainActivity
 import org.junit.Assert.*
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.UUID
@@ -28,7 +27,7 @@ class QuietRecognitionFeedbackTest {
     @Test fun unsupportedProgressStaysQuietAndSuccessOpensOneResultCard() {
         val inst=InstrumentationRegistry.getInstrumentation()
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
-        assumeTrue(app.packageName=="net.ankio.ledger.qa")
+        requireDeviceQaTarget(app)
         assertFalse("Run with QA notification permission disabled",app.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
         val phase=InstrumentationRegistry.getArguments().getString("feedbackPhase","after")!!
         val automation=inst.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)

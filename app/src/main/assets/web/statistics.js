@@ -41,12 +41,18 @@ const StatisticsPeriod = (() => {
   if(kind==='year')return date(year+offset,1,1);
   return date(year,month+offset,1);
  }
- function range(){
-  const now=today(), saved=selections[type];
-  if(type==='custom')return {from:saved[0],through:saved[1],monthly:parse(saved[1])-parse(saved[0])>=31*86400000};
-  const anchor=parse(saved||now), start=boundary(type,anchor), next=boundary(type,anchor,1);
+ function budgetMonth({from}){
+  return {from,through:key(addDays(boundary('month',parse(from),1),-1)),monthly:true};
+ }
+ function naturalRange(value){
+  const now=today(),anchor=parse(value||now), start=boundary(type,anchor), next=boundary(type,anchor,1);
   const end=key(addDays(next,-1));
   return {from:key(start),through:end<now?end:now,monthly:type==='year'};
+ }
+ function range(){
+  const saved=selections[type];
+  if(type==='custom')return {from:saved[0],through:saved[1],monthly:parse(saved[1])-parse(saved[0])>=31*86400000};
+  return naturalRange(saved);
  }
  function comparison(current){
   const start=parse(current.from), end=parse(current.through);
@@ -78,16 +84,53 @@ const StatisticsPeriod = (() => {
   const day=key(boundary(type,parse(selections[type]||today()),offset));
   if(day<=today()&&day>=earliest)choose(day);
  }
+ function calendarFields(value,max){
+  const options=(first,last,selected,unit)=>{
+   const items=[];
+   for(let n=first;n<=last;n++){
+    const key=String(n).padStart(2,'0');
+    items.push(`<option value="${key}" ${key===selected?'selected':''}>${n}${unit}</option>`);
+   }
+   return items.join('');
+  };
+  const years=options(Number(earliest.slice(0,4)),Number(max.slice(0,4)),value.slice(0,4),'年');
+  const months=options(1,12,value.slice(5,7),'月');
+  return `<label>年份<select id="stats-pick-year">${years}</select></label>
+   ${type==='month'?`<label>月份<select id="stats-pick-month">${months}</select></label>`:''}
+   <input id="stats-pick-date" type="hidden" value="${value}">`;
+ }
+ function bindCalendar(max){
+  const year=$('stats-pick-year'),month=$('stats-pick-month'),anchor=$('stats-pick-date');
+  function preview(){
+   if(year){
+    if(month){
+     const last=year.value===max.slice(0,4)?max.slice(5,7):'12';
+     for(const option of month.options)option.disabled=option.value>last;
+     if(month.value>last)month.value=last;
+    }
+    anchor.value=`${year.value}-${month?.value||'01'}-01`;
+   }
+   $('stats-pick-preview').textContent=validDate(anchor.value)?label(naturalRange(anchor.value)):'';
+  }
+  anchor.oninput=preview;
+  if(year)year.onchange=preview;
+  if(month)month.onchange=preview;
+  preview();
+ }
  function pick(){
   const {from,through}=range(), max=today();
   const value=selections[type]||max;
   const input=(id,label,value)=>`<label>${label}<input class="month-input" id="${id}" type="date" value="${value}" min="${earliest}" max="${max}" required></label>`;
-  const fields=type==='custom'?input('stats-pick-from','开始日期',from)+input('stats-pick-through','结束日期',through):input('stats-pick-date','定位日期',value);
-  showSheet('选择统计日期',`<div class="stats-pick-fields">${fields}</div><p id="stats-pick-error" role="status"></p><div class="sheet-actions"><button type="button" id="stats-pick-cancel">取消</button><button type="button" class="primary" id="stats-pick-apply">确定</button></div>`);
+  const titles={week:'选择周内任意一天',month:'选择月份',year:'选择年份',custom:'选择起止日期'};
+  let fields;
+  if(type==='custom')fields=input('stats-pick-from','开始日期',from)+input('stats-pick-through','结束日期',through);
+  else fields=(type==='week'?input('stats-pick-date','定位日期',value):calendarFields(value,max))+'<output id="stats-pick-preview"></output>';
+  showSheet(titles[type],`<div class="stats-pick-fields">${fields}</div><p id="stats-pick-error" role="status"></p><div class="sheet-actions"><button type="button" id="stats-pick-cancel">取消</button><button type="button" class="primary" id="stats-pick-apply">确定</button></div>`);
+  if(type!=='custom')bindCalendar(max);
   $('stats-pick-cancel').onclick=()=>closeSheet();
   $('stats-pick-apply').onclick=()=>{
    const inputs=Array.from($('sheet-content').querySelectorAll('input'));
-   if(inputs.some(field=>!field.checkValidity())||(inputs.length===2&&inputs[0].value>inputs[1].value)){
+   if(inputs.some(field=>!validDate(field.value))||(inputs.length===2&&inputs[0].value>inputs[1].value)){
     $('stats-pick-error').textContent='请选择有效范围，结束日期不能早于开始日期或晚于今天';return;
    }
    if(type==='custom'){selections.custom=inputs.map(field=>field.value);save();drawStats()}
@@ -95,11 +138,12 @@ const StatisticsPeriod = (() => {
    closeSheet();
   };
  }
- // short=true 只给工具栏那一行用：月/年省掉首尾日期，周与自定义压成 MM-DD–MM-DD；弹层仍用完整区间。
+ // 工具栏同年可用短日期，跨年要保留两端年份。
  function label({from,through},short){
   if(!short)return from===through?from:`${from} 至 ${through}`;
   if(type==='year')return `${from.slice(0,4)}年`;
   if(type==='month')return `${from.slice(0,4)}年${Number(from.slice(5,7))}月`;
+  if(from.slice(0,4)!==through.slice(0,4))return `${from}–${through}`;
   return from===through?from.slice(5):`${from.slice(5)}–${through.slice(5)}`;
  }
  function render(window){
@@ -162,7 +206,7 @@ const StatisticsPeriod = (() => {
   if(typeof page!=='undefined'&&page==='stats')drawStats();
   return true;
  }
- return {range,render,label,buckets,bind,comparison,renderTrend,setCustom};
+ return {get type(){return type},range,budgetMonth,render,label,buckets,bind,comparison,renderTrend,setCustom};
 })();
 
 function statsRecords(range){
@@ -183,12 +227,13 @@ function readStatistics(range){
  const totals={income:0,expense:0,incomeCount:0,expenseCount:0}, categories=new Map(), subcategories=new Map(), buckets=new Map();
 
  const rows=statsRecords(range), top=[];
+ const directories={expense:categoryGroups('expense',true),income:categoryGroups('income',true)};
  for(const row of rows){
   const type=row.direction==='INCOME'?'income':'expense', amount=statisticalAmount(row);
   totals[type]+=amount;totals[type+'Count']++;
   const bucket=localTime(row.occurredAt).slice(0,range.monthly?7:10);
   // 排行按一级聚合；完整分类另存一份，点开一级时用来展开二级。
-  const parent=String(row.category||'').split('/')[0];
+  const parent=categoryGroupingPath(directories[type],row.category);
   for(const [groups,value] of [[categories,parent],[buckets,bucket]]){
 
    const id=JSON.stringify([row.direction,value]);
@@ -211,6 +256,50 @@ function readStatistics(range){
 
 }
 function statisticsMoney(cents){return `${cents<0?'−':''}¥ ${money(Math.abs(cents||0))}`}
+const statisticsReimbursements={'':'全部',required:'需要报销',notRequired:'无需报销'};
+function statisticsRevision(){
+ try{
+  if(!native)return 'preview';
+  return String(native.statisticsRevision?native.statisticsRevision():dataRevision);
+ }catch(_){return ''}
+}
+function statisticsScopeMatches(scope){
+ const range=StatisticsPeriod.range();
+ return scope.period===StatisticsPeriod.type&&scope.metric===statsType&&scope.reimbursement===statsReimbursement&&
+  scope.range.from===range.from&&scope.range.through===range.through;
+}
+function statisticsSlice(range,totals,metric){
+ const count=metric==='balance'?totals.incomeCount+totals.expenseCount:totals[metric+'Count'];
+ return {from:range.from,through:range.through,amountCents:statisticsMetric(totals,metric),count};
+}
+function bindStatisticsAnalysis(range,totals,comparison,revision){
+ const button=$('stats-analyze');
+ const stable=revision&&revision===statisticsRevision();
+ button.disabled=!stable||!comparison;
+ button.onclick=null;
+ AssistantScreen.refreshStatistics(!stable||!comparison);
+ if(!stable){
+  $('stats-compare-range').hidden=true;
+  $('stats-change').innerHTML='账本版本已变化或暂不可用 <button type="button" id="stats-retry">重试</button>';
+  $('stats-retry').onclick=drawStats;
+ }
+ if(button.disabled)return;
+ const scope={period:StatisticsPeriod.type,metric:statsType,reimbursement:statsReimbursement,revision,range};
+ // 只在用户主动分析时提取聚合值，排除摘要中的商户、备注和单笔排行。
+ button.onclick=()=>{
+  if(!statisticsScopeMatches(scope)||revision!==statisticsRevision()){
+   drawStats();
+   AssistantScreen.refreshStatistics(true,true);
+   return;
+  }
+  const {current,currentTotals,previous,prior,change}=comparison;
+  AssistantScreen.showStatistics({
+   ...scope,definition:'按本地日期含首尾，仅计已入账账单。支出按净额，收入仅计正数，结余为收入减支出。',
+   range:statisticsSlice(range,totals,scope.metric),
+   comparison:{current:statisticsSlice(current,currentTotals,scope.metric),previous:statisticsSlice(previous,prior,scope.metric),change}
+  });
+ };
+}
 function drawPeriodStats(){
  const range=StatisticsPeriod.range();
  StatisticsPeriod.render(range);
@@ -219,16 +308,14 @@ function drawPeriodStats(){
   button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));
  });
  document.querySelectorAll('#stats-reimbursement button').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.reimbursement===statsReimbursement)));
- // 前缀与状态词拆成两个元素：窄屏可以只留状态词，选中后也不必重复「报销：需要报销」。
- // 状态词用短写（需报销/不需报销），把宽度让给同一行的日期区间；下拉选项仍是完整文案。
- const reimbursementNamed=statsReimbursement==='required'||statsReimbursement==='notRequired';
- $('stats-reimbursement-prefix').hidden=reimbursementNamed;
- $('stats-reimbursement-value').textContent=statsReimbursement==='required'?'需报销':statsReimbursement==='notRequired'?'不需报销':'全部';
+ $('stats-reimbursement-prefix').hidden=!!statsReimbursement;
+ $('stats-reimbursement-value').textContent=statisticsReimbursements[statsReimbursement];
  const balance=statsType==='balance';
  const direction=balance?'':statsType==='income'?'INCOME':'EXPENSE';
  const name=statisticsMetricNames[statsType];
  $('analysis-label').textContent=balance?'本期结余':`${name}总计`;
  $('stats-label').textContent=`总${name}`;
+ const revision=statisticsRevision();
  let summary;
  try {summary=readStatistics(range)} catch (_) {summary=null}
  const totals=summary?.totals;
@@ -240,7 +327,8 @@ function drawPeriodStats(){
  $('stats-count').textContent=totals&&!balance?`共 ${totals[statsType+'Count']} 笔`:'';
  document.querySelector('#stats .stats-chart').hidden=balance||!summary;
  $('stats-ranking-heading').hidden=$('ranking').hidden=balance||!summary;
- drawStatisticsComparison(summary,range);
+ const comparison=drawStatisticsComparison(summary,range);
+ bindStatisticsAnalysis(range,totals,comparison,revision);
  if(!balance&&summary)drawStatisticsCategories(summary,range,direction);
  // 结余视图下单笔排行混合收支没有意义，汇总表仍按收支两列展示。
  $('stats-top-heading').hidden=$('stats-top').hidden=balance||!summary;
@@ -248,6 +336,13 @@ function drawPeriodStats(){
  if(!balance&&summary)drawStatisticsTop(summary,range,direction);
  if(summary)drawStatisticsSummary(summary,range);
  StatisticsPeriod.renderTrend(summary,range);
+}
+// 用分的整数比值取整，避免 29 / 200 * 100 在半入边界落到 14.5 以下。
+function statisticsChangePercent(delta,base){
+ if(!Number.isSafeInteger(delta)||!Number.isSafeInteger(base)||base<=0)return NaN;
+ const denominator=BigInt(base);
+ const rounded=(BigInt(Math.abs(delta))*100n+denominator/2n)/denominator;
+ return Math.sign(delta)*Number(rounded);
 }
 function drawStatisticsComparison(summary,range){
  const change=$('stats-change'), dates=$('stats-compare-range');
@@ -258,13 +353,14 @@ function drawStatisticsComparison(summary,range){
   // 对比只用合计，按月汇总可避免长范围生成不需要的逐日数据。
   const prior=readStatistics({...previous,monthly:true}).totals;
   const currentTotals=current.through===range.through?summary.totals:readStatistics({...current,monthly:true}).totals;
-  const before=statisticsMetric(prior,statsType), after=statisticsMetric(currentTotals,statsType);
-  const count=statsType==='balance'?prior.incomeCount+prior.expenseCount:prior[statsType+'Count'];
+  const {amountCents:before,count}=statisticsSlice(previous,prior,statsType), after=statisticsMetric(currentTotals,statsType);
   const delta=after-before;
-  const difference=delta===0?'金额持平':`较${label}${delta>0?'增加':'减少'} ${before>0&&statsType!=='balance'?`${Math.abs(delta/before*100).toFixed(0)}%`:statisticsMoney(Math.abs(delta))}`;
+  const percent=statsType==='balance'?null:statisticsChangePercent(delta,before);
+  const difference=delta===0?'金额持平':`较${label}${delta>0?'增加':'减少'} ${Number.isSafeInteger(percent)?`${Math.abs(percent)}%`:statisticsMoney(Math.abs(delta))}`;
   change.textContent=count?difference:'上期暂无账单';
   dates.textContent=`${StatisticsPeriod.label(current)} 对比 ${StatisticsPeriod.label(previous)}`;
   dates.hidden=false;
+  return {current,currentTotals,previous,prior,change:change.textContent};
  }catch(_){
   change.innerHTML='统计读取失败 <button type="button" id="stats-retry">重试</button>';
   $('stats-retry').onclick=drawStats;
@@ -306,7 +402,12 @@ function openCategoryBreakdown(summary,row,range,direction){
   `<button class="sheet-row breakdown-all" data-breakdown-all><span>看「${escapeText(name)}」全部账单</span><span>${statisticsMoney(row.amount)}</span></button>`);
  document.querySelectorAll('[data-breakdown]').forEach(button=>{
   const item=subs.find(value=>value.name===button.dataset.breakdown);
-  button.onclick=()=>{closeSheet();showStatisticsDetails(categoryLabel(item.name,direction),range,direction,item.name,item.count,item.amount)};
+  button.onclick=()=>{
+   const directOnly=item.name===item.parent;
+   const title=directOnly?`${name} · 未细分`:categoryLabel(item.name,direction);
+   closeSheet();
+   showStatisticsDetails(title,range,direction,item.name,item.count,item.amount,null,null,{directOnly});
+  };
  });
  const all=document.querySelector('[data-breakdown-all]');
  if(all)all.onclick=()=>{closeSheet();showStatisticsDetails(name,range,direction,row.name,row.count,row.amount)};
@@ -417,8 +518,8 @@ function renderStatisticsTrend(summary,range,metric){
   };
  });
 }
-function showStatisticsDetails(title,range,direction,category,count,amount,loadPage){
- const reimbursement=statsReimbursement;
+function showStatisticsDetails(title,range,direction,category,count,amount,loadPage,analysis,{directOnly=false}={}){
+ const reimbursement=analysis?.reimbursement??statsReimbursement;
  const groups=(direction?[direction]:['INCOME','EXPENSE']).map(direction=>({direction,rows:[],cursor:null,more:true,failed:false}));
  function load(group){
   try{
@@ -430,27 +531,45 @@ function showStatisticsDetails(title,range,direction,category,count,amount,loadP
     const result=JSON.parse(loadPage ? loadPage(occurredAt,id) :
       native.statisticsRangeRecords(range.from,range.through,group.direction,selected,occurredAt,id,reimbursement));
     if(!result.ok)throw Error();
-    group.rows.push(...result.records);
+    // 桥按一级返回本级和直属二级。过滤仅作用于展示，翻页始终使用原始页尾。
+    let rows=result.records;
+    if(directOnly){
+     if(rows.some(row=>typeof row.category!=='string'))throw Error();
+     if(result.hasMore){
+      const next=result.nextCursor;
+      if(!(next?.occurredAt>0&&next.id>0))throw Error();
+      if(group.cursor&&(next.occurredAt>occurredAt||next.occurredAt===occurredAt&&next.id>=id))throw Error();
+     }
+     rows=rows.filter(row=>row.category===category);
+    }
+    group.rows.push(...rows);
     group.cursor=result.nextCursor;group.more=result.hasMore;
+    group.scanning=directOnly&&group.more&&!rows.length;
     if(loadPage&&Number.isFinite(result.amount)&&Number.isFinite(result.count))currentTotal={amount:result.amount,count:result.count};
    }else{
-    group.rows=statsRecords(range).filter(row=>(category===null||row.category===category||String(row.category).startsWith(category+'/'))&&row.direction===group.direction)
-
+    const directory=categoryGroups(group.direction==='INCOME'?'income':'expense',true);
+    group.rows=statsRecords(range).filter(row=>row.direction===group.direction&&
+     (category===null||row.category===category||(!directOnly&&categoryGroupingPath(directory,row.category)===category)))
      .sort((a,b)=>b.occurredAt-a.occurredAt||b.id-a.id);
     group.more=false;
    }
    group.failed=false;
    if(currentTotal){count=currentTotal.count;amount=currentTotal.amount;}
-  }catch(_){group.failed=true}
+  }catch(_){group.failed=true;group.scanning=false}
  }
  function render(top=0){
+  if(analysis&&(!statisticsScopeMatches(analysis)||statisticsRevision()!==analysis.revision)){
+   AssistantScreen.refreshStatistics(true);
+   return;
+  }
   const sections=groups.map((group,index)=>{
    const rows=group.rows.map(row=>`<button type="button" class="category-detail-row" data-category-record="${row.id}">${ledgerIcon(row)}<span><b>${escapeText(row.merchant||'待补全商户')}</b><small>${localTime(row.occurredAt).replace('T',' ')}</small></span><strong>${signedMoney(statisticalAmount(row),row.direction==='INCOME')}</strong><span class="chevron" aria-hidden="true">›</span></button>`).join('');
    const name=group.direction==='INCOME'?'收入':'支出';
-   const more=group.more?`<button type="button" ${groups.length===1?'id="category-more"':''} data-stats-more="${index}" class="load-more-records">${group.failed?'明细读取失败，重试':'加载更多'}</button>`:'';
-   return `<section class="stats-detail-section">${groups.length>1?`<h3>${name}</h3>`:''}<div class="category-detail-list">${rows||(group.failed?'':'<p class="empty-state">暂无账单</p>')}</div>${more}</section>`;
+   const label=group.scanning?'正在查找未细分账单…':group.failed?'明细读取失败，重试':'加载更多';
+   const more=group.more?`<button type="button" ${groups.length===1?'id="category-more"':''} data-stats-more="${index}" class="load-more-records" ${group.scanning?'disabled':''}>${label}</button>`:'';
+   return `<section class="stats-detail-section">${groups.length>1?`<h3>${name}</h3>`:''}<div class="category-detail-list">${rows||(!group.more?'<p class="empty-state">暂无账单</p>':'')}</div>${more}</section>`;
   }).join('');
-  showSheet(title,`<p class="sheet-copy">${StatisticsPeriod.label(range)} · ${count} 笔 · ${statisticsMoney(amount)}</p>${sections}`);
+  showSheet(title,`<p class="sheet-copy" ${analysis?'data-analysis-details':''}>${StatisticsPeriod.label(range)} · ${count} 笔 · ${statisticsMoney(amount)}</p>${sections}`);
   const content=$('sheet-content');content.scrollTop=top;
   content.querySelectorAll('[data-category-record]').forEach(button=>button.onclick=()=>{
    const anchor=button.getBoundingClientRect(), previousTop=content.scrollTop, id=Number(button.dataset.categoryRecord);
@@ -461,8 +580,17 @@ function showStatisticsDetails(title,range,direction,category,count,amount,loadP
    };
    if(!openRecord(id,false,anchor,reopen))reopen();
   });
-  content.querySelectorAll('[data-stats-more]').forEach(button=>button.onclick=()=>{
-   const scrollTop=content.scrollTop;load(groups[Number(button.dataset.statsMore)]);render(scrollTop);
+  content.querySelectorAll('[data-stats-more]').forEach(button=>{
+   const group=groups[Number(button.dataset.statsMore)];
+   function nextPage(){
+    if(!button.isConnected||sheetClosing)return;
+    load(group);
+    // 连续整页都是子类时逐帧继续，退出或切换弹窗即停止。
+    if(group.scanning&&button.disabled)requestAnimationFrame(nextPage);
+    else render(content.scrollTop);
+   }
+   if(group.scanning)requestAnimationFrame(nextPage);
+   else button.onclick=nextPage;
   });
  }
  groups.forEach(load);

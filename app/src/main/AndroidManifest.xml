@@ -5,8 +5,6 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- 可选的视觉 AI 识别需要联网；默认关闭，只有用户主动配置后才发起请求。 -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- 应用内更新：下载后交给系统安装器，需要这个权限才能拉起安装界面。 -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 识别启用期间用特殊用途前台服务抬高进程优先级，降低无障碍被系统回收后解绑的概率。 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
@@ -15,12 +13,12 @@
         <package android:name="com.eg.android.AlipayGphone" />
         <package android:name="com.taobao.taobao" />
     </queries>
-    <application android:name=".LedgerApp" android:label="花有谱" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
+    <application android:name=".LedgerApp" android:label="拾账" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/AppTheme" android:allowBackup="false" android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules" android:supportsRtl="true"
         android:usesCleartextTraffic="${cleartextTraffic}">
         <!-- singleTask：从分享面板进来时复用栈里已有的实例。
-             若用 singleTop，花有谱在后台时会新建一个实例，旧实例的 collector 会先把识别结果消费掉，
+             若用 singleTop，拾账在后台时会新建一个实例，旧实例的 collector 会先把识别结果消费掉，
              新实例便一直停在「识别中」。 -->
         <activity android:name=".ui.MainActivity" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -28,9 +26,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- 分享面板里的独立入口：用「花有谱识别」区别于主图标，用户一眼看出是直接识别图片 -->
+        <!-- 分享面板里的独立入口：用「拾账识别」区别于主图标，用户一眼看出是直接识别图片 -->
         <activity-alias android:name=".ShareRecognition" android:targetActivity=".ui.MainActivity"
-            android:exported="true" android:label="花有谱识别">
+            android:exported="true" android:label="拾账识别">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
@@ -39,7 +37,7 @@
             </intent-filter>
         </activity-alias>
         <service android:name="com.google.android.accessibility.selecttospeak.SelectToSpeakService" android:exported="true"
-            android:label="花有谱 · 页面识别" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            android:label="拾账 · 页面识别" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/accessibility_service" />
         </service>

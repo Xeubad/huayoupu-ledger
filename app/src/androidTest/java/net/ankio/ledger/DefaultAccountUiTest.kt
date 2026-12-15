@@ -8,7 +8,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import net.ankio.ledger.data.LedgerAccount
 import net.ankio.ledger.ui.MainActivity
 import org.junit.Assert.*
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.CountDownLatch
@@ -19,7 +18,7 @@ import java.util.concurrent.TimeUnit
 class DefaultAccountUiTest {
     @Test fun defaultSelectionPersistsAndSignedBalanceCanBeCorrected() {
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
-        assumeTrue(app.packageName=="net.ankio.ledger.qa")
+        requireDeviceQaTarget(app)
         val previous=app.store.defaultAccount()?.uid
         val previousChannels=app.store.channelDefaultAccounts()
         val a=app.store.saveAccount(LedgerAccount(name="合成日常账户",amountCents=10000))
@@ -62,7 +61,7 @@ class DefaultAccountUiTest {
     }
     @Test fun channelFlagsValidateAtomicallyAndOldCallersPreserveAssignments() {
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
-        assumeTrue(app.packageName=="net.ankio.ledger.qa")
+        requireDeviceQaTarget(app)
         val previous=app.store.channelDefaultAccounts()
         val account=app.store.saveAccount(LedgerAccount(name="合成渠道银行卡",kind="bank_icbc",amountCents=2300))
         try {
