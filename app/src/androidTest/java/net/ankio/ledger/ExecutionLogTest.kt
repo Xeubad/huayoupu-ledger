@@ -16,9 +16,9 @@ import java.util.UUID
 @RunWith(AndroidJUnit4::class)
 class ExecutionLogTest {
     private val app get()=ApplicationProvider.getApplicationContext<LedgerApp>()
-    private fun logTest(body:(ExecutionLog,(Long)->Unit)->Unit) {
+    private fun logTest(clockStep:Long=0,body:(ExecutionLog,(Long)->Unit)->Unit) {
         val name="execution-test-${UUID.randomUUID()}.db";var clock=1_800_000_000_000L
-        val log=ExecutionLog(app,name) { clock }
+        val log=ExecutionLog(app,name) { clock.also { clock+=clockStep } }
         try { body(log) { clock+=it } } finally { log.close();app.deleteDatabase(name) }
     }
     /** 识别失败事件由 CaptureProcessor 在协程里落盘，慢机器上可能晚于 processPrepared 返回；
@@ -60,10 +60,27 @@ class ExecutionLogTest {
                 })
         } finally { app.tasks.delete(id);app.executionLog.clear() }
     }
+    @Test fun diagnosticsRecordEventsWhenClockAdvancesBetweenReads()=logTest(clockStep=1) { log,_ ->
+        log.start()
+        assertTrue("Diagnostics must start when consecutive clock reads differ by 1 ms",log.active())
+        log.event("model","local","failed")
+
+        val snapshot=log.snapshot()
+        assertEquals(ExecutionLog.DURATION,snapshot.getLong("until")-snapshot.getLong("startedAt"))
+        val events=snapshot.getJSONArray("events")
+        assertEquals(2,events.length())
+        val failure=events.getJSONObject(1)
+        assertEquals("model",failure.getString("channel"))
+        assertEquals("local",failure.getString("stage"))
+        assertEquals("failed",failure.getString("outcome"))
+    }
     @Test fun loggingIsOptInExpiresAfter15MinutesAndCanBeCleared()=logTest { log,advance ->
         log.event("system","test","disabled");assertEquals(0,log.snapshot().getJSONArray("events").length())
-        log.start();assertTrue(log.active());log.event("payment_auto","test","received")
-        advance(ExecutionLog.DURATION+1);assertFalse(log.active())
+        log.start()
+        advance(-1);assertFalse(log.active())
+        advance(1);assertTrue(log.active());log.event("payment_auto","test","received")
+        advance(ExecutionLog.DURATION-1);assertTrue(log.active())
+        advance(1);assertFalse(log.active())
         val count=log.snapshot().getJSONArray("events").length();log.event("payment_auto","test","expired")
         assertEquals(count,log.snapshot().getJSONArray("events").length())
         advance(86_400_001);assertEquals(0,log.snapshot().getJSONArray("events").length())
