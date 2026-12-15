@@ -6,6 +6,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LocalOcrBillParserTest {
+    @Test fun alipayMerchantMatrix() {
+        val bills = listOf("合成早餐铺", "收款方：合成早餐铺", null).flatMap { title ->
+            listOf(false, true).map { interference ->
+                val rows = buildList {
+                    title?.let { add(LocalOcrLine(it, 150, 1120, 750, 1160)) }
+                    add(LocalOcrLine("¥10.00", 300, 1200, 600, 1270))
+                    if (interference) add(LocalOcrLine("支付宝扣款", 330, 1285, 570, 1325))
+                    add(LocalOcrLine("付款成功", 330, 1530, 570, 1570))
+                }
+                LocalOcrBillParser.parse(rows, 900, 1800, now, origin = PaymentApps.ALIPAY)!!
+            }
+        }
+        for (bill in bills) {
+            assertEquals(1000L, bill.amountCents)
+            assertEquals(Direction.EXPENSE, bill.direction)
+            assertTrue(bill.reliable)
+        }
+        assertEquals(List(4) { "合成早餐铺" } + List(2) { "支付宝支出" }, bills.map { it.merchant })
+        assertEquals(List(4) { true } + List(2) { false }, bills.map { it.merchantTrusted })
+        assertFalse(bills.first().copy(merchant = "支付宝扣款").merchantTrusted)
+        assertTrue(bills.last().copy(merchant = "合成早餐铺").merchantTrusted)
+    }
+
     @Test fun explicitPendingReceiptIsSkippedButImmediateOutgoingSuccessStillPosts() {
         val lines=listOf(LocalOcrLine("转账成功"),LocalOcrLine("待测试收款人确认收款"),LocalOcrLine("转账金额：¥0.01"),LocalOcrLine("转账时间：2026-11-05 15:06:00"))
         assertNull(LocalOcrBillParser.parse(lines,0,0,now,origin=PaymentApps.WECHAT))
