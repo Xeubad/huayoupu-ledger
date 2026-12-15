@@ -4,6 +4,7 @@ import android.app.UiAutomation
 import android.app.NotificationManager
 import android.app.Notification
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.KeyEvent
@@ -17,6 +18,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import net.ankio.ledger.capture.RecognitionBanner
 import net.ankio.ledger.capture.RecognitionLiveUpdate
+import net.ankio.ledger.capture.ResultPopupConfig
+import net.ankio.ledger.capture.ResultSize
+import net.ankio.ledger.capture.ResultStyle
+import net.ankio.ledger.capture.ResultTemplate
 import net.ankio.ledger.capture.ScreenCaptureService
 import net.ankio.ledger.capture.captureServiceComponent
 import net.ankio.ledger.core.*
@@ -25,7 +30,6 @@ import net.ankio.ledger.data.LedgerAccount
 import net.ankio.ledger.data.AccountType
 import net.ankio.ledger.ui.MainActivity
 import org.junit.Assert.*
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.UUID
@@ -33,10 +37,18 @@ import java.util.UUID
 /** Actual accessibility overlay captures; fixture names and amounts are synthetic. */
 @RunWith(AndroidJUnit4::class)
 class ResultAccountPopupTest {
+    private fun RecognitionBanner.showFixture(recordId: Long, automatic: Boolean = false) {
+        val fixed = ResultPopupConfig.defaults().copy(
+            selected = ResultTemplate.B,
+            b = ResultStyle(ResultSize.STANDARD, 85, 16, 20, 6),
+        )
+        showTimed("已记账 ¥22.50", false, null, recordId, automatic, null, popupConfig = fixed)
+    }
+
     @Test fun touchGesturesResumeExpiryOutsideAndKeepMenuLifetime() {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
-        assumeTrue("Requires disposable QA application",app.packageName=="net.ankio.ledger.qa")
+        requireDeviceQaTarget(app)
         val automation=instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         val resolver=app.contentResolver
         val previousServices=Settings.Secure.getString(resolver,"enabled_accessibility_services")
@@ -57,7 +69,7 @@ class ResultAccountPopupTest {
                 instrumentation.runOnMainSync {banner=ScreenCaptureService::class.java.getDeclaredMethod("getBanner").apply {isAccessible=true}.invoke(ScreenCaptureService.current) as RecognitionBanner}
                 val active=banner!!
                 fun show() {
-                    instrumentation.runOnMainSync {active.removeNow();active.show("已记账 ¥22.50",recordId=record.id)}
+                    instrumentation.runOnMainSync {active.removeNow();active.showFixture(record.id)}
                     waitFor {active.diagnostics().getBoolean("attached") && resultRoot(active).width>0 && panelRoot(active).hasWindowFocus()}
                     automation.waitForIdle(100,1_000)
                     removal=org.json.JSONObject()
@@ -112,14 +124,15 @@ class ResultAccountPopupTest {
                     return row
                 }
                 for(kind in listOf("up-shadow","beyond-window","cancel-shadow","inside")) {
-                    show();val row=gesture(kind);val deadline=SystemClock.elapsedRealtime()+5_600
+                    show();val row=gesture(kind);val deadline=SystemClock.elapsedRealtime()+6_600
                     val terminal=row.getJSONObject("terminal")
                     assertTrue("A closed-menu terminal restores the owner's real timer: $row",terminal.getBoolean("timerScheduled") && terminal.getBoolean("callbackQueued") && terminal.getLong("deadline")!=Long.MAX_VALUE)
                     while(active.diagnostics().getBoolean("attached") && SystemClock.elapsedRealtime()<deadline)SystemClock.sleep(50)
                     row.put("expired",!active.diagnostics().getBoolean("attached")).put("closedAfterTerminalMs",SystemClock.elapsedRealtime()-row.getLong("terminalAtElapsedMs")).put("removal",removal);evidence.put(row)
                     app.openFileOutput("popup-gesture-expiry-evidence.json",0).use {it.write(evidence.toString(2).toByteArray())}
                     assertTrue("A completed $kind gesture must resume result expiry: $row",row.getBoolean("expired"))
-                    assertTrue("The old show-time callback must not shorten fresh expiry: $row",row.getLong("closedAfterTerminalMs")>=4_900)
+                    val remaining=terminal.getLong("deadline")-row.getLong("terminalAtElapsedMs")
+                    assertTrue("松手后应保留剩余停留时间: $row",row.getLong("closedAfterTerminalMs")>=remaining-100)
                 }
                 show()
                 val account=button(resultRoot(active),"账户：");val accountAt=IntArray(2);account.getLocationOnScreen(accountAt);val accountTime=SystemClock.uptimeMillis()
@@ -128,9 +141,24 @@ class ResultAccountPopupTest {
                 waitFor {timerState().getLong("deadline")==Long.MAX_VALUE}
                 event(MotionEvent.ACTION_UP,accountTime,accountX,accountY)
                 waitFor {active.diagnostics().getBoolean("accountPanelOpen") && visualReady(panelRoot(active))}
-                val menu=gesture("up-shadow");SystemClock.sleep(5_200)
+                val menu=gesture("up-shadow");SystemClock.sleep(6_200)
                 menu.put("gesture","menu-up-shadow").put("retained",active.diagnostics().getBoolean("attached") && active.diagnostics().getBoolean("accountPanelOpen"))
                 evidence.put(menu)
+                // 面板暂停期间旋转也必须释放卡片、面板和过期任务。
+                instrumentation.runOnMainSync {
+                    val root = panelRoot(active)
+                    val changed = Configuration(root.resources.configuration)
+                    changed.orientation = if (changed.orientation == Configuration.ORIENTATION_PORTRAIT)
+                        Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+                    root.dispatchConfigurationChanged(changed)
+                }
+                instrumentation.waitForIdleSync()
+                val cleared = timerState()
+                assertFalse(cleared.getBoolean("attached"))
+                assertFalse(cleared.getBoolean("menuOpen"))
+                assertFalse(cleared.getBoolean("timerScheduled"))
+                assertEquals(0L, cleared.getLong("deadline"))
+                assertNull(RecognitionBanner::class.java.getDeclaredField("cardView").apply { isAccessible = true }.get(active))
                 // Removal/replacement may cancel an in-flight stream; its old terminal must not revive a card.
                 for(replace in listOf(false,true)) {
                     show();val card=resultRoot(active);val at=IntArray(2);card.getLocationOnScreen(at);val time=SystemClock.uptimeMillis()
@@ -158,7 +186,7 @@ class ResultAccountPopupTest {
     @Test fun failedReimbursementRollsBackAndSameSwitchCanRetry() {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
-        assumeTrue("Requires disposable QA application",app.packageName=="net.ankio.ledger.qa")
+        requireDeviceQaTarget(app)
         val automation=instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         val resolver=app.contentResolver
         val previousServices=Settings.Secure.getString(resolver,"enabled_accessibility_services")
@@ -180,7 +208,7 @@ class ResultAccountPopupTest {
                 val web=WebUiProbe(scenario);web.ready();web.run("go('settings')")
                 instrumentation.runOnMainSync {
                     banner=ScreenCaptureService::class.java.getDeclaredMethod("getBanner").apply {isAccessible=true}.invoke(ScreenCaptureService.current) as RecognitionBanner
-                    banner!!.show("已记账 ¥22.50",recordId=record.id)
+                    banner!!.showFixture(record.id)
                 }
                 waitFor {banner!!.diagnostics().getBoolean("attached")}
                 val root=resultRoot(banner!!)
@@ -221,7 +249,7 @@ class ResultAccountPopupTest {
     @Test fun longAccountNamesAndManySignedBalancesStayScrollable() {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
-        assumeTrue("Requires disposable QA application",app.packageName=="net.ankio.ledger.qa")
+        requireDeviceQaTarget(app)
         val automation=instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         val resolver=app.contentResolver
         val previousServices=Settings.Secure.getString(resolver,"enabled_accessibility_services")
@@ -246,7 +274,7 @@ class ResultAccountPopupTest {
                 val web=WebUiProbe(scenario);web.ready();web.run("go('settings')")
                 instrumentation.runOnMainSync {
                     banner=ScreenCaptureService::class.java.getDeclaredMethod("getBanner").apply {isAccessible=true}.invoke(ScreenCaptureService.current) as RecognitionBanner
-                    banner!!.show("已记账 ¥ 22.50",recordId=record.id)
+                    banner!!.showFixture(record.id)
                 }
                 waitFor {banner!!.diagnostics().getBoolean("attached")}
                 SystemClock.sleep(300);capture(app,automation,"popup-long-account-result.png")
@@ -305,7 +333,7 @@ class ResultAccountPopupTest {
         }
     }
     private fun findScroll(root:View):android.widget.ScrollView {
-        if(root is android.widget.ScrollView)return root
+        if(root is android.widget.ScrollView && root.tag=="account-menu-scroll")return root
         if(root is ViewGroup)for(index in 0 until root.childCount)runCatching {findScroll(root.getChildAt(index))}.getOrNull()?.let {return it}
         error("Account list scroll view missing")
     }
@@ -354,6 +382,7 @@ class ResultAccountPopupTest {
     @Test fun automaticResultCategoryCanBeChangedDirectly() {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
+        requireDeviceQaTarget(app)
         val automation=instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         val resolver=app.contentResolver
         val previousServices=Settings.Secure.getString(resolver,"enabled_accessibility_services")
@@ -361,7 +390,7 @@ class ResultAccountPopupTest {
         val now=System.currentTimeMillis()
         val record=(app.store.ingest(Capture(Source.OCR,"com.tencent.mm","合成分类测试",now),
             ParsedBill(2250,Direction.EXPENSE,"合成测试商户","餐饮",now,"SYNTHETIC-${UUID.randomUUID()}",true,"")) as IngestResult.Saved).record
-        val path="交通/打车租车"
+        val path="交通/打车"
         val originalIcon=app.store.categoryIcons().firstOrNull { it.direction==Direction.EXPENSE && it.path==path }?.icon
         var banner:RecognitionBanner?=null
         automation.adoptShellPermissionIdentity("android.permission.WRITE_SECURE_SETTINGS")
@@ -374,7 +403,7 @@ class ResultAccountPopupTest {
             instrumentation.runOnMainSync {
                 banner=ScreenCaptureService::class.java.getDeclaredMethod("getBanner").apply { isAccessible=true }
                     .invoke(ScreenCaptureService.current!!) as RecognitionBanner
-                banner!!.show("已记账 ¥22.50",recordId=record.id,automatic=true)
+                banner!!.showFixture(record.id,automatic=true)
             }
             waitFor { banner!!.diagnostics().getBoolean("attached") }
             instrumentation.runOnMainSync {
@@ -398,11 +427,16 @@ class ResultAccountPopupTest {
                 assertFalse("Category icons must differ", foodGlyph.sameAs(transportGlyph))
             }
             val scroll=panel.findViewWithTag<android.widget.ScrollView>("category-menu-scroll")
-            assertTrue("全部支出分类须能继续往下滑",scroll.canScrollVertically(1))
-            val initialScroll=scroll.scrollY
-            // 使用真实触摸滑动和点击，不能靠点击屏外 View 来假定用户能换到其他组。
-            val chosen=swipeToCategory(automation,panel,"交通/打车租车")
-            assertTrue("从餐饮滑动后须实际移动列表",scroll.scrollY>initialScroll)
+            if (scroll.canScrollVertically(1)) {
+                swipeToCategory(automation, panel, "其他支出")
+                assertTrue("须能滚动至末项", scroll.scrollY > 0)
+            }
+            fun chooseTransport(): View {
+                tapVisible(automation, swipeToCategory(automation, panel, "交通"))
+                waitFor { panel.findViewWithTag<View>("category-option:$path")?.let(::visualReady) == true }
+                return swipeToCategory(automation, panel, path)
+            }
+            val chosen = chooseTransport()
             val chosenIcon=chosen.findViewWithTag<android.widget.ImageView>("category-icon").drawable as android.graphics.drawable.BitmapDrawable
             assertTrue("二级选项使用自定义图标",expected.sameAs(chosenIcon.bitmap))
             tapVisible(automation,chosen)
@@ -413,12 +447,17 @@ class ResultAccountPopupTest {
             }
             SystemClock.sleep(300)
             capture(app,automation,"category-result-scrolled-selected.png")
-            SystemClock.sleep(5_200)
+            SystemClock.sleep(6_200)
             assertTrue("Category confirmation panel must not expire",banner!!.diagnostics().getBoolean("categoryPanelOpen"))
             val keyAt=SystemClock.uptimeMillis()
             automation.injectInputEvent(KeyEvent(keyAt,keyAt,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK,0),true)
             automation.injectInputEvent(KeyEvent(keyAt,SystemClock.uptimeMillis(),KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK,0),true)
-            assertTrue("Back must not dismiss category confirmation: ${banner!!.diagnostics()}",banner!!.diagnostics().getBoolean("categoryPanelOpen"))
+            waitFor { !banner!!.diagnostics().getBoolean("categoryPanelOpen") }
+            assertEquals(record, app.store.get(record.id))
+            waitFor { visualReady(resultRoot(banner!!).findViewWithTag("result-category")) }
+            tapVisible(automation, resultRoot(banner!!).findViewWithTag("result-category"))
+            waitFor { panel.findViewWithTag<View>("category-option:交通")?.let(::visualReady) == true }
+            tapVisible(automation, chooseTransport())
             tapVisible(automation,panel.findViewWithTag<View>("category-confirm"))
             waitFor { !banner!!.diagnostics().getBoolean("categoryPanelOpen") }
             instrumentation.runOnMainSync {
@@ -428,13 +467,15 @@ class ResultAccountPopupTest {
                 val icon=category.compoundDrawablesRelative.first() as android.graphics.drawable.BitmapDrawable
                 assertTrue("保存后结果卡回显自定义图标",expected.sameAs(icon.bitmap))
             }
-            assertEquals(record.copy(bill=record.bill.copy(category="交通/打车租车")),app.store.get(record.id))
+            val saved = requireNotNull(app.store.get(record.id))
+            assertEquals(record.copy(bill=record.bill.copy(category=path)), saved)
+            assertEquals(record.revision + 1, saved.revision)
             SystemClock.sleep(350)
             capture(app,automation,"category-result-changed.png")
             tapVisible(automation,resultRoot(banner!!).findViewWithTag<View>("result-category"))
             waitFor {banner!!.diagnostics().getBoolean("categoryPanelOpen") && visualReady(panelRoot(banner!!).findViewWithTag<View>("category-confirm"))}
             SystemClock.sleep(400)
-            val reopened=panelRoot(banner!!).findViewWithTag<View>("category-option:交通/打车租车")
+            val reopened=panelRoot(banner!!).findViewWithTag<View>("category-option:交通/打车")
             assertTrue("重新打开须定位并标记刚保存的二级",reopened.isSelected && fullyVisible(reopened))
         } finally {
             instrumentation.runOnMainSync { banner?.removeNow() }
@@ -449,7 +490,7 @@ class ResultAccountPopupTest {
     @Test fun accountChoicePausesExpiryAndClosedOrReplacedActionsStayClosed() {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
-        assumeTrue("Requires disposable QA application",app.packageName=="net.ankio.ledger.qa")
+        requireDeviceQaTarget(app)
         val automation=instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         val resolver=app.contentResolver
         val previousServices=Settings.Secure.getString(resolver,"enabled_accessibility_services")
@@ -472,7 +513,7 @@ class ResultAccountPopupTest {
                 val service=ScreenCaptureService.current!!
                 instrumentation.runOnMainSync {
                     banner=ScreenCaptureService::class.java.getDeclaredMethod("getBanner").apply {isAccessible=true}.invoke(service) as RecognitionBanner
-                    banner!!.show("已记账 ¥ 22.50",recordId=record.id)
+                    banner!!.showFixture(record.id)
                 }
                 waitFor {banner!!.diagnostics().getBoolean("attached")}
                 assertEquals(first.uid,app.store.get(record.id)!!.accountUid)
@@ -486,8 +527,8 @@ class ResultAccountPopupTest {
                 SystemClock.sleep(250);capture(app,automation,"popup-menu-reimbursement-on.png")
                 instrumentation.runOnMainSync {button(panelRoot(banner!!),"标记报销").performClick()}
                 assertFalse(app.store.get(record.id)!!.requiresReimbursement)
-                // A choice can take longer than the original five-second result lifetime.
-                SystemClock.sleep(5_200)
+                // 选择账户时允许超过默认六秒停留时间。
+                SystemClock.sleep(6_200)
                 assertTrue(banner!!.diagnostics().getBoolean("accountPanelOpen"))
                 val root=panelRoot(banner!!)
                 val focus="hasWindowFocus=${root.hasWindowFocus()}, hasFocus=${root.hasFocus()}, focused=${root.findFocus()?.javaClass?.name}, flags=${(root.layoutParams as android.view.WindowManager.LayoutParams).flags}"
@@ -500,7 +541,7 @@ class ResultAccountPopupTest {
                 automation.injectInputEvent(KeyEvent(dismissAt,dismissAt,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK,0),true)
                 automation.injectInputEvent(KeyEvent(dismissAt,SystemClock.uptimeMillis(),KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK,0),true)
                 waitFor { !banner!!.diagnostics().getBoolean("attached") }
-                instrumentation.runOnMainSync {banner!!.show("已记账 ¥22.50",recordId=record.id)}
+                instrumentation.runOnMainSync {banner!!.showFixture(record.id)}
                 waitFor {banner!!.diagnostics().getBoolean("attached")}
                 instrumentation.runOnMainSync {button(resultRoot(banner!!),"账户：").performClick()}
                 waitFor {banner!!.diagnostics().getBoolean("accountPanelOpen")}
@@ -539,7 +580,7 @@ class ResultAccountPopupTest {
                 assertFalse(banner!!.diagnostics().getBoolean("accountPanelOpen"))
                 assertEquals(2_750L,app.store.getAccount(second.id)!!.amountCents)
                 // A new capture invokes this exact synchronous cleanup before acquiring pixels.
-                instrumentation.runOnMainSync {banner!!.removeNow();banner!!.show("已记账 ¥ 22.50",recordId=record.id)}
+                instrumentation.runOnMainSync {banner!!.removeNow();banner!!.showFixture(record.id)}
                 waitFor {banner!!.diagnostics().getBoolean("attached")}
                 instrumentation.runOnMainSync {assertTrue(banner!!.showAccountPanel(record.id,record.uid));banner!!.removeNow()}
                 assertFalse(banner!!.diagnostics().getBoolean("accountPanelOpen"))
@@ -566,7 +607,7 @@ class ResultAccountPopupTest {
             banner.removeNow()
             assertTrue(live.postFeedback("正在识别账单",true))
             RecognitionBanner::class.java.getDeclaredField("nativeDelivery").apply {isAccessible=true}.setBoolean(banner,true)
-            banner.show("已记账 ¥22.50",recordId=recordId)
+            banner.showFixture(recordId)
         }
         waitFor {banner.diagnostics().getBoolean("attached") && manager.activeNotifications.none {it.id in setOf(4700,4701)}}
         assertEquals("capsule",banner.diagnostics().getString("delivery"))
@@ -595,11 +636,11 @@ class ResultAccountPopupTest {
         automation.injectInputEvent(KeyEvent(backAt,SystemClock.uptimeMillis(),KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK,0),true)
         waitFor {!banner.diagnostics().getBoolean("attached")}
         assertEquals(record.accountUid,app.store.get(record.id)!!.accountUid)
-        instrumentation.runOnMainSync {banner.show("已记账 ¥22.50",recordId=record.id)}
+        instrumentation.runOnMainSync {banner.showFixture(record.id)}
         waitFor {banner.diagnostics().getBoolean("attached")}
         instrumentation.runOnMainSync {admitForTest();banner.removeNow()}
         SystemClock.sleep(1_200);assertFalse(banner.diagnostics().getBoolean("attached"))
-        instrumentation.runOnMainSync {banner.show("已记账 ¥22.50",recordId=record.id)}
+        instrumentation.runOnMainSync {banner.showFixture(record.id)}
         waitFor {banner.diagnostics().getBoolean("attached")}
         instrumentation.runOnMainSync {admitForTest();banner.show("正在识别…",loading=true)}
         SystemClock.sleep(1_200)
@@ -620,7 +661,7 @@ class ResultAccountPopupTest {
     @Test fun captureResultPopup() {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
-        assumeTrue("Requires disposable QA application",app.packageName=="net.ankio.ledger.qa")
+        requireDeviceQaTarget(app)
         val automation=instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         val resolver=app.contentResolver
         val previousServices=Settings.Secure.getString(resolver,"enabled_accessibility_services")
@@ -670,7 +711,7 @@ class ResultAccountPopupTest {
                     val service=ScreenCaptureService.current!!
                     val getter=ScreenCaptureService::class.java.getDeclaredMethod("getBanner").apply { isAccessible=true }
                     banner=getter.invoke(service) as RecognitionBanner
-                    banner!!.show("已记账 ¥ 22.50",recordId=record.id)
+                    banner!!.showFixture(record.id)
                 }
                 SystemClock.sleep(700)
                 capture(app,automation,"popup-$tag.png")
@@ -687,7 +728,11 @@ class ResultAccountPopupTest {
                 assertTrue(windowParams.flags and android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL!=0)
                 assertTrue(windowParams.flags and android.view.WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH!=0)
                 dimensions.put("topPx",closedPosition[1]).put("safeTopPx",systemTop).put("windowHeightDp",window.height/density)
-                assertTrue("Result width exceeds phone budget: $dimensions",card.width/density<=344.5f)
+                val metrics=app.getSystemService(android.view.WindowManager::class.java).currentWindowMetrics
+                val insets=metrics.windowInsets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                val safeWidth=metrics.bounds.width()-insets.left-insets.right
+                assertTrue("默认 B 至少占安全区宽度的 85%: $dimensions",card.width>=safeWidth*0.85f-1)
+                assertTrue("结果卡不能超出安全区: $dimensions",closedPosition[0]>=insets.left && closedPosition[0]+card.width<=metrics.bounds.width()-insets.right)
                 assertNull("The compact result has no separate Done action",card.findViewWithTag<View>("result-done"))
                 val targets=org.json.JSONObject()
                 for(control in listOf("result-account","result-reimbursement")) {

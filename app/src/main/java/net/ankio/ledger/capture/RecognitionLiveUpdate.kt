@@ -50,14 +50,15 @@ internal class RecognitionLiveUpdate(private val context:Context) {
         check(channel.importance!=NotificationManager.IMPORTANCE_NONE)
         lastChannel=channel.id;lastImportance=channel.importance
         val duration=if(loading)120_000L else if(compactResult)RESULT_SUMMARY_DURATION else feedbackDuration
-        val title=if(loading)"正在识别账单" else message
-        val subtitle=summary ?: if(loading)"正在读取当前账单，请稍候" else "本次识别已结束"
-        val critical=shortText ?: if(loading)"识别中" else "已结束"
+        val queued=loading && message=="已排队"
+        val title=when { queued -> "账单已排队"; loading -> "正在识别账单"; else -> message }
+        val subtitle=summary ?: when { queued -> "等待上一笔识别完成"; loading -> "正在读取当前账单，请稍候"; else -> "本次识别已结束" }
+        val critical=shortText ?: when { queued -> "已排队"; loading -> "识别中"; else -> "已结束" }
         val intent=Intent(context,MainActivity::class.java).apply {
             flags=Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         val builder=Notification.Builder(context,channel.id)
-            .setSmallIcon(R.drawable.huayoupu_notification_small).setColor(context.getColor(R.color.huayoupu_coral))
+            .setSmallIcon(R.drawable.ic_shizhang_notification).setColor(context.getColor(R.color.shizhang_caramel))
             .setContentTitle(title).setContentText(subtitle)
             .setContentIntent(PendingIntent.getActivity(context,ID,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
             .setOngoing(true).setOnlyAlertOnce(loading || compactResult).setShowWhen(false)
@@ -88,6 +89,7 @@ internal class RecognitionLiveUpdate(private val context:Context) {
         .put("channel",lastChannel).put("channelImportance",lastImportance).put("failure",failure)
         .put("hasPromotableCharacteristics",lastPromotable)
         .put("nativePath",if(focusAllowed)"xiaomi_focus" else if(Build.VERSION.SDK_INT>=36)"android_live_update" else "none")
+    fun cancelProgress() { manager.cancel(PROGRESS_ID) }
     fun cancel() {NOTIFICATION_IDS.forEach(manager::cancel)}
 
     companion object {

@@ -10,6 +10,7 @@ import net.ankio.ledger.capture.XiaomiRecognitionIsland
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -18,6 +19,11 @@ import org.junit.runner.RunWith
 class NativeReimbursementIslandTest {
     private val instrument get()=InstrumentationRegistry.getInstrumentation()
     private val context get()=instrument.targetContext
+
+    @Before fun requireDeviceQa() {
+        requireDeviceQaTarget(context)
+    }
+
     private fun published(manager:NotificationManager,id:Int,title:String):Notification {
         val until=android.os.SystemClock.elapsedRealtime()+5_000
         var notification:Notification?=null
@@ -29,7 +35,6 @@ class NativeReimbursementIslandTest {
         error("Notification $id did not publish expected title: $title")
     }
     @Test fun nativeSuccessPublishesPrivateSummaryWithGenericCompactTextAndNoFinancialActions() {
-        assumeTrue(context.packageName=="net.ankio.ledger.qa")
         val live=RecognitionLiveUpdate(context);val manager=context.getSystemService(NotificationManager::class.java)
         try {
             instrument.runOnMainSync {assertTrue(live.postResult("已记账 ¥128.00","星巴克臻选 · 餐饮美食","已记账"))}
@@ -50,7 +55,7 @@ class NativeReimbursementIslandTest {
         } finally {instrument.runOnMainSync {live.cancel()}}
     }
     @Test fun standardLiveUpdateIsEligibleForColorOs16WithoutPrivateOemApis() {
-        assumeTrue(context.packageName=="net.ankio.ledger.qa" && android.os.Build.VERSION.SDK_INT>=36)
+        assumeTrue(android.os.Build.VERSION.SDK_INT>=36)
         val live=RecognitionLiveUpdate(context)
         val manager=context.getSystemService(NotificationManager::class.java)
         try {
@@ -70,7 +75,6 @@ class NativeReimbursementIslandTest {
         } finally {instrument.runOnMainSync {live.cancel()}}
     }
     @Test fun nativeProgressAndFailureHaveNoFinancialActionsAndCancelWithoutExpansion() {
-        assumeTrue(context.packageName=="net.ankio.ledger.qa")
         val manager=context.getSystemService(NotificationManager::class.java)
         val live=RecognitionLiveUpdate(context)
         try {
@@ -78,7 +82,7 @@ class NativeReimbursementIslandTest {
             var current=published(manager,4700,"正在识别账单")
             assertTrue(current.actions.isNullOrEmpty())
             assertTrue(current.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
-            assertEquals(R.drawable.huayoupu_notification_small,current.smallIcon.resId)
+            assertEquals(R.drawable.ic_shizhang_notification,current.smallIcon.resId)
             assertEquals(120_000L,current.timeoutAfter)
             instrument.runOnMainSync {assertTrue(live.postFeedback("未识别到金额，请重试",false))}
             current=published(manager,4701,"未识别到金额，请重试")
@@ -94,7 +98,6 @@ class NativeReimbursementIslandTest {
         } finally {instrument.runOnMainSync {live.cancel()}}
     }
     @Test fun xiaomiProgressPayloadUsesStaticFullAppPictureWithoutActions() {
-        assumeTrue(context.packageName=="net.ankio.ledger.qa")
         val loading=XiaomiRecognitionIsland.extras(context,true,"正在识别账单","正在读取当前账单，请稍候","识别中",120_000)
         val compact=JSONObject(loading.getString("miui.focus.param")!!).getJSONObject("param_v2")
         assertFalse(compact.getBoolean("islandFirstFloat"));assertFalse(compact.getBoolean("enableFloat"));assertFalse(compact.has("actions"))
@@ -106,7 +109,6 @@ class NativeReimbursementIslandTest {
         assertEquals("识别中",compact.getJSONObject("param_island").getJSONObject("bigIslandArea").getJSONObject("textInfo").getString("title"))
     }
     @Test fun nativeChannelsRetainQuietProgressAndFullBrandArtwork() {
-        assumeTrue(context.packageName=="net.ankio.ledger.qa")
         val progress=RecognitionLiveUpdate.channelFor(context,true)
         val failure=RecognitionLiveUpdate.channelFor(context,false)
         val legacyBefore=context.getSystemService(NotificationManager::class.java).getNotificationChannel(failure.id)
@@ -123,8 +125,8 @@ class NativeReimbursementIslandTest {
         val drawable=context.getDrawable(R.drawable.huayoupu_notification_icon)!!
         val bitmap=android.graphics.Bitmap.createBitmap(128,128,android.graphics.Bitmap.Config.ARGB_8888)
         drawable.setBounds(0,0,128,128);drawable.draw(android.graphics.Canvas(bitmap))
-        assertEquals(context.getColor(R.color.huayoupu_coral),bitmap.getPixel(0,0))
-        assertEquals(context.getColor(R.color.huayoupu_coral),bitmap.getPixel(127,127))
+        assertEquals(context.getColor(R.color.shizhang_coffee),bitmap.getPixel(0,0))
+        assertEquals(context.getColor(R.color.shizhang_coffee),bitmap.getPixel(127,127))
         bitmap.recycle()
     }
 }

@@ -1,7 +1,10 @@
 package net.ankio.ledger.capture
 
+import android.animation.ValueAnimator
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.BitmapFactory
+import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -10,19 +13,28 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewTreeObserver
+import android.view.WindowInsets
 import android.view.WindowManager
-import android.view.animation.PathInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.CompoundButton
 import android.widget.FrameLayout
 import net.ankio.ledger.core.Direction
 import net.ankio.ledger.core.Money
 import net.ankio.ledger.core.RecordState
+import net.ankio.ledger.data.ChoiceIntent
+import net.ankio.ledger.data.ChoiceOrigin
+import net.ankio.ledger.data.findCategory
+import net.ankio.ledger.data.displayLabel
+import net.ankio.ledger.core.isTrustedMerchant
+import net.ankio.ledger.data.paymentProvider
 import net.ankio.ledger.data.AccountType
 import net.ankio.ledger.data.LedgerRecord
 import net.ankio.ledger.ledger
 import org.json.JSONObject
+
+internal fun canChangeResultCategory(automatic:Boolean, direction:Direction?, current:Direction?=direction) =
+    automatic && direction!=null && direction==current
 
 /** Result feedback can open its saved bill; removed before every screenshot. */
 class RecognitionBanner(private val service:Context) {
@@ -37,32 +49,48 @@ class RecognitionBanner(private val service:Context) {
     private var resultDeadline=0L
     private val generation=java.util.concurrent.atomic.AtomicInteger()
     private var nativeDelivery=false
-    private var cardView:LinearLayout?=null
+    private var pendingTiming:RecognitionTiming?=null
+    private var cardView:ResultCardView?=null
+    private var resultConfig=ResultPopupConfig.defaults()
     @Volatile private var lastWindowType=0
     @Volatile private var lastFailure=""
     @Volatile private var delivery="not_shown"
     internal val attached get()=view?.isAttachedToWindow==true
     fun diagnostics()=JSONObject().put("delivery",delivery).put("windowType",lastWindowType).put("lastFailure",lastFailure).put("attached",attached)
-        .put("accountPanelOpen",picker.showing==ResultPicker.Kind.ACCOUNT).put("categoryPanelOpen",picker.showing==ResultPicker.Kind.CATEGORY).put("liveUpdate",live.diagnostics())
+        .put("accountPanelOpen",picker.showing).put("categoryPanelOpen",cardView?.categoryPanelOpen==true).put("liveUpdate",live.diagnostics())
     fun show(message:String,loading:Boolean=false,onRepair:(()->Unit)?=null,recordId:Long?=null,automatic:Boolean=false) {
+        showTimed(message,loading,onRepair,recordId,automatic,null)
+    }
+
+    internal fun showTimed(message:String,loading:Boolean,onRepair:(()->Unit)?,recordId:Long?,automatic:Boolean,timing:RecognitionTiming?,
+        taskId:Long?=null,popupConfig:ResultPopupConfig?=null):(()->Unit)? {
         val token=generation.incrementAndGet()
+        val progress=if(loading && taskId!=null)RecognitionProgress.Owner(taskId,token,generation) else null
         handler.post {
-            if(generation.get()!=token)return@post
+            if(generation.get()!=token) { timing?.stop();return@post }
+            RecognitionProgress.display(progress)
+            pendingTiming?.stop()
+            pendingTiming=timing
             val wasNative=nativeDelivery
-            clearOverlay()
+            // 相同触摸语义的提示直接换文案，结果卡和系统通知仍按各自生命周期交接。
+            val reuseCapsule = !loading && !wasNative && (recordId==null || onRepair!=null) &&
+                view is LinearLayout && attached && view?.isClickable==(onRepair!=null)
+            if(!reuseCapsule)clearOverlay()
             val record=if(!loading && onRepair==null)recordId?.let {service.ledger.store.get(it)}?.takeIf {it.state==RecordState.POSTED} else null
             resultIdentity=record?.let {it.id to it.uid}
             // 系统通知转交到结果卡时仍保留任务来源；同为 OCR 的摇一摇不开放类别编辑。
             automaticResult=record!=null && automatic
-            resultDeadline=SystemClock.elapsedRealtime()+if(record==null)3_600 else 5_000
+            resultDeadline=0L
             val display=compactMessage(message)
             if(record!=null) {
+                resultConfig=popupConfig ?: ResultPopupPreferences(service).load()
                 live.cancel();nativeDelivery=false
                 if(live.showResult("已记账 ¥ ${Money.display(record.bill.amountCents?:0)}","${record.bill.merchant} · ${service.ledger.store.categoryLabel(record.bill.direction, record.bill.category)}","已记账")) scheduleNativeResult(record,token)
                 else showResult(record,token)
                 logDelivery();return@post
             }
             if(onRepair==null && (loading || wasNative) && live.show(display,loading)) {
+                timing?.enter(RecognitionTiming.Stage.NATIVE_ACCEPTED)
                 nativeDelivery=true;delivery="live_update";lastFailure="";lastWindowType=0
                 if(loading) {
                     // ColorOS and other system renderers may promote asynchronously.
@@ -75,15 +103,30 @@ class RecognitionBanner(private val service:Context) {
                 // Native progress is optional. Unsupported devices go straight to the
                 // saved result card; a stale result identity cannot revive a success pill.
                 if(loading || onRepair==null && recordId!=null) {
+                    timing?.stop()
                     delivery="silent";lastFailure="";lastWindowType=0
-                } else showCapsule(display,onRepair)
+                } else showCapsule(display,onRepair,token)
                 logDelivery()
+            }
+        }
+        if(progress==null)return null
+        // 发布和撤回都在主线程执行。后到的撤回只能操作自己实际发布的那一代进度。
+        return {
+            handler.post {
+                if(RecognitionProgress.withdraw(progress)) {
+                    live.cancelProgress()
+                    if(generation.get()==token) {
+                        nativeDelivery=false
+                        delivery="not_shown"
+                    }
+                }
             }
         }
     }
     private fun logDelivery() { service.ledger.executionLog.event("ocr","feedback",delivery,diagnostics()) }
     /** A single guarded automatic handoff; new feedback and screenshot cleanup cancel this runnable. */
     private fun scheduleNativeResult(record:LedgerRecord,token:Int) {
+        pendingTiming?.enter(RecognitionTiming.Stage.NATIVE_ACCEPTED)
         hide?.let(handler::removeCallbacks)
         nativeDelivery=true;delivery="live_update";resultDeadline=SystemClock.elapsedRealtime()+6_000
         hide=object:Runnable {
@@ -101,7 +144,7 @@ class RecognitionBanner(private val service:Context) {
         if(resultIdentity!=(id to uid) || SystemClock.elapsedRealtime()>=resultDeadline)return null
         return service.ledger.store.get(id)?.takeIf {it.uid==uid && it.state==RecordState.POSTED}
     }
-    private fun scheduleResultExpiry(token:Int,duration:Long=5_000) {
+    private fun scheduleResultExpiry(token:Int,duration:Long) {
         hide?.let(handler::removeCallbacks)
         resultDeadline=SystemClock.elapsedRealtime()+duration
         hide=object:Runnable {
@@ -112,16 +155,47 @@ class RecognitionBanner(private val service:Context) {
         hide?.let(handler::removeCallbacks);hide=null;resultDeadline=Long.MAX_VALUE
     }
     private fun dismissResultAction() {
-        if(picker.showing==ResultPicker.Kind.CATEGORY)return
-        if(picker.showing!=null)picker.close() else removeNow()
+        if(cardView?.closeCategories()==true)return
+        if(picker.showing)picker.close() else removeNow()
     }
     private fun showResult(record:LedgerRecord,token:Int) {
         if(generation.get()!=token || view!=null)return
         val colors=ResultColors(service)
-        val width=(service.resources.displayMetrics.widthPixels-colors.dp(32)).coerceAtMost(colors.dp(344))
+        val metrics=windows.currentWindowMetrics
+        val bounds=Rect(metrics.bounds)
+        val insetTypes=WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+        val insets=metrics.windowInsets.getInsetsIgnoringVisibility(insetTypes)
+        val configuration=Configuration(service.resources.configuration)
+        val safeWidth=(bounds.width()-insets.left-insets.right).coerceAtLeast(1)
+        val availableHeight=(bounds.height()-insets.top-insets.bottom).coerceAtLeast(1)
+        val gap=resultVerticalGap(availableHeight,colors.dp(180),colors.dp(32))
+        val safeHeight=availableHeight-gap
+        val offsetY=gap/8
+        val card=resultBar(record,token)
+        card.applyStyle(resultConfig.selected,resultConfig.style(),safeWidth,safeHeight)
+        val width=card.cardWidthPx
+        val side=minOf(colors.dp(16),(safeWidth-width)/2)
         val root=object:FrameLayout(service) {
-            private var touchingCard=false
             private fun active()=generation.get()==token && view===this
+            // 等窗口完成本次派发再清理。浮窗局部的 insets 与屏幕安全区坐标不同。
+            private fun checkWindow(configurationChanged:Boolean=false) {
+                this@RecognitionBanner.handler.post {
+                    if(!active())return@post
+                    val current=windows.currentWindowMetrics
+                    if(configurationChanged || current.bounds!=bounds ||
+                        current.windowInsets.getInsetsIgnoringVisibility(insetTypes)!=insets)removeNow()
+                }
+            }
+            override fun onConfigurationChanged(newConfig:Configuration) {
+                super.onConfigurationChanged(newConfig)
+                checkWindow(newConfig.orientation!=configuration.orientation ||
+                    newConfig.screenWidthDp!=configuration.screenWidthDp || newConfig.screenHeightDp!=configuration.screenHeightDp ||
+                    newConfig.densityDpi!=configuration.densityDpi || newConfig.fontScale!=configuration.fontScale)
+            }
+            override fun onApplyWindowInsets(insets:WindowInsets):WindowInsets {
+                checkWindow()
+                return super.onApplyWindowInsets(insets)
+            }
             override fun onDetachedFromWindow() {
                 super.onDetachedFromWindow()
                 if(active()) {view=null;removeNow()}
@@ -132,20 +206,11 @@ class RecognitionBanner(private val service:Context) {
                     dismissResultAction()
                     return false
                 }
-                val inside=cardView?.let {event.x>=it.left && event.x<=it.right && event.y>=it.top && event.y<=it.bottom}==true
-                if(event.actionMasked==MotionEvent.ACTION_DOWN) {
-                    touchingCard=inside
-                    if(inside && generation.get()==token && view===this) {
-                        if(SystemClock.elapsedRealtime()>=resultDeadline) { removeNow();return false }
-                        pauseResultExpiry()
-                    }
+                if(event.actionMasked==MotionEvent.ACTION_DOWN && SystemClock.elapsedRealtime()>=resultDeadline) {
+                    removeNow()
+                    return false
                 }
-                val handled=super.dispatchTouchEvent(event)
-                if(event.actionMasked==MotionEvent.ACTION_UP || event.actionMasked==MotionEvent.ACTION_CANCEL) {
-                    val resume=touchingCard;touchingCard=false
-                    if(resume && generation.get()==token && view===this && picker.showing==null)scheduleResultExpiry(token)
-                }
-                return handled
+                return super.dispatchTouchEvent(event)
             }
             override fun dispatchKeyEvent(event:KeyEvent):Boolean {
                 if(!active())return false
@@ -156,236 +221,259 @@ class RecognitionBanner(private val service:Context) {
                 return super.dispatchKeyEvent(event)
             }
         }.apply {
-            isFocusableInTouchMode=true;setPadding(colors.dp(16),colors.dp(12),colors.dp(16),colors.dp(16));clipChildren=false;clipToPadding=false
+            isFocusableInTouchMode=true
+            setPadding(side,gap/2-offsetY,side,gap-gap/2)
+            clipChildren=false;clipToPadding=false
             setOnClickListener { dismissResultAction() }
         }
-        val card=resultBar(record,token)
-        card.setOnClickListener { }
         root.addView(card,FrameLayout.LayoutParams(width,-2).apply { gravity=Gravity.TOP or Gravity.CENTER_HORIZONTAL })
-        val params=WindowManager.LayoutParams(width+colors.dp(32),-2,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        val params=WindowManager.LayoutParams(width+2*side,-2,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
             android.graphics.PixelFormat.TRANSLUCENT).apply {
             // Accessibility windows have different default inset fitting across Android versions.
             // Use screen coordinates and the current system inset once, rather than fitting twice.
             setFitInsetsTypes(0)
             gravity=Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y=windows.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.displayCutout()).top+colors.dp(4)
+            x=(insets.left-insets.right)/2
+            y=insets.top+offsetY
         }
         try {
-            windows.addView(root,params);view=root;cardView=card;delivery="capsule";lastWindowType=params.type;lastFailure="";root.requestFocus();scheduleResultExpiry(token)
+            windows.addView(root,params);view=root;cardView=card;delivery="capsule";lastWindowType=params.type;lastFailure="";root.requestFocus()
+            card.onExpiryChanged={ remaining ->
+                if(generation.get()==token && cardView===card) {
+                    if(remaining==null)pauseResultExpiry() else scheduleResultExpiry(token,remaining)
+                }
+            }
+            card.reveal()
+            observeFirstFrame(card,token)
         } catch(error:Exception) {
+            if(cardView===card)clearOverlay() else card.dispose()
+            pendingTiming?.stop()
             if(root.isAttachedToWindow)runCatching {windows.removeViewImmediate(root)}
             lastFailure=error.javaClass.simpleName;delivery="toast";lastWindowType=0
             android.widget.Toast.makeText(service,"已记账，请在账单中查看",android.widget.Toast.LENGTH_LONG).show()
         }
     }
-    private fun resultBar(record:LedgerRecord,token:Int):LinearLayout {
-        val colors=ResultColors(service)
-        val card=LinearLayout(service).apply {
-            orientation=LinearLayout.VERTICAL;setPadding(colors.dp(12),colors.dp(2),colors.dp(12),colors.dp(2))
-            background=colors.background(colors.surface,32);elevation=colors.dp(18).toFloat();clipToOutline=true
-            accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
-        }
-        val actions=LinearLayout(service).apply {gravity=Gravity.CENTER_VERTICAL}
-        val name=record.accountUid?.let {uid ->service.ledger.store.accounts().firstOrNull {it.uid==uid}?.name}?:"未关联账户"
-        fun current()=generation.get()==token && cardView===card && view?.isAttachedToWindow==true
-        card.addView(colors.text((if(record.bill.direction==Direction.EXPENSE) "− ¥ " else "+ ¥ ")+Money.display(record.bill.amountCents?:0),30,true).apply { gravity=Gravity.CENTER; setTextColor(colors.ink); includeFontPadding=true;tag="result-amount";minimumHeight=colors.dp(40) },LinearLayout.LayoutParams(-1,-2))
-        val categoryEditable=automaticResult && record.bill.direction!=null
-        val merchant=LinearLayout(service).apply { gravity=Gravity.CENTER; setPadding(colors.dp(8),0,colors.dp(8),0);tag="result-merchant" }
-        val merchantIcon=android.widget.ImageView(service).apply {setImageDrawable(colors.pictogram("merchant"));scaleType=android.widget.ImageView.ScaleType.FIT_CENTER;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
-        merchant.addView(merchantIcon,LinearLayout.LayoutParams(colors.dp(24),colors.dp(24)))
-        Thread { val bytes=service.ledger.store.merchantIcon(record.id);val bitmap=bytes?.let {BitmapFactory.decodeByteArray(it,0,it.size,BitmapFactory.Options().apply {inSampleSize=2})}; merchantIcon.post {if(current() && bitmap!=null)merchantIcon.setImageBitmap(bitmap)} }.start()
-        val categoryLabel=service.ledger.store.categoryLabel(record.bill.direction, record.bill.category)
-        val merchantLabel=if(categoryEditable)record.bill.merchant else "${record.bill.merchant} ($categoryLabel)"
-        merchant.addView(colors.text(merchantLabel,14).apply {
-            setTextColor(colors.secondary);maxLines=1;ellipsize=TextUtils.TruncateAt.END
-            if(!categoryEditable)contentDescription="${record.bill.merchant}，$categoryLabel"
-        },LinearLayout.LayoutParams(if(categoryEditable)0 else -2,-2,if(categoryEditable)1f else 0f).apply {leftMargin=colors.dp(8)})
-        if(categoryEditable) {
-            // 单独保留类别入口，长商户名不会把它挤出卡片。
-            val categoryButton=colors.action(record.bill.category).apply {
-                tag="result-category";textSize=13f;setSingleLine();ellipsize=TextUtils.TruncateAt.END
-                maxWidth=colors.dp(128);setTextColor(colors.ink)
-                val chevron=colors.symbol("chevron").apply {setBounds(0,0,colors.dp(12),colors.dp(12))}
-                setCompoundDrawablesRelative(null,null,chevron,null);compoundDrawablePadding=colors.dp(4)
-                setCategoryLabel(record.bill.category, categoryLabel, categoryIcon(record.bill.direction, record.bill.category))
-                setOnClickListener {if(current()) {
-                    if(picker.showing!=ResultPicker.Kind.CATEGORY)showCategoryPanel(record.id,record.uid)
-                }}
+    private fun resultBar(record:LedgerRecord,token:Int):ResultCardView {
+        val store=service.ledger.store
+        val bill=record.bill
+        val account=record.accountUid?.let { uid -> store.accounts().firstOrNull { it.uid==uid } }
+        val categoryEditable=canChangeResultCategory(automaticResult,bill.direction)
+        val categories = bill.direction?.let { store.tree(it, includeArchived = true) }.orEmpty()
+        val currentCategory = categories.findCategory(bill.category)
+        lateinit var card:ResultCardView
+        fun current()=generation.get()==token && cardView===card && attached
+        card=ResultCardView(service,object:ResultCardActions {
+            override fun onAccount(anchor:TextView) {
+                if(!current() || cardView?.categoryPanelOpen==true)return
+                if(picker.showing)picker.close()
+                else showAccountPanel(record.id,record.uid)
             }
-            merchant.addView(categoryButton,LinearLayout.LayoutParams(-2,colors.dp(48)).apply {marginStart=colors.dp(8)})
+
+            override fun onCategory(anchor:TextView) {
+                if(current() && categoryEditable)showCategoryPanel(record.id,record.uid,bill.direction)
+            }
+
+            override fun onReimbursement(checked:Boolean) {
+                if(!current())return
+                val latest=currentResult(record.id,record.uid)
+                if(latest==null) { removeNow();return }
+                val saved=runCatching { store.setRequiresReimbursement(record.id,record.uid,checked) }.isSuccess
+                val value=if(saved)checked else latest.requiresReimbursement
+                card.model?.let { card.bind(it.copy(reimbursement=value)) }
+                card.showError(if(saved)null else "更改失败，请重试")
+                if(saved)service.ledger.changed()
+            }
+        })
+        val trusted=isTrustedMerchant(bill.merchant)
+        val channel=when(record.userProvider ?: paymentProvider(record.capture)) {
+            "wechat" -> "微信支付"
+            "alipay" -> "支付宝"
+            else -> ""
         }
-        card.addView(merchant,LinearLayout.LayoutParams(-1,colors.dp(if(categoryEditable)48 else 24)))
-        card.addView(View(service).apply {setBackgroundColor(if(colors.dark)0xff3e4a45.toInt() else 0xffe5ece9.toInt())},LinearLayout.LayoutParams(-1,colors.dp(1)).apply {topMargin=colors.dp(2);bottomMargin=colors.dp(2)})
-        val reimbursement=LinearLayout(service).apply {gravity=Gravity.CENTER_VERTICAL}
-        reimbursement.addView(colors.accountGlyph("receipt").apply {translationY=colors.dp(4).toFloat()},LinearLayout.LayoutParams(colors.dp(24),colors.dp(28)))
-        reimbursement.addView(colors.text("标记为待报销",16,true).apply {translationY=colors.dp(4).toFloat()},LinearLayout.LayoutParams(0,-2,1f).apply {leftMargin=colors.dp(8)})
-        val accountButton=colors.action(name).apply {
-            gravity=Gravity.START or Gravity.CENTER_VERTICAL;textSize=13f;setSingleLine();ellipsize=android.text.TextUtils.TruncateAt.MIDDLE
-            val kind=service.ledger.store.accounts().firstOrNull {it.uid==record.accountUid}?.kind?:"custom"
-            val left=colors.pictogram(kind).apply {setBounds(0,0,colors.dp(20),colors.dp(20))}
-            val right=colors.symbol("chevron").apply {setBounds(0,0,colors.dp(12),colors.dp(12))}
-            setCompoundDrawables(left,null,right,null)
-            compoundDrawablePadding=colors.dp(6);tag="result-account"
-            contentDescription="当前扣款账户，$name，点击更换"
-            text=name; setOnClickListener {if(current() && picker.showing!=ResultPicker.Kind.CATEGORY) {if(picker.showing==ResultPicker.Kind.ACCOUNT)picker.close() else showAccountPanel(record.id,record.uid)}}
-            // Bring the two visual rows closer without overlapping their 48dp hit regions.
-            setTextColor(colors.ink);background=android.graphics.drawable.InsetDrawable(colors.background(if(colors.dark)0xff2c3632.toInt() else 0xfff2f6f7.toInt(),16),0,colors.dp(4),0,colors.dp(4));setPadding(colors.dp(8),0,colors.dp(8),0)
-        }
-        actions.addView(accountButton,LinearLayout.LayoutParams(-1,colors.dp(48)))
-        val error=colors.text("",14).apply {tag="result-error";setTextColor(colors.error);visibility=View.GONE;accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE}
-        reimbursement.addView(colors.reimbursementSwitch(record.requiresReimbursement).apply {
-            setOnCheckedChangeListener(object:CompoundButton.OnCheckedChangeListener {
-                override fun onCheckedChanged(button:CompoundButton,enabled:Boolean) {
-                    if(!current())return
-                    val latest=currentResult(record.id,record.uid)
-                    if(latest==null) {removeNow();return}
-                    runCatching {service.ledger.store.setRequiresReimbursement(record.id,record.uid,enabled)}
-                        .onSuccess {
-                            error.visibility=View.GONE;error.text=""
-                            service.ledger.changed();if(picker.showing==null)scheduleResultExpiry(token)
-                        }
-                        .onFailure {
-                            button.setOnCheckedChangeListener(null);button.isChecked=latest.requiresReimbursement
-                            button.setOnCheckedChangeListener(this)
-                            error.text="更改失败，请重试";error.visibility=View.VISIBLE
-                        }
-                }
-            })
-        },LinearLayout.LayoutParams(-2,-2).apply {leftMargin=colors.dp(12)})
-        card.addView(reimbursement,LinearLayout.LayoutParams(-1,colors.dp(48)))
-        card.addView(actions,LinearLayout.LayoutParams(-1,-2))
-        card.addView(error)
-        card.addView(LinearLayout(service).apply { tag="account-menu-host" },LinearLayout.LayoutParams(-1,-2))
+        val sign=if(bill.direction==Direction.EXPENSE) "− ¥ " else "+ ¥ "
+        card.bind(ResultCardModel(
+            signedAmount=sign+Money.display(bill.amountCents?:0),
+            merchant=if(trusted)bill.merchant else "商户未识别",
+            categoryLabel=currentCategory?.let { categories.displayLabel(it) } ?: store.categoryLabel(bill.direction,bill.category),
+            categoryIcon=currentCategory?.icon,
+            accountLabel=account?.name?:"未关联账户",
+            accountIcon=account?.kind?:"custom",
+            reimbursement=record.requiresReimbursement,
+            categoryEditable=categoryEditable,
+            accountEditable=true,
+            reimbursementEditable=true,
+            timeLabel=java.text.SimpleDateFormat("MM月dd日 HH:mm",java.util.Locale.CHINA).format(java.util.Date(bill.occurredAt)),
+            channelLabel=channel,
+        ))
+        if(trusted)Thread {
+            val bytes=store.merchantIcon(record.id) ?: return@Thread
+            val bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply { inSampleSize=2 }) ?: return@Thread
+            handler.post {
+                if(current())card.model?.let { card.bind(it.copy(merchantIcon=bitmap)) }
+            }
+        }.start()
         return card
     }
-    private fun categoryIcon(direction:net.ankio.ledger.core.Direction?, path:String):String? =
-        service.ledger.store.categoryIcons().firstOrNull { it.direction==direction && it.path==path }?.icon
-
-    private fun TextView.setCategoryLabel(category:String, label:String, customIcon:String?) {
-        text=label;contentDescription="当前类别，$label，点击更换"
-        val colors = ResultColors(context)
-        val size = colors.dp(16)
-        val icon = colors.categoryPictogram(context, category, customIcon).apply { setBounds(0, 0, size, size) }
-        setCompoundDrawablesRelative(icon, null, compoundDrawablesRelative[2], null)
-    }
-    private fun LinearLayout.showPickerError(problem:String?) {
-        findViewWithTag<TextView>("result-error")?.apply {
-            text=problem.orEmpty();visibility=if(problem==null)View.GONE else View.VISIBLE
+    private fun showCategoryPanel(id: Long, uid: String, shownDirection: Direction?) {
+        val record = currentResult(id, uid) ?: return
+        if (!canChangeResultCategory(automaticResult, shownDirection, record.bill.direction)) {
+            removeNow()
+            return
+        }
+        val direction = record.bill.direction ?: return
+        val card = cardView ?: return
+        val token = generation.get()
+        val store = service.ledger.store
+        val nodes = store.tree(direction, includeArchived = false)
+        if (picker.showing) picker.close()
+        var pendingChoice: ChoiceIntent? = null
+        card.showCategories(nodes, record.bill.category) { node ->
+            if (generation.get() != token || cardView !== card || !attached) {
+                return@showCategories "此账单提示已结束，请重新打开账单"
+            }
+            val latest = currentResult(id, uid)
+            if (latest == null || !canChangeResultCategory(automaticResult, shownDirection, latest.bill.direction)) {
+                removeNow()
+                return@showCategories "此账单提示已结束，请重新打开账单"
+            }
+            val intent = pendingChoice?.takeIf { it.key == node.key } ?: ChoiceIntent(
+                java.util.UUID.randomUUID().toString(), uid, record.revision, node.key, ChoiceOrigin.RESULT, true
+            ).also { pendingChoice = it }
+            if (runCatching { store.updateBillCategory(id, intent) }.isFailure) {
+                return@showCategories "更换失败，请重试"
+            }
+            card.model?.let { card.bind(it.copy(categoryLabel = nodes.displayLabel(node), categoryIcon = node.icon)) }
+            service.ledger.changed()
+            null
         }
     }
-    fun showAccountPanel(id:Long,uid:String)=showPicker(ResultPicker.Kind.ACCOUNT,id,uid)
-    private fun showCategoryPanel(id:Long,uid:String)=showPicker(ResultPicker.Kind.CATEGORY,id,uid)
 
-    private fun showPicker(kind:ResultPicker.Kind,id:Long,uid:String):Boolean {
-        if(Looper.myLooper()!=Looper.getMainLooper() || !attached || picker.showing==kind)return false
+    fun showAccountPanel(id:Long,uid:String):Boolean {
+        if(Looper.myLooper()!=Looper.getMainLooper() || !attached || picker.showing || cardView?.categoryPanelOpen==true)return false
         val record=currentResult(id,uid)?:return false
         val card=cardView?:return false
-        val anchor=card.findViewWithTag<TextView>("result-${kind.tag}")?:return false
+        val anchor=card.findViewWithTag<TextView>("result-account")?:return false
+        if(!anchor.isShown || !anchor.isEnabled)return false
         val token=generation.get()
         val store=service.ledger.store
-        val options:List<ResultPicker.Option>
-        val selected:String?
-        var emptyHint:String?=null
-        when(kind) {
-            ResultPicker.Kind.ACCOUNT -> {
-                val defaults=store.channelDefaultAccounts().values.toSet()+listOfNotNull(store.defaultAccount()?.uid)
-                val accounts=store.accounts().sortedByDescending {it.uid in defaults}
-                options=accounts.map {account ->
-                    val balanceLabel=if(account.type==AccountType.LIABILITY)"待还" else "余额"
-                    ResultPicker.Option(account.uid,account.name,"$balanceLabel ¥${Money.display(account.amountCents)}",account.kind)
-                }+ResultPicker.Option(null,"不关联账户","不调整账户余额","custom")
-                selected=record.accountUid
-                if(accounts.isEmpty())emptyHint="还没有账户，可在花有谱的资产页添加"
-            }
-            ResultPicker.Kind.CATEGORY -> {
-                val direction=record.bill.direction?:return false
-                selected=record.bill.category
-                val renames=store.categoryRenames()
-                val icons=store.categoryIcons().filter { it.direction==direction }.associate { it.path to it.icon }
-                options=store.categoryNames(direction).map {
-                    ResultPicker.Option(it,net.ankio.ledger.data.CategoryNames.labels(renames,direction,it),icon=icons[it])
-                }
-            }
-        }
-        val opened=picker.show(kind,options,selected,card,anchor,emptyHint,choose={value ->
+        val defaults=store.channelDefaultAccounts().values.toSet()+listOfNotNull(store.defaultAccount()?.uid)
+        val accounts=store.accounts().sortedByDescending {it.uid in defaults}
+        val options=accounts.map {account ->
+            val balanceLabel=if(account.type==AccountType.LIABILITY)"待还" else "余额"
+            ResultPicker.Option(account.uid,account.name,"$balanceLabel ¥${Money.display(account.amountCents)}",account.kind)
+        }+ResultPicker.Option(null,"不关联账户","不调整账户余额","custom")
+        val emptyHint=if(accounts.isEmpty())"还没有账户，可在拾账的资产页添加" else null
+        val opened=picker.show(options,record.accountUid,card,anchor,emptyHint,choose={value ->
             if(generation.get()!=token || cardView!==card || !attached) "此账单提示已结束，请重新打开账单"
-            else {
-                val latest=currentResult(id,uid)
-                if(latest==null || kind==ResultPicker.Kind.CATEGORY && latest.bill.direction!=record.bill.direction) {
-                    removeNow()
-                    "此账单提示已结束，请重新打开账单"
-                } else {
-                    val saved=runCatching {
-                        when(kind) {
-                            ResultPicker.Kind.ACCOUNT -> { store.setRecordAccount(id,uid,value);true }
-                            ResultPicker.Kind.CATEGORY -> value!=null && store.updateBillCategory(id,uid,value)
-                        }
-                    }.getOrDefault(false)
-                    if(saved) {
-                        if(kind==ResultPicker.Kind.CATEGORY) {
-                            val path=value.orEmpty()
-                            anchor.setCategoryLabel(path,store.categoryLabel(record.bill.direction,path),categoryIcon(record.bill.direction,path))
-                        } else {
-                            val account=store.accounts().firstOrNull {it.uid==value}
-                            val name=account?.name?:"未关联账户"
-                            val colors=ResultColors(service)
-                            val icon=colors.pictogram(account?.kind?:"custom").apply {setBounds(0,0,colors.dp(20),colors.dp(20))}
-                            anchor.apply {text=name;contentDescription="当前扣款账户，$name，点击更换";setCompoundDrawables(icon,null,compoundDrawables[2],null)}
-                        }
-                        service.ledger.changed()
-                    }
-                    val problem=if(saved)null else "更换失败，请重试"
-                    card.showPickerError(problem)
-                    problem
+            else if(currentResult(id,uid)==null) {
+                removeNow()
+                "此账单提示已结束，请重新打开账单"
+            } else {
+                val saved=runCatching { store.setRecordAccount(id,uid,value) }.isSuccess
+                if(saved) {
+                    val account=store.accounts().firstOrNull {it.uid==value}
+                    card.model?.let { card.bind(it.copy(
+                        accountLabel=account?.name?:"未关联账户",accountIcon=account?.kind?:"custom")) }
+                    service.ledger.changed()
                 }
+                val problem=if(saved)null else "更换失败，请重试"
+                card.showError(problem)
+                problem
             }
-        },closed={
-            if(generation.get()==token && cardView===card && attached)scheduleResultExpiry(token)
-        })
-        if(opened) {
-            // 选择器打开时暂停倒计时，关闭后再给用户完整的查看时间。
-            pauseResultExpiry()
-            card.showPickerError(null)
-        }
+        },closed={})
+        if(opened)card.showError(null)
         return opened
     }
-    /** Actionable errors and permission guidance only; never an ordinary progress/success carrier. */
-    private fun showCapsule(display:String,onRepair:(()->Unit)?) {
-            val colors=ResultColors(service)
-            fun dp(n:Int)=colors.dp(n)
-            val row=LinearLayout(service).apply {
-                gravity=Gravity.CENTER_VERTICAL;setPadding(dp(18),dp(12),dp(18),dp(12))
-                background=colors.background(colors.surface,28)
-                elevation=dp(18).toFloat();importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
-                if(onRepair!=null)minimumHeight=dp(48)
-                accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
+    // 通知提交和透明的动画起始帧均不能证明结果卡已绘制。只认当前反馈的首个非透明帧。
+    private fun observeFirstFrame(target:View,token:Int) {
+        val timing=pendingTiming ?: return
+        fun current()=generation.get()==token && (view===target || cardView===target) && target.isShown && target.alpha>0f
+        target.viewTreeObserver.addOnPreDrawListener(object:ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw():Boolean {
+                if(generation.get()==token && (view===target || cardView===target) && !current())return true
+                target.viewTreeObserver.removeOnPreDrawListener(this)
+                if(!current())return true
+                val drawn=Runnable { if(current())timing.visible() }
+                if(target.isHardwareAccelerated)target.viewTreeObserver.registerFrameCommitCallback(drawn)
+                else timing.stop() // 软件渲染无法确认帧提交，不推算可见耗时。
+                return true
             }
-            if(onRepair!=null)row.setOnClickListener { removeNow();onRepair() }
-            if(onRepair!=null)row.contentDescription="$display，点击补齐设置"
-            row.addView(colors.text(display,14).apply {setSingleLine(true);ellipsize=android.text.TextUtils.TruncateAt.END;maxWidth=service.resources.displayMetrics.widthPixels-dp(104)},LinearLayout.LayoutParams(-2,-2))
+        })
+    }
+    private fun reveal(target:View, fresh:Boolean) {
+        target.animate().cancel()
+        if(!ValueAnimator.areAnimatorsEnabled()) {
+            target.alpha=1f
+            return
+        }
+        if(fresh)target.alpha=0f
+        if(target.alpha<1f)target.animate().alpha(1f).setDuration(150).start()
+    }
+    /** Actionable errors and permission guidance only; never an ordinary progress/success carrier. */
+    private fun showCapsule(display:String,onRepair:(()->Unit)?,token:Int) {
+        hide?.let(handler::removeCallbacks)
+        val existing=view as? LinearLayout
+        val colors=ResultColors(service)
+        fun dp(n:Int)=colors.dp(n)
+        val row=existing ?: LinearLayout(service).apply {
+            gravity=Gravity.CENTER_VERTICAL
+            setPadding(dp(18),dp(12),dp(18),dp(12))
+            background=colors.background(colors.surface,28)
+            elevation=dp(18).toFloat()
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            if(onRepair!=null)minimumHeight=dp(48)
+            accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
+            addView(colors.text(display,14).apply {
+                setSingleLine(true)
+                ellipsize=TextUtils.TruncateAt.END
+                maxWidth=service.resources.displayMetrics.widthPixels-dp(104)
+            },LinearLayout.LayoutParams(-2,-2))
+        }
+        if(onRepair!=null) {
+            row.contentDescription="$display，点击补齐设置"
+            row.setOnClickListener {
+                if(generation.get()==token && view===row) {
+                    removeNow()
+                    onRepair()
+                }
+            }
+        }
+        if(existing!=null) {
+            (row.getChildAt(0) as TextView).text=display
+        } else {
             val params=WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or if(onRepair==null)WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0,
                 android.graphics.PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.CENTER_HORIZONTAL;y=dp(16) }
-            var added=false
-            lastFailure="";lastWindowType=0
-            try { windows.addView(row,params);view=row;lastWindowType=params.type;added=true }
-            catch(error:Exception) {
+            try {
+                windows.addView(row,params)
+                view=row
+                lastWindowType=params.type
+            } catch(error:Exception) {
                 lastFailure=error.javaClass.simpleName
+                lastWindowType=0
+                pendingTiming?.stop()
                 if(row.isAttachedToWindow)runCatching { windows.removeViewImmediate(row) }
-            }
-            if(added) {
-                delivery="capsule"
-                if(android.animation.ValueAnimator.areAnimatorsEnabled()) {
-                    row.alpha=0f;row.translationY=dp(52).toFloat()
-                    row.animate().alpha(1f).translationY(0f).setDuration(440).setInterpolator(PathInterpolator(.16f,1f,.3f,1f)).start()
-                }
-                hide=Runnable { row.animate().alpha(0f).translationY(-dp(12).toFloat()).setDuration(220).withEndAction { if(view===row) removeNow() }.start() };handler.postDelayed(hide!!,3600)
-            } else {
-                view=null
                 delivery="toast"
                 android.widget.Toast.makeText(service,display,android.widget.Toast.LENGTH_LONG).show()
+                return
             }
+        }
+        delivery="capsule"
+        lastFailure=""
+        reveal(row, fresh=existing==null)
+        observeFirstFrame(row,token)
+        hide=Runnable {
+            if(generation.get()!=token || view!==row)return@Runnable
+            if(!ValueAnimator.areAnimatorsEnabled()) {
+                removeNow()
+            } else {
+                row.animate().alpha(0f).setDuration(120).withEndAction {
+                    if(generation.get()==token && view===row)removeNow()
+                }.start()
+            }
+        }
+        handler.postDelayed(hide!!,3600)
     }
     private fun compactMessage(message:String):String=when {
         message.startsWith("已记账 ¥") -> message
@@ -406,11 +494,12 @@ class RecognitionBanner(private val service:Context) {
     private fun clearOverlay() {
         hide?.let(handler::removeCallbacks);hide=null
         picker.close(false)
+        cardView?.dispose()
         // 清理时先解除视图身份，避免 detach 回调使新一轮反馈失效。
         val oldView=view
         view=null;cardView=null
         oldView?.let {it.animate().cancel();runCatching {windows.removeViewImmediate(it)}}
     }
-    fun removeNow() { generation.incrementAndGet();clearOverlay();live.cancel();nativeDelivery=false;resultIdentity=null;automaticResult=false;resultDeadline=0 }
+    fun removeNow() { generation.incrementAndGet();RecognitionProgress.display(null);pendingTiming?.stop();pendingTiming=null;clearOverlay();live.cancel();nativeDelivery=false;resultIdentity=null;automaticResult=false;resultDeadline=0 }
     fun close() { val token=generation.incrementAndGet();handler.post { if(generation.get()==token)removeNow() } }
 }
