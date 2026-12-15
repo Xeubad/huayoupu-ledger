@@ -18,7 +18,7 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 class UnifiedControlsUiTest {
     private val instrument get()=InstrumentationRegistry.getInstrumentation()
-    private fun guard()=assumeTrue(instrument.targetContext.packageName=="net.ankio.ledger.qa")
+    private fun guard() = requireDeviceQaTarget(instrument.targetContext)
     private fun capture(name:String) {
         // Capture the actual Android window, including native controls and dialogs.
         SystemClock.sleep(1200)
@@ -164,10 +164,51 @@ class UnifiedControlsUiTest {
             // The dialog text is checked through accessibility, not a fabricated WebView preview.
             val root=instrument.uiAutomation.rootInActiveWindow
             assertTrue("Restore dialog must be visible",root.findAccessibilityNodeInfosByText("恢复本地备份？").isNotEmpty())
+            assertTrue(nativeText("从旧版迁移（仅预览）").isClickable)
+            assertTrue(nativeText("合并到当前账本").isClickable)
             root.findAccessibilityNodeInfosByText("取消").first {it.isClickable}.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
             SystemClock.sleep(300)
             assertTrue(instrument.uiAutomation.rootInActiveWindow.findAccessibilityNodeInfosByText("恢复本地备份？").isEmpty())
         }
+    }
+    @Test fun cloudRestoreDirectBridgeCallIsBlockedAndGuidesToLocalZip() {
+        guard()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val ui = WebUiProbe(scenario)
+            ui.ready()
+            assertEquals("false", ui.value("JSON.parse(LedgerNative.cloudBackupAction('restore','synthetic.zip')).ok"))
+            assertTrue(nativeText("预览云端备份").isVisibleToUser)
+            assertTrue(nativeText("请用 WebDAV 或 S3 客户端将原始 ZIP 保存到本机，无需解压。然后打开拾账「设置 → 账单与备份 → 从旧版迁移」，选择原 ZIP 进行预览。").isVisibleToUser)
+            assertTrue(nativeText("知道了").isClickable)
+        }
+    }
+    @Test fun localMergeCanBeCancelledAfterReadingTheBackup() {
+        guard()
+        val app = instrument.targetContext.applicationContext as LedgerApp
+        val uid = java.util.UUID.randomUUID().toString()
+        val backup = File.createTempFile("merge-preview", ".json", app.cacheDir)
+        try {
+            backup.writeText("""{"format":"simple-ledger","version":1,"channels":{"ocr":true},"records":[{
+                "uid":"$uid","source":"MANUAL","origin":"manual","text":"","receivedAt":123,
+                "amount":125,"direction":"EXPENSE","merchant":"合成商户","category":"餐饮","occurredAt":123,
+                "reliable":true,"timeExplicit":true,"state":"POSTED","reason":"","note":""}]}""")
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                WebUiProbe(scenario).ready()
+                scenario.onActivity { activity ->
+                    MainActivity::class.java.getDeclaredMethod("onActivityResult", Int::class.javaPrimitiveType,
+                        Int::class.javaPrimitiveType, Intent::class.java).apply { isAccessible = true }
+                        .invoke(activity, MainActivity.RESTORE_REQUEST, Activity.RESULT_OK, Intent().setData(Uri.fromFile(backup)))
+                }
+                val click = android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK
+                assertTrue(nativeText("合并到当前账本").performAction(click))
+                assertTrue(nativeText("确认合并").isClickable)
+                assertTrue(instrument.uiAutomation.rootInActiveWindow.findAccessibilityNodeInfosByText("重复入账").isNotEmpty())
+                assertFalse(app.store.all().any { it.uid == uid })
+                assertTrue(nativeText("取消").performAction(click))
+                instrument.waitForIdleSync()
+            }
+            assertFalse(app.store.all().any { it.uid == uid })
+        } finally { backup.delete() }
     }
     @Test fun exportChoicesUseTheSelectedFormat() {
         guard()

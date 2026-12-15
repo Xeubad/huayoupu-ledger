@@ -9,7 +9,6 @@ import net.ankio.ledger.core.*
 import net.ankio.ledger.data.*
 import net.ankio.ledger.ui.MainActivity
 import org.junit.Assert.*
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -18,7 +17,7 @@ import org.junit.runner.RunWith
 class AccountIdentityCurrencyUiTest {
     @Test fun captureAndVerifyIdentityCurrencyAndSpacing() {
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
-        assumeTrue(app.packageName=="net.ankio.ledger.qa")
+        requireDeviceQaTarget(app)
         val verify=InstrumentationRegistry.getArguments().getString("currencyStage")=="after"
         val previous=app.store.defaultAccount()?.uid
         val channels=app.store.channelDefaultAccounts()
@@ -85,7 +84,7 @@ class AccountIdentityCurrencyUiTest {
     }
     @Test fun nameLimitIsActionableAndHistoricalBalancesRemainEditable() {
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
-        assumeTrue(app.packageName=="net.ankio.ledger.qa")
+        requireDeviceQaTarget(app)
         val legacy=LedgerAccount(name="合成历史长名称工商银行日常储蓄账户尾号8848",amountCents=5410)
         app.store.merge(emptyList(),listOf(legacy))
         val account=app.store.accounts().single {it.uid==legacy.uid}

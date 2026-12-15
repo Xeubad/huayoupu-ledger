@@ -9,7 +9,6 @@ import net.ankio.ledger.core.*
 import net.ankio.ledger.data.*
 import net.ankio.ledger.ui.MainActivity
 import org.junit.Assert.*
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -18,7 +17,7 @@ import org.junit.runner.RunWith
 class AccountPolishUiTest {
     private fun fixture(test:(LedgerApp,List<LedgerAccount>,LedgerRecord,LedgerRecord)->Unit) {
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
-        assumeTrue(app.packageName=="net.ankio.ledger.qa")
+        requireDeviceQaTarget(app)
         val previous=app.store.defaultAccount()?.uid
         val channels=app.store.channelDefaultAccounts()
         val accounts=(1..8).map { n ->app.store.saveAccount(LedgerAccount(name=if(n==8)"合成长名称银行卡储蓄账户尾号8848" else "合成账户$n",kind=if(n%2==0)"wechat" else "alipay",amountCents=100000L*n)) }
@@ -99,13 +98,20 @@ class AccountPolishUiTest {
         val seeded=app.store.saveEdited(income.copy(requiresReimbursement=true,tags=listOf("合成保留标签")))
         val priorHistory=app.store.captureHistory(income.id)
         ActivityScenario.launch(MainActivity::class.java).use {scenario ->
-            val web=WebUiProbe(scenario);web.ready();web.run("openRecord(${income.id})")
+            val web=WebUiProbe(scenario);web.ready()
+            web.clickRecordControl("#month")
+            web.run("document.getElementById('month-picker').value='2026-11'")
+            web.clickRecordControl("#month-apply")
+            web.clickRecordControl("[data-filter=income]")
+            web.clickRecordControl("#entries [data-record=\"${income.id}\"]")
             web.await("recordPanelOpen && !document.querySelector('.fluid-pending,.fluid-active')")
             assertEquals("3,000",web.text("document.querySelector('.record-amount-value .record-value').textContent"))
             assertEquals("true",web.value("document.getElementById('import').classList.contains('income-record') && document.getElementById('record-attachment').hidden && getComputedStyle(document.getElementById('bill-reimbursement-editor')).display==='none'"))
-            web.run("document.getElementById('category').click()")
+            web.clickRecordControl("#category")
             assertEquals("true",web.value("document.getElementById('record-more-button').hidden"))
-            web.run("closeSheet(false);document.getElementById('amount').value='54.10';document.getElementById('amount').dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('note').value='合成保留备注';document.getElementById('note').dispatchEvent(new Event('input',{bubbles:true}))")
+            web.clickRecordControl("#sheet .sheet-heading button")
+            web.await("!document.getElementById('sheet').open")
+            web.run("document.getElementById('amount').value='54.10';document.getElementById('amount').dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('note').value='合成保留备注';document.getElementById('note').dispatchEvent(new Event('input',{bubbles:true}))")
             assertEquals("54.1",web.text("document.querySelector('.record-amount-value .record-value').textContent"))
             scenario.recreate();web.ready();web.await("recordPanelOpen && document.getElementById('amount').value==='54.10'")
             web.run("document.getElementById('import-form').requestSubmit()")
@@ -116,12 +122,17 @@ class AccountPolishUiTest {
             assertTrue(app.store.get(income.id)!!.requiresReimbursement)
             assertEquals(listOf("合成保留标签"),app.store.get(income.id)!!.tags)
             assertEquals(priorHistory,app.store.captureHistory(income.id))
-            web.run("openRecord(${expense.id})")
+            web.clickRecordControl("[data-filter=expense]")
+            web.clickRecordControl("#entries [data-record=\"${expense.id}\"]")
             web.await("recordPanelOpen && !document.querySelector('.fluid-pending,.fluid-active')")
             assertEquals("true",web.value("!document.getElementById('record-attachment').hidden && getComputedStyle(document.getElementById('bill-reimbursement-editor')).display!=='none'"))
-            web.run("document.getElementById('category').click()")
+            web.clickRecordControl("#category")
             assertEquals("false",web.value("document.getElementById('record-more-button').hidden"))
-            web.run("closeSheet(false);cancelEditor(true)")
+            web.clickRecordControl("#record-more-button")
+            web.await("document.querySelector('#record-more #record-supplement[open]')?.getClientRects().length")
+            web.clickRecordControl("#sheet .sheet-heading button")
+            web.clickRecordControl("#record-close")
+            web.await("!recordPanelOpen && !recordPanelClosing")
         }
     }
 
