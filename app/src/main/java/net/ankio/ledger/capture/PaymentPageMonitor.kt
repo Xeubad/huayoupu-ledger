@@ -15,7 +15,7 @@ import net.ankio.ledger.ledger
 import org.json.JSONObject
 
 /** Automatic reads require a selected payment activity; explicit shakes preflight the user's current app. */
-internal class PaymentPageMonitor(private val service:ScreenCaptureService,private val capture:(PaymentMatch)->Unit):AutoCloseable {
+internal class PaymentPageMonitor(private val service:ScreenCaptureService,private val capture:(PaymentMatch, RecognitionTiming?)->Unit):AutoCloseable {
     private val probe=CaptureProbe()
     private val readLock=Mutex()
     private val activities=java.util.concurrent.ConcurrentHashMap<Int,String>()
@@ -24,7 +24,7 @@ internal class PaymentPageMonitor(private val service:ScreenCaptureService,priva
     private val visits=PaymentVisits(service)
     private val rejectedEvents=java.util.concurrent.ConcurrentHashMap<String,Long>()
     private var check:Job?=null
-    private val checks=Channel<Unit>(Channel.CONFLATED)
+    private val checks=Channel<Long?>(Channel.CONFLATED)
     @Volatile private var checking=false
     @Volatile private var checkRequests=0L
     @Volatile private var checkPasses=0L
@@ -49,6 +49,7 @@ internal class PaymentPageMonitor(private val service:ScreenCaptureService,priva
         !service.getSystemService(KeyguardManager::class.java).isKeyguardLocked
 
     fun event(event:AccessibilityEvent) {
+        val receivedAt=SystemClock.elapsedRealtime()
         receivedEvents++
         lastEventPackage=event.packageName?.toString().orEmpty()
         if(lastEventPackage in ScreenCaptureService.PACKAGES || event.eventType==AccessibilityEvent.TYPE_WINDOWS_CHANGED && event.packageName==null)
@@ -65,7 +66,7 @@ internal class PaymentPageMonitor(private val service:ScreenCaptureService,priva
             // requires cached eligible-activity evidence and verifies its actual owner.
             if(event.packageName==null) {
                 lastEventAt=SystemClock.elapsedRealtime()
-                schedule()
+                schedule(receivedAt)
                 return
             }
         }
@@ -93,11 +94,11 @@ internal class PaymentPageMonitor(private val service:ScreenCaptureService,priva
         }
         selectedEvents++
         lastEventAt=SystemClock.elapsedRealtime()
-        schedule()
+        schedule(receivedAt)
     }
-    @Synchronized fun schedule() {
+    @Synchronized fun schedule(eventAt:Long?=null) {
         if(!ready())return
-        checkRequests++;checks.trySend(Unit)
+        checkRequests++;checks.trySend(eventAt)
         if(check?.isActive==true)return
         // A new window can arrive during the final query of an earlier pass.
         // Keep one pending wakeup instead of dropping all events while busy.
@@ -105,13 +106,14 @@ internal class PaymentPageMonitor(private val service:ScreenCaptureService,priva
             for(request in checks) {
                 if(!ready())continue
                 checking=true;checkPasses++
-                try { inspectCurrentPage() } finally { checking=false }
+                try { inspectCurrentPage(request) } finally { checking=false }
             }
         }
         check!!.start()
     }
-    private suspend fun inspectCurrentPage() {
+    private suspend fun inspectCurrentPage(eventAt:Long?) {
         // Each event-driven pass is bounded. A quiet page does not cause polling.
+        val firstCheckAt=SystemClock.elapsedRealtime()
         repeat(8) {
             if(!ready())return
             val match=readMatch()
@@ -119,7 +121,9 @@ internal class PaymentPageMonitor(private val service:ScreenCaptureService,priva
                 val key="${match.windowId}|${match.activity}"
                 if((rejectedEvents[key]?:-1L)<lastEventAt && claims.observe(match) && claims.claim(match)) {
                     service.ledger.executionLog.event("payment_auto","detection","matched",diagnostics())
-                    capture(match);return
+                    val timing=if(match.packageName==PaymentApps.ALIPAY)
+                        RecognitionTiming(eventAt,firstCheckAt,SystemClock::elapsedRealtime) else null
+                    capture(match,timing);return
                 }
             }
             delay(120)

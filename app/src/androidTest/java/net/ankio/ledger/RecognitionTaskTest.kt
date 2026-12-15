@@ -117,6 +117,51 @@ class RecognitionTaskTest {
         } finally { app.tasks.delete(id);app.tasks.delete(interrupted);image.recycle();app.recognitionSession.invalidate() }
     }
 
+    @Test fun replayRepairsFailedTaskUpdateWithoutPostingAgain() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario -> scenario.onActivity { activity ->
+            val bridge = LedgerWebBridge(activity)
+            for (gate in listOf("IGNORE", "ABORT,'task-failure'")) {
+                val task = app.tasks.create(Source.IMAGE, "image")
+                app.tasks.prepared(task, byteArrayOf(1, 2, 3))
+                assertTrue(app.tasks.update(task, "FAILED", "合成失败"))
+                val tasks = app.tasks.writableDatabase
+                val name = "合成补录-${UUID.randomUUID()}"
+                fun rows() = app.store.all().filter { it.bill.merchant == name }
+                val input = JSONObject().put("id", 0).put("recognitionTaskId", task).put("merchant", name)
+                    .put("category", "餐饮").put("amount", "12.34").put("direction", "EXPENSE")
+                    .put("occurredAt", System.currentTimeMillis()).put("note", "").put("expectedRev", "0")
+                    .put("opId", UUID.randomUUID().toString())
+                val trigger = "block_completion_$task"
+                tasks.execSQL("""CREATE TRIGGER $trigger BEFORE UPDATE ON tasks
+                    WHEN NEW.id=$task AND NEW.status='SUCCEEDED' BEGIN SELECT RAISE($gate); END""")
+                try {
+                    try {
+                        assertFalse(JSONObject(bridge.save(input.toString())).getBoolean("ok"))
+                        assertEquals("FAILED", app.tasks.status(task))
+                        assertEquals(1, rows().size)
+                        val changed = JSONObject(input.toString()).put("opId", UUID.randomUUID().toString())
+                        assertFalse(JSONObject(bridge.save(changed.toString())).getBoolean("ok"))
+                        assertEquals(1, rows().size)
+                    } finally { tasks.execSQL("DROP TRIGGER $trigger") }
+                    val row = rows().single()
+                    repeat(2) {
+                        val result = JSONObject(bridge.save(input.toString()))
+                        assertTrue(result.toString(), result.getBoolean("ok"))
+                        assertEquals(row.id, result.getLong("id"))
+                        assertEquals("SUCCEEDED", app.tasks.status(task))
+                        assertEquals(row.id, app.tasks.recordId(task))
+                        assertArrayEquals(byteArrayOf(1, 2, 3), app.store.screenshot(row.id))
+                        assertEquals(row.uid, rows().single().uid)
+                    }
+                } finally {
+                    rows().forEach { app.store.delete(it.id) }
+                    app.tasks.delete(task)
+                    app.changed()
+                }
+            }
+        } }
+    }
+
     @Test fun failedAttemptCanBeCompletedOnceAndDeletionRetainsAttemptUntilUndoExpires() {
         val id=app.tasks.create(Source.OCR,"shake");app.tasks.update(id,"FAILED","识别失败")
         var recordId:Long?=null

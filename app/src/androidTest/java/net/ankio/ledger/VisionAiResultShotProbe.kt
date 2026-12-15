@@ -42,7 +42,7 @@ class VisionAiResultShotProbe {
             app.contentResolver.openOutputStream(uri)!!.use { it.write(file.readBytes()) }
             println("URI=$uri")
             val before = app.store.all().size
-            app.importer.start(uri, requireReview = true)
+            app.importer.start(uri, origin = "share")
 
             // 不轮询一次性状态：MainActivity 消费 Finished 后会立刻重置为 Idle。
             // 直接看账本记录是否新增，拿到后再等详情页渲染。

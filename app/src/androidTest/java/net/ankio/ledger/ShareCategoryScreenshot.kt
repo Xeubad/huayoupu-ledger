@@ -46,7 +46,7 @@ class ShareCategoryScreenshot {
         val payload = JSONObject().put("choices", JSONArray().put(JSONObject().put("message", JSONObject().put("content", response.toString()))))
         val importer = ImageImporter(app, OcrClient(app, SyntheticRecognitionBackend { _, _, _, _ -> payload }))
         try {
-            importer.start(Uri.fromFile(file), requireReview = true)
+            importer.start(Uri.fromFile(file), origin = "share")
             val state = withTimeout(10_000) { importer.state.first { it is ImageImportState.Finished || it is ImageImportState.Failed } }
             assertTrue(state.toString(), state is ImageImportState.Finished)
             val record = (state as ImageImportState.Finished).result as IngestResult.Saved

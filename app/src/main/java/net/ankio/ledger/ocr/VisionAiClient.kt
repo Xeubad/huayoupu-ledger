@@ -3,6 +3,7 @@ package net.ankio.ledger.ocr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.ankio.ledger.core.Direction
+import net.ankio.ledger.core.LocalOcrBillParser
 import net.ankio.ledger.core.Money
 import net.ankio.ledger.core.RefundInfo
 import org.json.JSONArray
@@ -49,13 +50,19 @@ class VisionAiClient(private val transport: VisionAiTransport = HttpVisionAiTran
         receivedAt: Long,
         categories: List<String> = emptyList(),
         profiles: List<CategoryHint> = emptyList(),
+        stillAllowed: () -> Boolean = { true },
     ): VisionBill? {
         val body = requestBody(config.model, image, categories, profiles)
         var attempt = 0
         var lastError: Exception? = null
         while (attempt <= config.retries) {
+            if (!stillAllowed()) return null
             try {
-                return parse(transport.post(endpoint(config.baseUrl), apiKey, body), receivedAt)
+                val response = transport.post(endpoint(config.baseUrl), apiKey, body)
+                if (!stillAllowed()) return null
+                return parse(response, receivedAt)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 lastError = error
                 attempt++
@@ -120,7 +127,7 @@ class VisionAiClient(private val transport: VisionAiTransport = HttpVisionAiTran
             "expense" -> Direction.EXPENSE
             else -> null
         }
-        val merchant = json.optString("merchant").trim()
+        val merchant = (json.opt("merchant") as? String)?.let(LocalOcrBillParser::cleanMerchantName).orEmpty()
         val category = json.optString("category").trim().takeIf { it.isNotEmpty() && it != "null" }
         val occurredAt = parseTime(json.optString("occurred_at"), receivedAt)
         val transactionId = json.optString("transaction_id").trim()

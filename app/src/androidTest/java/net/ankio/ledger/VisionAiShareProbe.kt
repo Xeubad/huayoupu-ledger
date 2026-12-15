@@ -34,7 +34,7 @@ class VisionAiShareProbe {
         )!!
         app.contentResolver.openOutputStream(uri)!!.use { it.write(input.readBytes()) }
 
-        val taskId = app.importer.start(uri, requireReview = true)
+        val taskId = app.importer.start(uri, origin = "share")
         println("PROBE TASK=$taskId")
         val deadline = SystemClock.uptimeMillis() + 90_000
         while (SystemClock.uptimeMillis() < deadline) {

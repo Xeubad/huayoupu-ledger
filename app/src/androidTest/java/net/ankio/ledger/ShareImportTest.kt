@@ -27,7 +27,7 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
-/** 分享进来的图片必须经用户确认才入账，与手动导入的「可靠即入账」不同。 */
+/** 分享和手选均需核对后入账，来源和返回行为独立。 */
 @RunWith(AndroidJUnit4::class)
 class ShareImportTest {
     private val app = InstrumentationRegistry.getInstrumentation().targetContext.ledger
@@ -58,7 +58,11 @@ class ShareImportTest {
         confirmWithDefault(repeatShare = true)
     }
 
-    private suspend fun confirmWithDefault(repeatShare: Boolean) {
+    @Test fun reliableManualImageOpensSameReviewAndDebitsOnlyOnce() = runBlocking {
+        confirmWithDefault(repeatShare = true, origin = "image")
+    }
+
+    private suspend fun confirmWithDefault(repeatShare: Boolean, origin: String = "share") {
         val file = fixture()
         val before = app.store.all().map { it.id }.toSet()
         val postedBefore = postedUids()
@@ -71,7 +75,7 @@ class ShareImportTest {
         val tasks = mutableListOf<Long>()
 
         suspend fun share(): IngestResult {
-            tasks += requireNotNull(importer.start(Uri.fromFile(file),requireReview=true))
+            tasks += requireNotNull(importer.start(Uri.fromFile(file),origin=origin))
             val state = withTimeout(10_000) { importer.state.first { it is ImageImportState.Finished || it is ImageImportState.Failed } }
             assertTrue(state.toString(),state is ImageImportState.Finished)
             return (state as ImageImportState.Finished).result
@@ -82,6 +86,8 @@ class ShareImportTest {
             // 分享识别出的渠道不是自动识别来源，不能改用支付宝专用默认账户。
             app.store.setChannelDefaultAccount("alipay",alipay.uid)
             val pending = (share() as IngestResult.Saved).record
+            assertEquals(origin,pending.capture.origin)
+            assertEquals(RecordState.REVIEW,pending.state)
             assertTrue(pending.bill.reason,pending.bill.reliable)
             assertNotNull(pending.bill.transactionId)
             val confirmationId = if (repeatShare) {
@@ -97,7 +103,31 @@ class ShareImportTest {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val web = WebUiProbe(scenario)
                 web.ready()
-                web.run("openRecord($confirmationId)")
+                if (origin == "image") {
+                    web.run("""beginManual();document.getElementById('manual-amount').value='32.50';
+                        document.getElementById('manual-note').value='午餐';remember()""")
+                    val lunch = web.value("JSON.stringify(LedgerUI.getState().manual)")
+                    fun startReview(taskId: Long) {
+                        web.run("""manualImport={working:false,interrupted:false};
+                            LedgerUI.event('importStatus',{origin:'image',taskId:$taskId,working:true})""")
+                    }
+                    fun deliver(taskId: Long, result: IngestResult) {
+                        scenario.onActivity { it.openManualImage(taskId, confirmationId, result) }
+                    }
+                    startReview(tasks.last())
+                    deliver(tasks.first(), IngestResult.Saved(pending))
+                    assertEquals("true", web.value("manualOpen && !recordPanelOpen && manualImport.working"))
+                    deliver(tasks.last(), IngestResult.DuplicateSkipped)
+                    web.await("recordPanelOpen && document.querySelector('#import-form .primary').disabled")
+                    web.run("cancelEditor(true)")
+                    web.await("manualOpen && !recordPanelOpen")
+                    deliver(tasks.last(), IngestResult.DuplicateSkipped)
+                    assertEquals("true", web.value("manualOpen && !recordPanelOpen"))
+                    assertEquals(lunch, web.value("JSON.stringify(LedgerUI.getState().manual)"))
+                    assertEquals(postedBefore, postedUids())
+                    startReview(tasks.first())
+                    deliver(tasks.first(), IngestResult.Saved(pending))
+                } else web.run("openRecord($confirmationId)")
                 assertUntouchedExpenseAccount(web)
                 web.run("document.querySelector('#import-form button[type=submit]').click()")
                 web.await("!document.querySelector('#record-panel').open")
@@ -107,6 +137,11 @@ class ShareImportTest {
             assertEquals(pending.uid,saved.uid)
             assertEquals(fallback.uid,saved.accountUid)
             assertNull(saved.userProvider)
+            if (origin == "image") {
+                assertEquals(IngestResult.DuplicateSkipped,share())
+                assertEquals(saved.id,app.tasks.recordId(tasks.last()))
+                app.store.saveEdited(saved)
+            }
             assertEquals(7150L,app.store.getAccount(fallback.id)!!.amountCents)
             assertEquals(10000L,app.store.getAccount(alipay.id)!!.amountCents)
             assertEquals(before + pending.id,app.store.all().map { it.id }.toSet())
@@ -114,7 +149,7 @@ class ShareImportTest {
         } finally {
             importer.cancel()
             tasks.forEach(app.tasks::delete)
-            app.store.all().filter { it.id !in before && it.capture.origin == "share" }.forEach { app.store.delete(it.id) }
+            app.store.all().filter { it.id !in before && it.capture.origin == origin }.forEach { app.store.delete(it.id) }
             app.store.setChannelDefaultAccount("alipay",previousAlipay)
             app.store.setDefaultAccount(previousDefault)
             app.store.deleteAccount(alipay.id)
@@ -141,7 +176,7 @@ class ShareImportTest {
         var taskId: Long? = null
         try {
             app.store.setDefaultAccount(fallback.uid)
-            taskId = requireNotNull(importer.start(Uri.fromFile(file),requireReview=true))
+            taskId = requireNotNull(importer.start(Uri.fromFile(file),origin="share"))
             val state = withTimeout(10_000) { importer.state.first { it is ImageImportState.Finished || it is ImageImportState.Failed } }
             assertTrue(state.toString(),state is ImageImportState.Finished)
             val result = (state as ImageImportState.Finished).result as IngestResult.Saved

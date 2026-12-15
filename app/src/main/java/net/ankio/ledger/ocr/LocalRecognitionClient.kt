@@ -6,6 +6,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import net.ankio.ledger.capture.RecognitionTiming
+import net.ankio.ledger.capture.RecognitionTiming.Stage
 import net.ankio.ledger.ocr.RecognitionException
 import net.ankio.ledger.ocr.MerchantIconCropper
 import net.ankio.ledger.ocr.MerchantIconRegion
@@ -38,19 +40,24 @@ class LocalRecognitionClient(context: android.content.Context) {
         onPrepared(submitted)
         checkAllowed()
         // Waiting requests retain compressed bytes only, not decoded full-size bitmaps.
+        val timing=taskContext[RecognitionTiming]
+        timing?.enter(Stage.MODEL_WAIT)
         LocalInferenceGate.shared.run {
             checkAllowed()
+            timing?.enter(Stage.DECODE)
             val bitmap = BitmapFactory.decodeByteArray(submitted, 0, submitted.size)
                 ?: throw RecognitionException("图片无法读取，请重新截图")
             try {
                 // A cancelled task never reaches persistence; the backend owns resources until inference ends.
-                val ocr = LocalOcr(context).use { it.recognize(bitmap) }
+                val ocr = LocalOcr(context).use { it.recognize(bitmap,timing) }
                 checkAllowed()
                 val lines = ocr.lines.map { line ->
                     val box = line.box
                     LocalOcrLine(line.text, box?.left ?: 0, box?.top ?: 0, box?.right ?: 0, box?.bottom ?: 0)
                 }
+                timing?.enter(Stage.PARSE)
                 val bill = LocalOcrBillParser.parse(lines, ocr.width, ocr.height, receivedAt, livePaymentAt, expenseOnly, origin)
+                timing?.enter(Stage.POST_PARSE)
                 net.ankio.ledger.core.TransactionRejection.reason(ocr.rawText,manualCapture=!expenseOnly && livePaymentAt==null)?.let { reason ->
                     return@run RecognitionResult(ocr.rawText.take(16_384),null,screenshot=submitted,skipReason=reason)
                 }

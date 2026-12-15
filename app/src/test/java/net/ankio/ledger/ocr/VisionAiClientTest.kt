@@ -2,6 +2,7 @@ package net.ankio.ledger.ocr
 
 import kotlinx.coroutines.runBlocking
 import net.ankio.ledger.core.Direction
+import net.ankio.ledger.data.MerchantNames
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -15,6 +16,40 @@ import java.time.ZoneId
 /** 视觉 AI 的解析与重试；传输层用假实现，不访问网络。 */
 class VisionAiClientTest {
     private val receivedAt = 1_800_000_000_000L
+
+    @Test fun emptyOrPlaceholderMerchantPreservesAmountAndDirection() = runBlocking {
+        for (raw in listOf("null", "\"\"", "\"支付宝扣款\"", "\"支付宝支出\"", "\"付款成功\"",
+            "\"收款方：支付宝扣款\"", "\"转账给：支付宝扣款\"", "\"收款方账号：abc***\"")) {
+            val content = """{"is_bill":true,"amount":"10.00","direction":"expense","merchant":$raw}"""
+            val bill = client { openAi(content) }.recognize(byteArrayOf(1), VisionAiConfig(model = "test"), "key", receivedAt)!!
+            assertEquals("", bill.merchant)
+            assertEquals(1000L, bill.amountCents)
+            assertEquals(Direction.EXPENSE, bill.direction)
+        }
+    }
+
+    @Test fun paymentDetailsCannotBecomeModelMerchants() = runBlocking {
+        for (detail in listOf("付款方式：余额", "收款方：支付方式:银行卡", "扣款")) {
+            val content = """{"is_bill":true,"amount":"10.00","direction":"expense","merchant":"$detail"}"""
+            val bill = client { openAi(content) }.recognize(byteArrayOf(1), VisionAiConfig(model = "test"), "key", receivedAt)!!
+            assertEquals(detail, "", bill.merchant)
+            assertEquals(1000L, bill.amountCents)
+            assertEquals(Direction.EXPENSE, bill.direction)
+        }
+    }
+
+    @Test fun paymentDetailsCannotBecomeProfileKeys() {
+        for (detail in listOf("付款方式：余额", "收款方：支付方式:银行卡", "扣款")) {
+            assertNull(detail, MerchantNames.key(detail))
+        }
+        assertNotNull(MerchantNames.key("合成余额书店"))
+    }
+
+    @Test fun labeledMerchantKeepsTheRealStoreName() = runBlocking {
+        val content = """{"is_bill":true,"amount":"10.00","direction":"expense","merchant":"收款方：合成支付宝扣款 A店"}"""
+        val bill = client { openAi(content) }.recognize(byteArrayOf(1), VisionAiConfig(model = "test"), "key", receivedAt)!!
+        assertEquals("合成支付宝扣款 A店", bill.merchant)
+    }
 
     private fun openAi(content: String) =
         """{"choices":[{"message":{"role":"assistant","content":${org.json.JSONObject.quote(content)}}}]}"""
@@ -123,6 +158,17 @@ class VisionAiClientTest {
         })
         runCatching { failing.recognize(byteArrayOf(1), VisionAiConfig(model = "test", retries = 2), "key", receivedAt) }
         assertEquals(3, calls)
+    }
+
+    @Test fun revokedAfterFailureStopsRetry() = runBlocking {
+        var calls = 0
+        val client = VisionAiClient(VisionAiTransport { _, _, _ ->
+            calls++
+            throw java.io.IOException("synthetic")
+        })
+        runCatching { client.recognize(byteArrayOf(1), VisionAiConfig(model = "test", retries = 2),
+            "synthetic", receivedAt, stillAllowed = { calls == 0 }) }
+        assertEquals(1, calls)
     }
 
     @Test

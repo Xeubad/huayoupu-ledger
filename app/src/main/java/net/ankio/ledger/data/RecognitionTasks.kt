@@ -81,6 +81,9 @@ class RecognitionTasks(context:Context,private val name:String="recognition.db",
         buildList { while(c.moveToNext())add(c.getLong(0) to c.getString(1)) }
     }
     fun exists(id:Long):Boolean=readableDatabase.rawQuery("SELECT 1 FROM tasks WHERE id=?",arrayOf(id.toString())).use { it.moveToFirst() }
+    internal fun storedOrigin(id: Long, source: Source): String? = readableDatabase.rawQuery(
+        "SELECT origin FROM tasks WHERE id=? AND source=?", arrayOf(id.toString(), source.name)
+    ).use { if (it.moveToFirst()) it.getString(0) else null }
     fun automatic(id:Long):Boolean=readableDatabase.rawQuery("SELECT origin FROM tasks WHERE id=?",arrayOf(id.toString())).use {
         it.moveToFirst() && it.getString(0).startsWith("payment_auto:")
     }

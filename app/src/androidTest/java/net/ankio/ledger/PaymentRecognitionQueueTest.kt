@@ -9,6 +9,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.*
 import net.ankio.ledger.ocr.OcrClient
 import net.ankio.ledger.ocr.SyntheticRecognitionBackend
+import net.ankio.ledger.ocr.VisionAiClient
+import net.ankio.ledger.ocr.VisionAiTransport
 import net.ankio.ledger.capture.ChannelSettings
 import net.ankio.ledger.capture.PaymentRecognitionQueue
 import net.ankio.ledger.capture.CaptureProcessor
@@ -110,6 +112,30 @@ class PaymentRecognitionQueueTest {
             val row=task(id);val record=app.store.get(row.getLong("recordId"))!!
             assertEquals(RecordState.POSTED,record.state);assertNotNull(app.store.screenshot(record.id))
         }
+    }
+
+    @Test fun alipayWaitsOnceForTheSlotAndRevocationPreventsRecognition()=runBlocking {
+        app.channels.setAutoPackage(PaymentApps.ALIPAY,true)
+        val fake=FakeModel()
+        val first=newTask(pkg=PaymentApps.ALIPAY)
+        assertTrue(queue.enqueue(first,PaymentApps.ALIPAY,true,fake.factory) { _,_ -> })
+        withTimeout(10_000) { fake.entered.await() }
+        val second=newTask(pkg=PaymentApps.ALIPAY)
+        val events=java.util.concurrent.CopyOnWriteArrayList<Pair<String,Boolean>>()
+        repeat(2) {
+            assertTrue(queue.enqueue(second,PaymentApps.ALIPAY,true,fake.factory) { message,loading -> events.add(message to loading) })
+        }
+        await { events.isNotEmpty() }
+        assertEquals("QUEUED",app.tasks.status(second))
+        app.channels.setAutoPackage(PaymentApps.ALIPAY,false)
+        queue.cancelAutomatic(PaymentApps.ALIPAY)
+        fake.release.complete(Unit)
+        await { queue.size()==0 }
+        assertEquals(listOf("已排队" to true),events)
+        assertEquals(1,fake.calls.get())
+        assertEquals(0,fake.outbound.get())
+        assertEquals("CANCELLED",app.tasks.status(second))
+        assertTrue(ownRecords().isEmpty())
     }
 
     @Test fun revokingApplicationCancelsInflightAndQueuedWithoutPostingALateResponse()=runBlocking {
@@ -220,10 +246,10 @@ class PaymentRecognitionQueueTest {
         assertEquals(2,ownRecords().size)
     }
 
-    private fun newTask(automatic:Boolean=true):Long {
+    private fun newTask(automatic:Boolean=true,pkg:String=WECHAT):Long {
         val bitmap=Bitmap.createBitmap(80,160,Bitmap.Config.ARGB_8888)
         val image=try { bitmap.eraseColor(Color.WHITE);app.recognizer.prepareScreenshot(bitmap) } finally { bitmap.recycle() }
-        val id=app.tasks.create(Source.OCR,"${if(automatic)"payment_auto" else "shake"}:$WECHAT")
+        val id=app.tasks.create(Source.OCR,"${if(automatic)"payment_auto" else "shake"}:$pkg")
         tasks.add(id);assertTrue(app.tasks.queued(id,image));return id
     }
     private fun task(id:Long):JSONObject = app.tasks.snapshot().let { array ->
@@ -234,6 +260,11 @@ class PaymentRecognitionQueueTest {
 
     private inner class FakeModel(private val ignoreTransportCancellation:Boolean=false) {
         val calls=AtomicInteger()
+        val outbound=AtomicInteger()
+        private val vision=VisionAiClient(VisionAiTransport { _,_,_ ->
+            outbound.incrementAndGet()
+            error("合成队列禁止外发")
+        })
         val entered=CompletableDeferred<Unit>()
         val release=CompletableDeferred<Unit>().also { barriers.add(it) }
         val factory:()->CaptureProcessor = { CaptureProcessor(app,OcrClient(app,SyntheticRecognitionBackend { _,_,payload,_ ->
@@ -247,7 +278,7 @@ class PaymentRecognitionQueueTest {
                 .put("reliable",true).put("merchant_icon",JSONObject.NULL)
                 .put("raw_text","微信支付成功 $merchant 支付金额12.34元 支付时间$time 交易单号$order")
             JSONObject().put("choices",JSONArray().put(JSONObject().put("message",JSONObject().put("content",bill.toString()))))
-        })) }
+        },vision)) }
     }
     companion object { private const val WECHAT="com.tencent.mm" }
 }

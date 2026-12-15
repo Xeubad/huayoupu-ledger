@@ -26,6 +26,7 @@ class PaymentWindowReadyTest {
     @Test fun explicitShakeCapturesReadOnlyActivityWithoutAPaymentAdapter()=windowReady(false,activityOverride="com.tencent.mm.BillActivity",manualShake=true)
     @Test fun explicitShakeStillBlocksEditableActivityWithoutAPaymentAdapter()=windowReady(true,activityOverride="com.tencent.mm.BillActivity",manualShake=true)
     @Test fun packageLessWindowReadyEventCapturesInBackgroundWithoutOpeningLedger()=windowReady(false)
+    @Test fun alipayWindowEventStartsOneTimedCapture()=windowReady(false,pkg=net.ankio.ledger.core.PaymentApps.ALIPAY)
     @Test fun packageLessWindowReadyEventStillRejectsPasswordPage()=windowReady(true)
     @Test fun explicitShakeOnRejectedPageExplainsRefusalWithoutScreenshotOrBill()=windowReady(true,manualShake=true)
     @Test fun windowReadyEventNeverReadsAnUnselectedApplicationTree()=windowReady(false,false)
@@ -72,6 +73,11 @@ class PaymentWindowReadyTest {
             Settings.Secure.putInt(resolver,"accessibility_enabled",1)
             waitFor { ScreenCaptureService.current!=null && CaptureRuntime.running }
             val service=ScreenCaptureService.current!!
+            val outbound=java.util.concurrent.atomic.AtomicInteger()
+            val vision=net.ankio.ledger.ocr.VisionAiClient(net.ankio.ledger.ocr.VisionAiTransport { _,_,_ ->
+                outbound.incrementAndGet()
+                error("合成窗口禁止外发")
+            })
             service.processorFactory={ CaptureProcessor(app,OcrClient(app,SyntheticRecognitionBackend { _,_,_,guard ->
                 assertTrue(guard());calls.incrementAndGet()
                 val bill=JSONObject().put("is_bill",true).put("amount",12.34).put("direction","expense")
@@ -79,7 +85,7 @@ class PaymentWindowReadyTest {
                     .put("occurred_at",JSONObject.NULL).put("transaction_id",JSONObject.NULL)
                     .put("raw_text","支付成功 合成测试商店 ¥12.34 返回商家")
                 JSONObject().put("choices",JSONArray().put(JSONObject().put("message",JSONObject().put("content",bill.toString()))))
-            })) }
+            },vision)) }
             if(restartRuntime) {
                 // Simulate an independently stopped runtime while accessibility
                 // remains bound. A prior app visit must not rescue the listener.
@@ -158,7 +164,16 @@ class PaymentWindowReadyTest {
                     instrumentation.runOnMainSync { service.onAccessibilityEvent(next) };next.recycle()
                 }
                 SystemClock.sleep(1200);assertEquals(1,calls.get())
+                if(pkg==net.ankio.ledger.core.PaymentApps.ALIPAY) {
+                    assertEquals(initialRequests+1,service.screenshotRequests)
+                    val stages=service.paymentDiagnostics().getJSONObject("recognitionTiming").getJSONObject("durationsMs")
+                    if(!restartRuntime)assertTrue(stages.getLong("FIRST_CHECK")>=0)
+                    assertTrue(stages.getLong("SCREENSHOT")>=0)
+                    assertTrue(stages.getLong("QUEUE")>=0)
+                    assertFalse(stages.has("INFERENCE"))
+                }
             }
+            if(!manualShake)assertEquals(0,outbound.get())
         } finally {
             app.channels.setAutomaticEnabled(false)
             ScreenCaptureService.current?.cancelRecognition();CaptureRuntime.stopSafely()

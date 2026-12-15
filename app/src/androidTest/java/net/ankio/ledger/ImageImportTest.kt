@@ -50,10 +50,14 @@ class ImageImportTest {
             assertFalse(payload.has("records")); response()
         }))
         try {
-            importer.start(Uri.fromFile(file))
+            val task = requireNotNull(importer.start(Uri.fromFile(file)))
             val state = withTimeout(10_000) { importer.state.first { it is ImageImportState.Finished || it is ImageImportState.Failed } }
             assertTrue(state.toString(),state is ImageImportState.Finished)
             val result = (state as ImageImportState.Finished).result as IngestResult.Saved
+            assertEquals(task,state.taskId)
+            assertEquals("image",result.record.capture.origin)
+            assertEquals(RecordState.REVIEW,result.record.state)
+            assertEquals(0L,result.record.accountEffect)
             assertEquals(2850L,app.store.get(result.record.id)!!.bill.amountCents)
             assertTrue(importer.previewBytes!!.isNotEmpty()); assertEquals(1,calls)
             assertArrayEquals(submitted, importer.previewBytes)
@@ -69,17 +73,57 @@ class ImageImportTest {
         val client = OcrClient(app,SyntheticRecognitionBackend { _,_,_,_ -> entered.complete(Unit); delay(500); response() })
         val importer = ImageImporter(app,client)
         try {
-            importer.start(Uri.fromFile(file)); withTimeout(10_000) { entered.await() }; importer.cancel(); delay(700)
+            importer.start(Uri.fromFile(file)); withTimeout(10_000) { entered.await() }
+            assertNull(importer.start(Uri.fromFile(file)))
+            importer.cancel(); delay(700)
             assertEquals(ImageImportState.Idle,importer.state.value)
             assertEquals(before,app.store.all().map { it.uid }.toSet())
             assertNull(importer.previewBytes)
         } finally { importer.cancel(); app.recognitionSession.invalidate(); file.delete() }
     }
+    @Test fun cancelledBackendClearsPreparedPreviewAndDoesNotPublishResult() = runBlocking {
+        val file = fixture()
+        val importer = ImageImporter(app, OcrClient(app, SyntheticRecognitionBackend { _,_,_,_ ->
+            throw CancellationException("合成识别取消")
+        }))
+        val task = requireNotNull(importer.start(Uri.fromFile(file)))
+        try {
+            withTimeout(10_000) { importer.state.first { it != ImageImportState.Working } }
+            assertEquals(ImageImportState.Idle, importer.state.value)
+            assertNull(importer.previewBytes)
+            assertEquals("CANCELLED", app.tasks.status(task))
+            assertNull(app.tasks.recordId(task))
+        } finally {
+            importer.cancel()
+            app.tasks.delete(task)
+            app.recognitionSession.invalidate()
+            file.delete()
+        }
+    }
+
     @Test fun unreadableImageFailsWithoutStartingRecognition() = runBlocking {
         app.recognitionSession.invalidate(); var calls = 0
         val importer = ImageImporter(app,OcrClient(app,SyntheticRecognitionBackend { _,_,_,_ -> calls++; response() }))
-        importer.start(Uri.parse("content://unavailable.invalid/image"))
-        withTimeout(10_000) { importer.state.first { it is ImageImportState.Failed } }
-        assertEquals(0,calls); importer.cancel()
+        val file = fixture()
+        val tasks = mutableListOf<Long>()
+        val before = app.store.all().map { it.id }.toSet()
+        try {
+            tasks += requireNotNull(importer.start(Uri.parse("content://unavailable.invalid/image")))
+            val failed = withTimeout(10_000) { importer.state.first { it is ImageImportState.Failed } }
+            assertEquals(0,calls)
+            tasks += requireNotNull(importer.start(Uri.fromFile(file)))
+            assertFalse(importer.consume(failed))
+            val finished = withTimeout(10_000) { importer.state.first { it is ImageImportState.Finished } }
+            assertTrue(importer.consume(finished))
+            assertFalse(importer.consume(finished))
+            assertEquals(1,calls)
+        } finally {
+            importer.cancel()
+            tasks.forEach { task ->
+                app.tasks.recordId(task)?.takeUnless { it in before }?.let { app.store.delete(it) }
+                app.tasks.delete(task)
+            }
+            app.recognitionSession.invalidate(); file.delete()
+        }
     }
 }

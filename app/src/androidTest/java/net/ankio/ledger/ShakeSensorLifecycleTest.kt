@@ -16,9 +16,9 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ShakeSensorLifecycleTest {
     @Test fun screenOffReleasesSensorAndUnlockRestoresOnlyEnabledShake() {
-        assumeTrue(android.os.Build.HARDWARE in setOf("ranchu","goldfish"))
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
-        assumeTrue("Sensor recovery writes only to disposable QA settings",app.packageName=="net.ankio.ledger.qa")
+        requireDeviceQaTarget(app)
+        assumeTrue(android.os.Build.HARDWARE in setOf("ranchu","goldfish"))
         val automation=InstrumentationRegistry.getInstrumentation().getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         val resolver=app.contentResolver
         val oldServices=Settings.Secure.getString(resolver,"enabled_accessibility_services")
