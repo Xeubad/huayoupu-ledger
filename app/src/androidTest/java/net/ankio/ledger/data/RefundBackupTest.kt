@@ -111,7 +111,7 @@ class RefundBackupTest {
         val first=LedgerStore(context,names[0]);val second=LedgerStore(context,names[1])
         val at=1_792_302_196_000L
         val original=ParsedBill(10000,Direction.EXPENSE,"合成退款商户","交通",at,"synthetic-original",true,"",true)
-        val image1=byteArrayOf(1,2,3);val image2=byteArrayOf(4,5,6)
+        val image1=TestImages.first;val image2=TestImages.second
         try {
             val saved=first.ingest(Capture(Source.OCR,"com.tencent.mm","原付100.00",at),original,screenshot=image1) as IngestResult.Saved
             first.ingest(Capture(Source.OCR,"com.tencent.mm","已退款63.46",at+1000),original.copy(amountCents=3654,
