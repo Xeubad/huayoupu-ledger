@@ -111,7 +111,7 @@ class RefundBackupTest {
         val first=LedgerStore(context,names[0]);val second=LedgerStore(context,names[1])
         val at=1_792_302_196_000L
         val original=ParsedBill(10000,Direction.EXPENSE,"合成退款商户","交通",at,"synthetic-original",true,"",true)
-        val image1=byteArrayOf(1,2,3);val image2=byteArrayOf(4,5,6)
+        val image1=TestImages.first;val image2=TestImages.second
         try {
             val saved=first.ingest(Capture(Source.OCR,"com.tencent.mm","原付100.00",at),original,screenshot=image1) as IngestResult.Saved
             first.ingest(Capture(Source.OCR,"com.tencent.mm","已退款63.46",at+1000),original.copy(amountCents=3654,
@@ -129,11 +129,7 @@ class RefundBackupTest {
             val tampered=org.json.JSONObject(encoded)
             tampered.getJSONObject("histories").getJSONArray(saved.record.uid).getJSONObject(1).put("refundedCents",9999)
             // A history that contradicts the financial summary must be rejected before writing.
-            val invalid=LedgerBackup.decode(ByteArrayInputStream(tampered.toString().toByteArray()))
-            val thirdName="refund-invalid-${UUID.randomUUID()}.db";val third=LedgerStore(context,thirdName)
-            try { try { LedgerBackup.restore(third,invalid);fail("inconsistent history accepted") } catch(_:IllegalArgumentException) { }
-                assertTrue(third.all().isEmpty())
-            } finally { third.all().forEach { third.delete(it.id) };third.close();context.deleteDatabase(thirdName) }
+            try { LedgerBackup.decode(ByteArrayInputStream(tampered.toString().toByteArray()));fail("inconsistent history accepted") } catch(_:IllegalArgumentException) { }
         } finally {
             for(store in listOf(first,second)) { store.all().forEach { store.delete(it.id) };store.close() }
             names.forEach(context::deleteDatabase)

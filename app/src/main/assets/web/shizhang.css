@@ -59,6 +59,78 @@ body .bottom-nav {border-top: 1px solid var(--line)}
 }
 #sheet-content .merchant-key-only .merchant-profile-copy span,
 #sheet-content .merchant-key-only .merchant-detail {color: var(--muted)}
+#sheet-content #merchant-migration-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--soft);
+  color: var(--accent);
+  font-size: 1rem;
+  text-align: start;
+  white-space: normal;
+}
+.migration-merchants, .migration-reconciliation {overflow-wrap: anywhere}
+.migration-merchant-toolbar, .migration-merchant-actions {display: flex; flex-wrap: wrap; gap: 8px}
+.migration-merchants button {
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+.migration-merchants [data-migration-confirm]:enabled {
+  background: var(--action);
+  border-color: var(--action);
+  color: var(--on-action);
+}
+.migration-merchants [data-migration-confirm]:disabled {opacity: .62}
+.migration-merchant-row {
+  margin-block: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.migration-merchant-row h3, .migration-reconciliation h3 {margin: 0 0 6px; font-size: 1.05rem}
+.migration-merchant-row p {margin: 0 0 10px; color: var(--muted); line-height: 1.55}
+.migration-merchant-row .migration-merchant-result {margin: 8px 0 0; color: var(--accent)}
+.migration-merchant-row .migration-merchant-result:empty, #merchant-migration-status:empty {margin: 0}
+.migration-merchant-result + p {margin: 8px 0 0}
+.migration-merchant-history {margin: 4px 0 0; padding-inline-start: 20px; line-height: 1.55}
+.migration-merchant-row fieldset {min-inline-size: 0; padding: 0; margin: 0 0 8px; border: 0}
+.migration-merchant-row legend {color: var(--muted); padding: 0; font-size: .925rem}
+.migration-merchant-row label {display: flex; align-items: center; gap: 10px; min-height: 44px; padding-block: 4px}
+.migration-merchant-row label + label {border-top: 1px solid var(--line)}
+.migration-merchant-row label span {min-width: 0}
+.migration-merchant-row input[type=radio] {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  background: transparent;
+  accent-color: var(--accent);
+}
+.migration-merchant-row input:disabled + span {color: var(--muted)}
+.migration-reconciliation table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  background: var(--surface);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.migration-reconciliation :is(th,td) {padding: 8px 6px; border-bottom: 1px solid var(--line); text-align: end}
+.migration-reconciliation th:first-child {width: 33%; text-align: start}
+.migration-reconciliation thead {background: var(--soft); color: var(--accent)}
+.migration-reconciliation tbody th {font-weight: 500}
+.migration-reconciliation + .sheet-actions {margin-top: 14px}
 #sheet-content #migration-backup {
   background: var(--soft);
   color: var(--accent);
@@ -80,6 +152,65 @@ body .bottom-nav {border-top: 1px solid var(--line)}
 #migration-guide ol {margin: 10px 0; padding-inline-start: 1.5em; color: var(--ink)}
 #migration-guide li + li {margin-top: 6px}
 #migration-guide li::marker, #migration-guide #migration-status {color: var(--accent); font-weight: 600}
+#restore-status {
+  margin: 8px 4px;
+  color: var(--accent);
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+#migration-status:empty, #restore-status:empty {margin: 0}
+.backup-actions {display: flex; flex-wrap: wrap; gap: 8px; margin-block: 10px}
+.backup-actions:has(> button:only-child[hidden]) {margin: 0}
+#sheet .backup-actions button {
+  min-height: 44px;
+  padding: 6px 13px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--soft);
+  color: var(--accent);
+  font-size: 0.875rem;
+  white-space: normal;
+}
+#migration-discovery, #legacy-json-preview {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.875rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+#migration-discovery h3, #legacy-json-preview h3 {margin: 0 0 6px; font-size: 1rem}
+#migration-discovery-status, #legacy-json-preview p {margin: 0; color: var(--muted)}
+#migration-candidates {margin: 0; padding: 0; list-style: none}
+#migration-candidates button {
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--soft);
+  color: var(--ink);
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#migration-candidates button :is(b, small) {display: block}
+#migration-candidates small {margin-top: 3px; color: var(--muted)}
+#legacy-json-preview h4 {margin: 12px 0 4px; font-size: 0.875rem; color: var(--accent)}
+#legacy-json-preview :is(dl, ul) {margin: 0}
+#legacy-json-preview ul {padding-inline-start: 1.5em}
+#legacy-json-preview dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: 12px;
+  padding-block: 5px;
+  border-bottom: 1px solid var(--line);
+}
+#legacy-json-preview dd {margin: 0; font-variant-numeric: tabular-nums}
 .cloud-file {flex-wrap: wrap; overflow-wrap: anywhere}
 .cloud-file > span:first-child {flex: 1 1 10em}
 .cloud-file-actions {display: flex; flex-wrap: wrap; gap: 12px; margin-inline-start: auto}

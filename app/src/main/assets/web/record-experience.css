@@ -64,7 +64,7 @@
 .reference-record #record-original>span{display:block;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .reference-record #record-original>.record-line-icon:last-child{width:12px;height:12px;flex-basis:12px;color:#509ee6}
 .reference-record #record-originals .scanner{height:120px;margin:5px 0 10px}
-.reference-record #record-originals .capture-gallery{padding:5px 0 10px}
+.reference-record .record-attachment .capture-gallery{padding:5px 0 10px}
 .reference-record .actions{display:grid!important;grid-template-columns:1fr 1.28fr;gap:14px;order:5;position:sticky;bottom:0;z-index:2;margin:0!important;padding:0!important;background:#fdfefe}
 .reference-record .actions button{min-height:54px!important;padding:9px;border:0;border-radius:25px;font-size:14px;font-weight:700;line-height:1.4;color:#182331}
 .reference-record .actions .primary{background:linear-gradient(120deg,#b4fbe2,#a7f5d9);color:#102f29;box-shadow:0 8px 17px #77e9c43b,inset 0 -2px 0 #8eeed0,inset 0 1px 1px #d8ffed}

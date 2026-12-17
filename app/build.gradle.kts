@@ -11,10 +11,11 @@ kotlin {
 
 val forkRelease = providers.gradleProperty("ledgerFork").orNull == "true"
 val deviceSandbox = providers.gradleProperty("ledgerDeviceSandbox").orNull == "true"
+val migrationWritesRequested = providers.gradleProperty("ledgerMigrationWrites").orNull == "true"
 
 // 拾账独立维护 SemVer 与 Android 版本码；后续发版必须单调递增版本码。
-val appVersion = "2.1.0"
-val versionCodeValue = 20_100_000
+val appVersion = "2.2.0"
+val versionCodeValue = 20_200_000
 val signedUpdateChannel = forkRelease && !deviceSandbox
 
 val ledgerAbi = providers.gradleProperty("ledgerAbi").getOrElse("arm64-v8a")
@@ -77,6 +78,9 @@ android {
         buildConfigField("String", "UPDATE_FEED", "\"\"")
         buildConfigField("String", "UPDATE_MIRRORS", "\"\"")
         buildConfigField("String", "UPDATE_PAGE", "\"\"")
+        // 正式包（asia.xeu.shizhang 的 debug 与 release）开启迁移写入：用户已取消 R11 演练，
+        // 改以真实旧版 ZIP 导入作为验收。隔离 QA 沙盒仍在 debug 变体里按 ledgerMigrationWrites 覆盖。
+        buildConfigField("boolean", "LEDGER_MIGRATION_WRITES", "true")
         // 关于页展示当前版本更新日志；与发布脚本读同一份发行说明，缺失时留空即可。
         buildConfigField("String", "RELEASE_NOTES", releaseNotesLiteral(versionNameValue))
         buildConfigField("String", "LOCAL_OCR_ENGINE", "\"paddle-v6-tiny\"")
@@ -110,6 +114,7 @@ android {
             if (deviceSandbox) {
                 // AGP 按最终 applicationId 生成对应的 .test 包和 instrumentation 目标。
                 applicationIdSuffix = ".deviceqa"
+                buildConfigField("boolean", "LEDGER_MIGRATION_WRITES", migrationWritesRequested.toString())
             }
             // 调试包允许明文 HTTP，便于连接本机或局域网服务；发布包保持系统默认禁止。
             manifestPlaceholders["cleartextTraffic"] = "true"

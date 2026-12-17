@@ -380,6 +380,7 @@ function statsRecords(range,reimbursement){
  });
 }
 const statisticsPreviewDimensions={merchants:'merchant',accounts:'account',hours:'hour',weekdays:'weekday',amountBands:'amountBand'};
+const statisticsUnlinkedAccount='未关联账户';
 const statisticsPreviewAmountBands=[
  [0,'negative','负净额'],[1,'zero','0 元'],[1000,'under10','大于 0 至不足 10 元'],[10000,'10to100','10 至不足 100 元'],
  [50000,'100to500','100 至不足 500 元'],[100000,'500to1000','500 至不足 1000 元'],[Infinity,'atLeast1000','1000 元及以上']
@@ -393,7 +394,7 @@ function statisticsPreviewDimension(row,type,accountNames){
    const key=row.merchantKey?.trim()?`merchant:${row.merchantKey}`:`text:${label}`;
    return [key,label];
   }
-  case 'account':return accountNames.has(row.accountUid)?[`account:${row.accountUid}`,accountNames.get(row.accountUid)]:['unknown','未知账户'];
+  case 'account':return accountNames.has(row.accountUid)?[`account:${row.accountUid}`,accountNames.get(row.accountUid)]:['unknown',statisticsUnlinkedAccount];
   case 'hour': {
    const hour=new Date(row.occurredAt).getHours();
    return [String(hour),`${String(hour).padStart(2,'0')}:00`];
@@ -764,7 +765,8 @@ function renderStatisticsDimension(summary,key,direction,scope){
  const compareAmounts=['hours','weekdays','amountBands'].includes(key);
  const peak=compareAmounts?rows.reduce((max,row)=>Math.max(max,Math.abs(row.amount)),0):0;
  const bar=row=>`<span class="stats-dimension-bar" aria-hidden="true" data-sign="${row.amount<0?'negative':row.amount>0?'positive':'zero'}" style="--bar-width:${peak?Math.abs(row.amount)/peak*100:0}%"></span>`;
- const rowText=row=>`<span>${escapeText(row.label)}<small>${row.count} 笔</small>${compareAmounts?bar(row):''}</span><strong>${statisticsMoney(row.amount)}</strong>`;
+ const label=row=>key==='accounts'&&(row.drill?.key??row.key)==='unknown'?statisticsUnlinkedAccount:row.label;
+ const rowText=row=>`<span>${escapeText(label(row))}<small>${row.count} 笔</small>${compareAmounts?bar(row):''}</span><strong>${statisticsMoney(row.amount)}</strong>`;
  root.innerHTML=`<h2>${title}</h2>`+(rows.length?`<div class="stats-dimension-list">${rows.map(row=>available&&row.drill?
   `<button type="button" class="stats-dimension-row" data-stats-drill="${escapeText(JSON.stringify([key,row.drill.type,row.drill.key]))}">${rowText(row)}<i aria-hidden="true">›</i></button>`:
   `<div class="stats-dimension-row">${rowText(row)}</div>`).join('')}</div>`:
@@ -772,7 +774,7 @@ function renderStatisticsDimension(summary,key,direction,scope){
  root.querySelectorAll('.stats-dimension-row').forEach((button,index)=>{
   if(button.tagName!=='BUTTON')return;
   const row=rows[index],{type,key:drillKey}=row.drill;
-  button.onclick=()=>openStatisticsDrill(scope,scope.range,direction,type,drillKey,row.label,row,updated=>
+  button.onclick=()=>openStatisticsDrill(scope,scope.range,direction,type,drillKey,label(row),row,updated=>
    updated[key]?.find(item=>item.direction===direction&&item.drill?.type===type&&item.drill.key===drillKey));
  });
 }

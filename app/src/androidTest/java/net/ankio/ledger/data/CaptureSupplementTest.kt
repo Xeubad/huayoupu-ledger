@@ -94,9 +94,9 @@ class CaptureSupplementTest {
     private val images=ScreenshotStore(context,namespace)
     private var store=LedgerStore(context,"$namespace-ledger.db",images)
     private val now=System.currentTimeMillis()
-    private val first=byteArrayOf(1,2,3)
-    private val second=byteArrayOf(4,5,6)
-    private val third=byteArrayOf(7,8,9)
+    private val first=TestImages.first
+    private val second=TestImages.second
+    private val third=TestImages.third
     private fun capture(text:String="合成支付成功页",origin:String="com.tencent.mm")=Capture(Source.OCR,origin,text,now)
     private fun bill(id:String?="SYNTHETIC-ORDER")=ParsedBill(10000,Direction.EXPENSE,"合成商户","购物",now,id,true,"",true)
     private fun payment()=(store.ingest(capture(),bill(),screenshot=first) as IngestResult.Saved).record
@@ -252,7 +252,7 @@ class CaptureSupplementTest {
         val original=payment()
         store.ingest(capture("付款详情"),bill(),screenshot=second)
         store.ingest(capture("成功退款30"),bill().copy(amountCents=7000,refund=RefundInfo("wechat",10000,3000)),screenshot=third)
-        store.ingest(capture("另一张原付款详情"),bill(),screenshot=byteArrayOf(10,11,12))
+        store.ingest(capture("另一张原付款详情"),bill(),screenshot=TestImages.fourth)
         val decoded=LedgerBackup.decode(ByteArrayInputStream(LedgerBackup.encode(store,ChannelSettings(context)).toByteArray()))
         store.delete(original.id)
         assertEquals(1,LedgerBackup.restore(store,decoded))

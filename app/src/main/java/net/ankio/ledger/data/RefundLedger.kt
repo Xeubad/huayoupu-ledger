@@ -18,6 +18,26 @@ data class RecordCaptureHistory(
 
 data class RestoredCaptureHistory(val entry: RecordCaptureHistory, val image: ByteArray? = null)
 
+internal val formalCaptureHistoryKinds = setOf(
+    "payment",
+    "refund_pending",
+    "partial_refund",
+    "full_refund",
+    "payment_supplement",
+    "refund_supplement",
+)
+internal val formalRefundCaptureHistoryKinds = setOf("refund_pending", "partial_refund", "full_refund")
+internal val legacyCaptureHistoryKinds = formalCaptureHistoryKinds.mapTo(mutableSetOf()) { "legacy_$it" }
+
+internal fun isFormalCaptureHistory(kind: String) = kind in formalCaptureHistoryKinds
+internal fun isFormalRefundCaptureHistory(kind: String) = kind in formalRefundCaptureHistoryKinds
+
+internal fun migratedCaptureHistoryKind(kind: String): String = when {
+    kind in formalCaptureHistoryKinds -> "legacy_$kind"
+    kind in legacyCaptureHistoryKinds -> kind
+    else -> error("识别历史事件类型不受支持：$kind")
+}
+
 internal fun paymentProvider(capture: Capture): String? {
     val origin = capture.origin.lowercase()
     return when {

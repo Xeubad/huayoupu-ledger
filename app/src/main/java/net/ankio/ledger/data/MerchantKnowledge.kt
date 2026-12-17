@@ -6,6 +6,51 @@ import net.ankio.ledger.core.Direction
 import net.ankio.ledger.core.RecordState
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.Normalizer
+
+internal data class MigratedMerchantBill(val id: Long, val name: String, val direction: Direction, val path: String)
+internal data class MigratedMerchantCategory(val path: String, val count: Int, val available: Boolean)
+internal data class MigratedMerchantCandidate(val key: String, val name: String, val direction: Direction,
+                                              val count: Int, val categories: List<MigratedMerchantCategory>)
+
+private val migrationChannelNames = listOf("支付宝扣款", "支付宝", "微信支付", "微信", "云闪付", "银行卡", "信用卡",
+    "美团支付", "京东支付", "拼多多支付", "花呗", "余额宝")
+private const val MIGRATED_MERCHANT_BILLS_SQL = """SELECT r.id,r.merchant,r.direction,r.category
+    FROM migration_merchant_evidence e
+    JOIN migration_receipts m ON m.batch=e.batch
+    JOIN records r ON r.id=e.record_id AND r.uid=e.record_uid
+    JOIN record_origin o ON o.recordUid=r.uid AND o.writeKind='MIGRATION' AND o.eligible=0
+    WHERE r.state='POSTED' AND r.direction IN ('EXPENSE','INCOME')
+    AND NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=r.id)"""
+// 匹配整个文本。明确的渠道尾缀可以串联，普通店名和具有同名开头的分店仍可候选。
+private val migrationChannelSuffix = Regex(
+    "(?:[\\p{Nd}\\s\\p{Z}()\\[\\]【】{}:：._/·-]|(?:尾号|卡号|末四位|末4位|付款成功|支付成功|扣款成功|" +
+        "交易成功|消费成功|付款|支付|扣款|收款|支出|收入|转账|消费|余额|账单|渠道|(?:v|版本)[0-9]+))*",
+    RegexOption.IGNORE_CASE)
+
+private fun migratedMerchantKey(name: String): String? {
+    if (name.isBlank() || name != name.trim()) return null
+    val compact = Normalizer.normalize(name, Normalizer.Form.NFKC).filterNot(Char::isWhitespace)
+    if (migrationChannelNames.any { compact.startsWith(it) && migrationChannelSuffix.matches(compact.substring(it.length)) }) {
+        return null
+    }
+    return MerchantNames.key(name)
+}
+
+internal fun migrationMerchantCandidates(rows: List<MigratedMerchantBill>, decisions: Set<Pair<String, Direction>>,
+                                         usable: Map<Direction, Set<String>>): List<MigratedMerchantCandidate> = rows.asSequence()
+    .filter { it.path.isNotBlank() }.distinctBy { it.id }
+    .mapNotNull { row -> migratedMerchantKey(row.name)?.let { (it to row.direction) to row } }
+    .filter { (scope, _) -> scope !in decisions }
+    .groupBy({ it.first }, { it.second }).mapNotNull { (scope, bills) ->
+        if (bills.size < 2) return@mapNotNull null
+        val (key, direction) = scope
+        val paths = usable[direction].orEmpty()
+        val categories = bills.groupingBy { it.path }.eachCount().map { (path, count) ->
+            MigratedMerchantCategory(path, count, path in paths)
+        }.sortedWith(compareByDescending<MigratedMerchantCategory> { it.count }.thenBy { it.path })
+        MigratedMerchantCandidate(key, bills.maxBy { it.id }.name, direction, bills.size, categories)
+    }.sortedWith(compareBy({ it.name }, { it.direction }, { it.key }))
 
 internal class MerchantKnowledge(private val store: LedgerStore) {
     companion object {
@@ -67,11 +112,46 @@ internal class MerchantKnowledge(private val store: LedgerStore) {
                 arrayOf(direction.name, uid, key)).use { c -> c.moveToFirst() && c.eligibleEvidence() }
     }
 
-    private fun revision(db: SQLiteDatabase): String {
-        val generation = db.rawQuery("SELECT seq FROM choice_generation WHERE id=1", null).use {
+    private fun generation(db: SQLiteDatabase): Long =
+        db.rawQuery("SELECT seq FROM choice_generation WHERE id=1", null).use {
             if (it.moveToFirst()) it.getLong(0) else 0L
         }
-        return payloadHash(generation, *Direction.entries.map { payloadHash(*store.categoryNames(it).toTypedArray()) }.toTypedArray())
+
+    private fun revision(db: SQLiteDatabase): String {
+        return payloadHash(generation(db), *Direction.entries.map { payloadHash(*store.categoryNames(it).toTypedArray()) }.toTypedArray())
+    }
+
+    internal fun migratedSnapshot(db: SQLiteDatabase): JSONObject = JSONObject().put("ok", true).apply {
+        val rows = migratedRows(db)
+        put("rev", migratedRevision(db, rows)).put("rows", rows)
+    }
+
+    private fun migratedRevision(db: SQLiteDatabase, rows: JSONArray): String =
+        payloadHash(generation(db), canonicalJson(rows))
+
+    private fun migratedRows(db: SQLiteDatabase): JSONArray {
+        val tables = db.migrationQuery("""SELECT name FROM sqlite_master WHERE type='table'
+            AND name IN ('migration_pending','migration_merchant_evidence')""") { it.getString(0) }
+        if ("migration_pending" in tables) {
+            check(db.migrationQuery("SELECT singleton FROM migration_pending") { it.getInt(0) }.isEmpty()) { "迁移恢复待复核" }
+        }
+        if ("migration_merchant_evidence" !in tables) return JSONArray()
+
+        val bills = db.migrationQuery(MIGRATED_MERCHANT_BILLS_SQL) { c ->
+            MigratedMerchantBill(c.getLong(0), c.getString(1), Direction.valueOf(c.getString(2)), c.getString(3))
+        }
+        if (bills.isEmpty()) return JSONArray()
+        val decisions = db.migrationQuery("SELECT [key],direction FROM merchant_choice") {
+            it.getString(0) to Direction.valueOf(it.getString(1))
+        }.toSet()
+        val usable = Direction.entries.associateWith { store.categoryNames(db, it).toSet() }
+        return JSONArray(migrationMerchantCandidates(bills, decisions, usable).map { candidate ->
+            JSONObject().put("key", candidate.key).put("name", candidate.name).put("direction", candidate.direction.name)
+                .put("count", candidate.count).put("multiple", candidate.categories.size > 1).put("preserved", false)
+                .put("categories", JSONArray(candidate.categories.map { category ->
+                    JSONObject().put("path", category.path).put("count", category.count).put("available", category.available)
+                }))
+        })
     }
 
     private val listing = """SELECT k.[key],k.direction,COALESCE(NULLIF(p.merchant_name,''),c.merchantName,''),
@@ -175,7 +255,11 @@ internal class MerchantKnowledge(private val store: LedgerStore) {
         true
     }
 
-    fun action(input: JSONObject): JSONObject = transaction { db ->
+    fun action(input: JSONObject): JSONObject = if (input.getString("action") == "RESTORE_MIGRATED") {
+        store.guardedWrite { applyAction(input) }
+    } else applyAction(input)
+
+    private fun applyAction(input: JSONObject): JSONObject = transaction { db ->
         val action = input.getString("action")
         val key = input.getString("key")
         val direction = Direction.valueOf(input.getString("direction"))
@@ -193,6 +277,24 @@ internal class MerchantKnowledge(private val store: LedgerStore) {
                     return@transaction JSONObject(c.getString(1))
                 }
             }
+        }
+        if (action == "RESTORE_MIGRATED") {
+            val rows = migratedRows(db)
+            require(expected == migratedRevision(db, rows)) { "迁入商户或分类已更新，请重新读取" }
+            require(confirmed) { "请确认恢复商户分类" }
+            val candidate = requireNotNull((0 until rows.length()).asSequence().map(rows::getJSONObject).find {
+                it.getString("key") == key && it.getString("direction") == direction.name
+            }) { "迁入商户候选已失效" }
+            require(candidate.rows("categories").any { it.getString("path") == path && it.getBoolean("available") }) {
+                "分类不可用，请重新读取"
+            }
+            MerchantChoiceStore.setPreference(db, key, direction, candidate.getString("name"), path,
+                MerchantChoiceStore.nextSequence(db))
+            val data = profiles(db, key, direction).getJSONObject(0)
+            val result = JSONObject().put("ok", true).put("code", "OK").put("learningSource", action)
+                .put("rev", migratedRevision(db, migratedRows(db))).put("data", data)
+            db.execSQL("INSERT INTO merchant_receipt VALUES(?,?,?)", arrayOf(opId, hash, result.toString()))
+            return@transaction result
         }
         require(expected == revision(db)) { "商户或分类已更新，请重新打开" }
         val target = requireNotNull(profiles(db, key, direction).optJSONObject(0)) { "商户不可用" }

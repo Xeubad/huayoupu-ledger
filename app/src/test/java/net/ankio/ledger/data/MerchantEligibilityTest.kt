@@ -16,4 +16,15 @@ class MerchantEligibilityTest {
         assertEquals(MerchantNames.key("ＡＢＣ  东门店"), MerchantNames.key("abc 东门店"))
         assertNotEquals(MerchantNames.key("abc 东门店"), MerchantNames.key("abc 西门店"))
     }
+
+    @Test fun unchangedEditedMerchantKeepsOriginalText() {
+        // 旧版迁移的空商户、带首尾空白的商户只改备注时不得被改写。
+        assertEquals("", MerchantNames.edited("", ""))
+        assertEquals(" ", MerchantNames.edited(" ", " "))
+        assertEquals(" 合成咖啡店 ", MerchantNames.edited(" 合成咖啡店 ", " 合成咖啡店 "))
+        assertEquals("合成咖啡店", MerchantNames.edited(" 合成咖啡店 ", "合成咖啡店"))
+        assertEquals("未填写商户", MerchantNames.edited("", " "))
+        assertEquals("未填写商户", MerchantNames.edited(null, "  "))
+        assertEquals("新商户", MerchantNames.edited("旧名", " 新商户 "))
+    }
 }

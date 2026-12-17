@@ -18,4 +18,13 @@ object MerchantNames {
             MessageDigest.getInstance("SHA-256").digest(normalized.toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(it.toInt() and 255) }
         }
+
+    /**
+     * 编辑账单时的商户名：原值一字不改（含旧版空商户）时保留原文，不改写成兜底名或按首尾空白裁剪；
+     * 只有改过商户名或新记账才归一并要求非空兜底。
+     */
+    fun edited(original: String?, input: String): String = when {
+        original != null && original == input -> original
+        else -> input.trim().ifBlank { "未填写商户" }
+    }
 }
