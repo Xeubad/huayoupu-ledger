@@ -12,6 +12,7 @@
         <package android:name="com.tencent.mm" />
         <package android:name="com.eg.android.AlipayGphone" />
         <package android:name="com.taobao.taobao" />
+        <package android:name="net.ankio.ledger" />
     </queries>
     <application android:name=".LedgerApp" android:label="拾账" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/AppTheme" android:allowBackup="false" android:fullBackupContent="false"
