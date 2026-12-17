@@ -402,6 +402,127 @@ function drawMerchantProfiles(){
   };
  };
 }
+function openMerchantProfiles(){
+ drawMerchantProfiles();
+ openSettingsPanel('merchant-profiles','商户知识库','记住商户所属分类，下次自动带入');
+}
+function migratedMerchantRow(row,index){
+ const titleId=`migrated-merchant-${index}`;
+ const direction=row.direction==='INCOME'?'收入':'支出';
+ const heading=`<h3 id="${titleId}">${escapeText(row.name)}</h3><p>${direction} · ${row.count} 笔</p>`;
+ const categoryText=category=>`${escapeText(category.path)} · ${category.count} 笔${category.available?'':' · 分类不可用'}`;
+ const categories=row.categories;
+ let content;
+ if(row.preserved){
+  const history=categories.length?`<p>历史分类</p><ul class="migration-merchant-history">${categories.map(category=>`<li>${categoryText(category)}</li>`).join('')}</ul>`:'';
+  content=`<p class="migration-merchant-result">已保留${row.preservedPath?' · '+escapeText(row.preservedPath):''}</p>${history}`;
+ }else{
+  const choices=row.multiple?`<fieldset><legend>选择历史分类</legend>${categories.map((category,i)=>
+   `<label><input type="radio" name="${titleId}" value="${i}" ${category.available?'':'disabled'}><span>${categoryText(category)}</span></label>`).join('')}</fieldset>`:
+   (categories.length?`<p>${categoryText(categories[0])}</p>`:'<p>暂无可用的历史分类</p>');
+  content=`${choices}<div class="migration-merchant-actions"><button type="button" data-migration-confirm disabled>确认保存</button>
+   <button type="button" data-migration-ignore>忽略</button></div><p class="migration-merchant-result" role="status"></p>`;
+ }
+ return `<article class="migration-merchant-row" aria-labelledby="${titleId}">${heading}${content}</article>`;
+}
+function validMigratedMerchant(row){
+ const isCount=count=>Number.isSafeInteger(count)&&count>0;
+ return row&&/^[a-f0-9]{64}$/.test(row.key)&&typeof row.name==='string'&&row.name.trim()&&
+  ['EXPENSE','INCOME'].includes(row.direction)&&isCount(row.count)&&typeof row.preserved==='boolean'&&
+  Array.isArray(row.categories)&&row.multiple===(row.categories.length>1)&&row.categories.every(category=>
+   category&&typeof category.path==='string'&&category.path&&isCount(category.count)&&typeof category.available==='boolean');
+}
+function openMigratedMerchants(){
+ const title='从迁入旧账恢复商户分类';
+ const returnToProfiles=()=>{openMerchantProfiles();$('merchant-migration-entry').focus()};
+ restoreSettingsPanels();
+ showSheet(title,`<div class="migration-merchants">
+  <div class="migration-merchant-toolbar"><button type="button" id="merchant-migration-back">返回商户知识库</button>
+  <button type="button" id="merchant-migration-refresh" hidden>重新读取</button></div>
+  <p class="sheet-copy">核对迁入账单的历史分类。保存后用于同一商户、同一收支方向的后续识别，已有偏好会保留。</p>
+  <p id="merchant-migration-status" role="status"></p><div id="merchant-migration-rows"></div></div>`,{panel:true,full:true});
+ $('sheet')._categoryBack=returnToProfiles;
+ $('merchant-migration-back').onclick=returnToProfiles;
+ $('merchant-migration-back').focus();
+ const status=$('merchant-migration-status'),list=$('merchant-migration-rows'),reload=$('merchant-migration-refresh');
+ if(typeof native?.migrationMerchantCandidates!=='function'||typeof native?.merchantAction!=='function'){
+  status.textContent='当前版本暂不支持从迁入旧账恢复商户分类。';return;
+ }
+ reload.hidden=false;
+ const pending=new Map();
+ function readCandidates(){
+  list.replaceChildren();status.textContent='';
+  let result;
+  try{result=backupEventData(native.migrationMerchantCandidates())}catch(_){/* 允许重新读取。 */}
+  if(result?.ok!==true||typeof result.rev!=='string'||!result.rev||!Array.isArray(result.rows)||!result.rows.every(validMigratedMerchant)){
+   status.textContent=typeof result?.error==='string'?result.error:'暂时无法读取迁入商户，请重试。';return;
+  }
+  let revision=result.rev;
+  if(!result.rows.length){status.textContent='暂无可核对的迁入商户。';return}
+  list.innerHTML=result.rows.map(migratedMerchantRow).join('');
+  list.querySelectorAll('article').forEach((card,index)=>{
+   const row=result.rows[index];
+   const rowKey=`${row.direction}:${row.key}`;
+   if(row.preserved){pending.delete(rowKey);return}
+   const confirm=card.querySelector('[data-migration-confirm]');
+   const ignore=card.querySelector('[data-migration-ignore]');
+   const feedback=card.querySelector('[role="status"]');
+   const choices=card.querySelectorAll('input');
+   let selected=row.multiple?null:row.categories[0];
+   // 保留未收到回执的完整请求，重试时仍由原生按操作号判定是否已经应用。
+   if(pending.has(rowKey)){
+    const path=pending.get(rowKey).path;
+    selected=row.categories.find(category=>category.path===path);
+    choices.forEach((choice,i)=>{choice.checked=row.categories[i]===selected;choice.disabled=true});
+    feedback.textContent='未确认保存结果，可重试。';
+   }
+   confirm.disabled=!pending.has(rowKey)&&!selected?.available;
+   choices.forEach(choice=>choice.onchange=()=>{
+    selected=row.categories[Number(choice.value)];
+    confirm.disabled=!selected.available;
+   });
+   ignore.onclick=()=>{
+    const next=card.nextElementSibling,previous=card.previousElementSibling;
+    card.remove();
+    if(!list.children.length)status.textContent='本次核对没有剩余候选。';
+    (next?.querySelector('button:not(:disabled)')||previous?.querySelector('button:not(:disabled)')||reload).focus();
+   };
+   confirm.onclick=()=>{
+    let payload=pending.get(rowKey);
+    if(!payload){
+     if(!selected?.available)return;
+     const opId=Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');
+     payload={action:'RESTORE_MIGRATED',key:row.key,direction:row.direction,expectedRev:revision,path:selected.path,confirmed:true,opId};
+     pending.set(rowKey,payload);
+    }
+    let reply;
+    try{reply=backupEventData(native.merchantAction(JSON.stringify(payload)))}catch(_){/* 可用同一操作号重试。 */}
+    if(reply?.ok!==true||typeof reply.rev!=='string'||!reply.rev){
+     if(reply?.ok===false){
+      pending.delete(rowKey);
+      choices.forEach((choice,i)=>{choice.disabled=!row.categories[i].available});
+      confirm.disabled=!selected?.available;
+      feedback.textContent=(typeof reply.error==='string'?reply.error+'。':'保存失败。')+'可重新读取候选后再试。';
+     }else{
+      choices.forEach(choice=>{choice.disabled=true});
+      feedback.textContent='未确认保存结果，可重试。';
+     }
+     return;
+    }
+    if(revision===payload.expectedRev)revision=reply.rev;
+    pending.delete(rowKey);
+    card.querySelector('fieldset')?.remove();
+    confirm.parentElement.remove();
+    feedback.textContent=`已恢复 · ${payload.path}`;
+    feedback.tabIndex=-1;
+    feedback.focus({preventScroll:true});
+    refresh();
+   };
+  });
+ }
+ reload.onclick=readCandidates;
+ readCandidates();
+}
 function drawChart(list,now=new Date(),aggregated=null){
  const [year,mo]=month.split('-').map(Number),days=new Date(year,mo,0).getDate(),current=localMonth(now.getTime());
  const eligible=list.filter(r=>r.state==='POSTED'&&localMonth(r.occurredAt)===month&&Number.isSafeInteger(r.amountCents)&&r.amountCents>0&&['INCOME','EXPENSE'].includes(r.direction));
@@ -434,6 +555,7 @@ function refresh(){
   const scope=listScope();
   const result=JSON.parse(native.snapshotFirst?native.snapshotFirst(month,query,filter==='income'?'INCOME':'EXPENSE',viewKey):native.snapshotView?native.snapshotView(month,query,viewLimit,filter==='income'?'INCOME':'EXPENSE',viewKey):native.snapshot());
   if(result.error||result.ok===false)throw Error(result.error);
+  applyMigrationGate(result, !result.unchanged);
   if(result.unchanged)return false;
   // 已加载的历史不能因为一次无关的写入被丢掉：原实现要求 revision 一字不差，
   // 而 revision 是全局计数器（截一张图、切一次渠道都会变），于是随便一个事件
@@ -598,9 +720,10 @@ document.querySelector('#import .pending').textContent=draft.recognitionTaskId?(
  }
 }
 function historyKind(item){return ({payment:'付款截图',payment_supplement:'补充截图',refund_pending:'退款截图',partial_refund:'退款截图',full_refund:'退款截图',refund_supplement:'退款补图'})[item.kind]||'账单截图'}
+function orderedCaptureHistory(){return [...(draft?.history||[])].sort((a,b)=>a.sequence-b.sequence)}
 function renderCaptureGallery(){
- const history=draft?.history||[],section=$('capture-gallery'),scroll=section.querySelector('.capture-thumbnails')?.scrollLeft||0;
- section.hidden=!draft?.id||history.length===0||draft.source==='MANUAL';
+ const history=orderedCaptureHistory(),section=$('capture-gallery'),scroll=section.querySelector('.capture-thumbnails')?.scrollLeft||0;
+ section.hidden=!draft?.id||history.length===0;
  if(section.hidden){section.innerHTML='';return}
  document.querySelector('.scanner').hidden=true;
  const available=history.filter(item=>item.hasScreenshot).length;
@@ -609,7 +732,7 @@ function renderCaptureGallery(){
  section.querySelectorAll('[data-history-sequence]').forEach(button=>button.onclick=()=>viewHistory(Number(button.dataset.historySequence)));
 }
 function viewHistory(sequence){
- const history=draft?.history||[],index=history.findIndex(item=>item.sequence===sequence);if(index<0)return;
+ const history=orderedCaptureHistory(),index=history.findIndex(item=>item.sequence===sequence);if(index<0)return;
  showSheet('原始截图',`<div id="capture-pages" class="capture-pages" tabindex="0" aria-label="左右滑动切换截图">${history.map(item=>`<figure class="capture-page">${item.hasScreenshot?`<img class="capture-full" loading="lazy" src="https://appassets.androidplatform.net${escapeText(item.screenshotUrl)}" alt="${historyKind(item)}，第 ${item.sequence} 张"/>`:'<p class="sheet-copy">本次截图未保存或已清理。</p>'}</figure>`).join('')}</div><div class="capture-navigation"><button type="button" id="capture-previous" aria-label="上一张截图">‹</button><span id="capture-position" role="status" aria-live="polite"></span><button type="button" id="capture-next" aria-label="下一张截图">›</button></div><div id="capture-description"></div>`);
  $('sheet').classList.add('capture-viewer');
  const pages=$('capture-pages');let current=index;
@@ -837,6 +960,7 @@ function refreshSoon(){
 }
 // 设置页只需要开关状态：有 settingsSnapshot 就走轻量路径，其余页面照旧整页刷新。
 function applySettingsPayload(payload){
+ applyMigrationGate(payload);
  if(payload.channels)channels=payload.channels;
  if(payload.automatic)automatic=payload.automatic;
  if(payload.captureHealth)captureHealth=payload.captureHealth;
@@ -857,6 +981,7 @@ function setChannel(key,enabled){if(native){markPending(key,enabled?'正在开�
 function revokeChannel(key){if(native){markPending(key,'正在撤销…');native.revokeChannel(key);refreshSoon()}else notify('请在 Android 应用中管理系统授权')}
 function privacy(){if(native?.privacyFrom)native.privacyFrom(nativeOrigin(document.querySelector('.privacy-banner')));else if(native)native.privacy();else showSheet('截图与账本保存在本机','<p class="sheet-copy">账单、账户、分类和备注，以及新增、修改、删除操作，均在本机完成和保存。</p><p class="sheet-copy">开启自动识别后，仅在所选应用能明确读取付款成功状态和金额、通过隐私检查后截图记录支出；密码、验证和无法确认的页面跳过。摇一摇也须通过隐私检查。识别在本机完成，截图和账本不上传。</p><p class="sheet-copy">你可随时移除允许识别的应用、暂停识别，或撤销系统授权。</p>',{panel:true,full:true})}
 function showSheet(title,html,options){
+ resetBackupFlow();
  if(manualOpen){interruptManualImport();setManualKeyboard(false)}
  const opts=options||{};
  if(title!=='账单汇总'&&document.getElementById('report-root'))BillReportUI.closed();
@@ -961,6 +1086,7 @@ function restoreSettingsPanels(){
 }
 function closeSheet(animate=true){
  const panel=$('sheet');if(!panel?.open)return;if(sheetClosing&&animate)return;if(panel.classList.contains('bill-receipt-screen'))animate=false;BillReportUI.closed();sheetClosing=true;panel.classList.add('sheet-closing');
+ resetBackupFlow();
  const finish=()=>{FluidMotion.stop(panel);panel.close();panel._categoryBack=null;panel.classList.remove('category-sheet');restoreSettingsPanels();RecordExperience.restoreSupplement();UiScroll.clear($('sheet-content'));$('sheet-content').textContent='';panel.classList.remove('capture-viewer','sheet-closing','native-picker-sheet','sheet-expanded','sheet-resizing','sheet-full');panel.style.height='';panel.style.maxHeight='';sheetClosing=false;if(panel._returnControl?.isConnected)panel._returnControl.focus({preventScroll:true})};
  if(animate)FluidMotion.run(panel,sheetAnchor,true,finish,null);else finish();
 }
@@ -1013,7 +1139,7 @@ function restoreState(state){if(!state)return;month=/^\d{4}-\d{2}$/.test(state.m
  $('manual-amount').value=state.manual.amount||'';$('manual-note').value=state.manual.note||'';$('manual-note-count').textContent=$('manual-note').value.length+'/500'}statsReimbursement=['','required','notRequired'].includes(state.statsReimbursement)?state.statsReimbursement:'';assetsHidden=!!state.assetsHidden;go(['ledger','import','settings','manual','stats','assets','account-detail','vision-ai','merchant-profiles'].includes(state.page)?state.page:'ledger');shareImport=state.shareImport||null;
  if(shareImport&&!shareImport.interrupted&&!shareImport.finished&&draft?.shareTaskId===shareImport.taskId){working=true;importAi=!!shareImport.ai}
  manualImport=state.manualImport||null;manualReview=!!state.manualReview;refresh();if(draft){updateEditor();if(state.recordPanel)showRecordPanel(null)}if(state.manualPanel)beginManual(false);RecordExperience.restore(state.manualSelection);AccountExperience.restore(state.accountDetail);BillReportUI.restore(state.billReport);remember()}
-window.LedgerUI={getState,back(){if(BillReportUI.back())return true;if($('stats-reimbursement').open){$('stats-reimbursement').open=false;$('stats-reimbursement').querySelector('summary').focus();return true}if(window.LedgerSetup?.isOpen()){window.LedgerSetup.close();return true}if($('sheet').open){backFromSheet();return true}if(manualOpen||manualClosing){if(!manualClosing)backManual();return true}if(recordPanelOpen||recordPanelClosing){if(!recordPanelClosing)cancelEditor();return true}if(searching){setSearchOpen(false);return true}if(page==='account-detail'){go('assets');return true}if(page==='vision-ai'){go('settings');return true}if(page==='merchant-profiles'){go('settings');return true}if(page!=='ledger'){go('ledger');return true}return false},event(type,data){switch(type){case'csvExportPreview':LedgerExport.result(data);break;case'csvExportError':exportError(data);break;case'csvExportCancelled':showBillExport(typeof data==='string'?JSON.parse(data):data);break;case'billReport':BillReportUI.result(data);break;case'reportExport':BillReportUI.exportResult(data);break;case'fileOperation':if(data){showSheet('文件处理中',`<div class="export-progress" role="status"><span class="recognition-spinner" aria-hidden="true"></span><p>${escapeText(data)}…</p></div>`);$('sheet').dataset.fileOperation='true'}else if($('sheet').dataset.fileOperation){closeSheet();delete $('sheet').dataset.fileOperation}break;case'permissionSetup':window.LedgerSetup?.render(data);break;case'fontScale':document.body.classList.toggle('large-text',data>=1.4);document.body.style.setProperty('--scaled-fab-font',`${35/Math.max(1,data)}px`);break;case'refresh':{const listChanged=refresh();if(page==='stats')StatisticsDisplay.refresh(listChanged);if(listChanged){if(page==='assets')drawAssets();if(page==='account-detail')AccountExperience.renderDetail();if(page==='manual'||manualOpen)drawCategories()}break;}case'navigate':go(data);break;case'message':notify(data);break;case'restoreState':restoreState(data);break;case'openRecord':case'preview':case'importStatus':case'importError':handleImportEvent(type,data);break}}};
+window.LedgerUI={getState,back(){if(BillReportUI.back())return true;if($('stats-reimbursement').open){$('stats-reimbursement').open=false;$('stats-reimbursement').querySelector('summary').focus();return true}if(window.LedgerSetup?.isOpen()){window.LedgerSetup.close();return true}if($('sheet').open){backFromSheet();return true}if(manualOpen||manualClosing){if(!manualClosing)backManual();return true}if(recordPanelOpen||recordPanelClosing){if(!recordPanelClosing)cancelEditor();return true}if(searching){setSearchOpen(false);return true}if(page==='account-detail'){go('assets');return true}if(page==='vision-ai'){go('settings');return true}if(page==='merchant-profiles'){go('settings');return true}if(page!=='ledger'){go('ledger');return true}return false},event(type,data){switch(type){case'csvExportPreview':LedgerExport.result(data);break;case'csvExportError':exportError(data);break;case'csvExportCancelled':showBillExport(typeof data==='string'?JSON.parse(data):data);break;case'billReport':BillReportUI.result(data);break;case'reportExport':BillReportUI.exportResult(data);break;case'backupMigrationOpened':case'backupDiscovery':case'backupRestorePreview':handleBackupEvent(type,data);break;case'backupMigrationReceipt':showBackupMigrationReceipt(data);break;case'fileOperation':if(data){showSheet('文件处理中',`<div class="export-progress" role="status"><span class="recognition-spinner" aria-hidden="true"></span><p>${escapeText(data)}…</p></div>`);$('sheet').dataset.fileOperation='true'}else if($('sheet').dataset.fileOperation){closeSheet();delete $('sheet').dataset.fileOperation}break;case'permissionSetup':window.LedgerSetup?.render(data);break;case'fontScale':document.body.classList.toggle('large-text',data>=1.4);document.body.style.setProperty('--scaled-fab-font',`${35/Math.max(1,data)}px`);break;case'refresh':{const listChanged=refresh();if(page==='stats')StatisticsDisplay.refresh(listChanged);if(listChanged){if(page==='assets')drawAssets();if(page==='account-detail')AccountExperience.renderDetail();if(page==='manual'||manualOpen)drawCategories()}break;}case'navigate':go(data);break;case'message':notify(data);break;case'restoreState':restoreState(data);break;case'openRecord':case'preview':case'importStatus':case'importError':handleImportEvent(type,data);break}}};
 document.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{filter=b.dataset.filter;viewLimit=200;refresh();remember()});
 document.querySelectorAll('[data-channel]').forEach(s=>s.onclick=()=>setChannel(s.dataset.channel,s.getAttribute('aria-checked')!=='true'));
 $('month').onclick=()=>{showSheet('选择账本月份',`<input id="month-picker" class="month-input" type="month" value="${month}" min="2000-01" max="2100-12"/><div class="sheet-actions"><button id="month-prev">上个月</button><button id="month-next">下个月</button><button class="primary" id="month-apply">确定</button></div>`);$('sheet').classList.add('native-picker-sheet');const move=delta=>{const [y,m]=$('month-picker').value.split('-').map(Number),d=new Date(y,m-1+delta,1);const value=localTime(d.getTime()).slice(0,7);if(value>='2000-01'&&value<='2100-12')$('month-picker').value=value};$('month-prev').onclick=()=>move(-1);$('month-next').onclick=()=>move(1);$('month-apply').onclick=()=>{const value=$('month-picker').value;if(value&&$('month-picker').checkValidity()){month=value;viewLimit=200;refresh();closeSheet();remember()}}};
@@ -1084,50 +1210,406 @@ function deleteEntry(id,task=false){
  try{const result=JSON.parse(task?native.deleteTask(id):native.delete(id));if(!result.ok){notify(result.error||'删除失败');return}closeSheet();closeSwipeRows();viewKey='';refresh();if(page==='stats')drawStats();if(recordPanelOpen&&(task?draft?.recognitionTaskId===id:draft?.id===id))cancelEditor(true);if(!task&&result.expiresAt)showUndo({id,expiresAt:result.expiresAt});else notify('已删除')}catch(_){notify('删除失败，请重试')}
 }
 $('delete-record').onclick=()=>requestDelete(draft?.recognitionTaskId||draft?.id,!!draft?.recognitionTaskId);
+// TODO(T3)：原生快照接入 migrationWritesEnabled 后沿用严格布尔值，缺字段的旧版保持关态。
+// 此字段只更新 ZIP 文案。格式识别、确认和写入门禁均由原生负责。
+let migrationWritesEnabled=false;
+function migrationGateLabel(){return migrationWritesEnabled?'核对后可导入':'仅预览'}
+function applyMigrationGate(payload,full=false){
+ if(!full&&!Object.hasOwn(payload,'migrationWritesEnabled'))return;
+ migrationWritesEnabled=payload.migrationWritesEnabled===true;
+ for(const label of $('sheet-content').querySelectorAll('[data-migration-gate]'))label.textContent=migrationGateLabel();
+}
+
+// T3/T5 桥契约：请求 ID 由 Web 生成，原生回传同一个 ID。
+// openBackupMigration(id) → backupMigrationOpened {requestId,ok}，ok 仅表示向导已打开。
+// discoverBackupMigration(id) → backupDiscovery {requestId,status,oldAppVisible?,rows?,unavailableSources?}。
+// selectBackupMigrationCandidate(id,discoveryId,candidateId) 使用不透明 ID，URI 及文件内容留在原生。
+// openBackupRestore(id) 与候选选择 → backupRestorePreview {requestId,status,summary?}。
+// 新协议用关联 requestId 的 CHECKING 表示进度，不复用旧桥的全局 fileOperation 面板。
+// cancelBackupRequest(id) 可选。Web 总是先丢弃自己的请求，随后通知原生取消及清理。
+let backupFlow=null,backupRequestNumber=0;
+const backupSourceLabels=new Map([['DOWNLOADS','下载'],['SAF_TREE','已授权目录']]);
+const nextBackupRequest=()=>`backup-${++backupRequestNumber}`;
+function cancelNativeBackupRequest(requestId){
+ if(!requestId)return;
+ try{native?.cancelBackupRequest?.(requestId)}catch(_){/* 请求已在 Web 失效。 */}
+}
+function resetBackupFlow(){
+ const flow=backupFlow;
+ backupFlow=null;
+ if(!flow)return;
+ cancelNativeBackupRequest(flow.operation?.id);
+ if(flow.discovery?.active)cancelNativeBackupRequest(flow.discovery.id);
+}
+function backupEventData(value){
+ try{
+  const data=typeof value==='string'?JSON.parse(value):value;
+  return data&&typeof data==='object'&&!Array.isArray(data)?data:null;
+ }catch(_){return null}
+}
+function reconciliationValue(value,isAmount){
+ if(!isAmount)return Number.isSafeInteger(value)&&value>=0?String(value):'未提供';
+ if(typeof value!=='string'||!/^-?\d+$/.test(value))return '未提供';
+ // 原生传整数分字符串，按位格式化可保留超过 Number 安全范围的金额。
+ const digits=value.replace(/^-/,'').padStart(3,'0');
+ const integer=digits.slice(0,-2).replace(/\B(?=(\d{3})+(?!\d))/g,',');
+ return `${value.startsWith('-')?'−':''}¥${integer}.${digits.slice(-2)}`;
+}
+function showBackupMigrationReceipt(value){
+ const receipt=backupEventData(value);
+ if(receipt?.status!=='COMMITTED'||typeof receipt.batchId!=='string'||!receipt.batchId)return;
+ const {before,after}=backupEventData(receipt.reconciliation)||{};
+ const metrics=[['账单数','billCount'],['支出笔数','expenseCount'],['支出合计','expenseCents'],
+  ['收入笔数','incomeCount'],['收入合计','incomeCents'],['分类数','categoryCount'],
+  ['截图引用数','screenshotRefCount'],['截图文件数','screenshotFileCount'],['账户数','accountCount']];
+ const rows=metrics.map(([label,key])=>{
+  const amount=key.endsWith('Cents');
+  return `<tr><th scope="row">${label}</th><td>${reconciliationValue(before?.[key],amount)}</td><td>${reconciliationValue(after?.[key],amount)}</td></tr>`;
+ }).join('');
+ const body=backupEventData(before)||backupEventData(after)?
+  `<h3 id="migration-reconciliation-title">迁移前后对账</h3>
+   <table aria-labelledby="migration-reconciliation-title"><thead><tr><th scope="col">项目</th><th scope="col">迁移前</th><th scope="col">迁移后</th></tr></thead><tbody>${rows}</tbody></table>`:
+  '<p class="sheet-copy">该回执未提供对账数据。</p>';
+ restoreSettingsPanels();
+ showSheet('迁移完成',`<section class="migration-reconciliation">${body}</section>
+  <div class="sheet-actions"><button class="primary" id="migration-receipt-done" type="button">完成</button></div>`,{panel:true,full:true});
+ $('migration-receipt-done').onclick=()=>closeSheet();
+}
+function finishBackupOperation(){
+ backupFlow.operation=null;
+ $('restore-cancel').hidden=true;
+ $('migration-selection-cancel').hidden=true;
+ $('restore-backup').removeAttribute('aria-busy');
+}
+function cancelBackupOperation(message){
+ const operation=backupFlow?.operation;
+ if(!operation||operation.merging)return;
+ finishBackupOperation();
+ if(message)$(operation.statusId).textContent=message;
+ cancelNativeBackupRequest(operation.id);
+}
+function beginBackupOperation(kind,statusId,message,candidate){
+ cancelBackupOperation('上一次选择已取消，可重新选择备份。');
+ const operation={id:nextBackupRequest(),kind,statusId,candidate};
+ backupFlow.operation=operation;
+ if(backupFlow.discovery)backupFlow.discovery.previewSource=null;
+ $(statusId).textContent=message;
+ $('legacy-json-preview').hidden=true;
+ return operation;
+}
+function revealMigrationGuide(){
+ $('migration-guide').hidden=false;
+ $('migration-backup').setAttribute('aria-expanded','true');
+}
 function openMigrationGuide(){
- const entry=$('migration-backup'),guide=$('migration-guide');
- if(entry.disabled)return;
- entry.disabled=true;
- setTimeout(()=>{entry.disabled=false},700);
- guide.hidden=false;
- entry.setAttribute('aria-expanded','true');
+ if(!backupFlow)return;
+ revealMigrationGuide();
+ if(typeof native?.discoverBackupMigration==='function'&&typeof native?.selectBackupMigrationCandidate==='function'){
+  $('migration-discovery').hidden=false;
+  if(!backupFlow.discovery)scanMigrationCandidates();
+ }else openManualMigration();
+}
+function openManualMigration(){
+ const flow=backupFlow;
+ if(!flow||flow.opening||flow.operation?.merging)return;
  const status=$('migration-status');
+ if(flow.discovery?.pending)cancelMigrationScan();
+ const opening={};
+ flow.opening=opening;
+ setTimeout(()=>{if(flow.opening===opening)flow.opening=null},700);
+ if(typeof native?.openBackupMigration==='function'){
+  const operation=beginBackupOperation('wizard',status.id,'正在打开向导。若未弹出，可再次手动选择。');
+  try{native.openBackupMigration(operation.id)}catch(_){
+   if(backupFlow?.operation===operation)receiveMigrationOpened({requestId:operation.id,ok:false});
+  }
+  return;
+ }
+ cancelBackupOperation('上一次选择已取消，可重新选择备份。');
+ $('legacy-json-preview').hidden=true;
  status.textContent='当前版本无法打开迁移向导，未写入账本。请使用支持旧版迁移的拾账版本。';
  try{
   if(typeof native?.backup!=='function')return;
-  // 旧桥会忽略未知动作，和成功打开向导的无返回值桥一样。保留指引，不代替原生选择或恢复文件。
+  // 旧桥的无返回值无法确认向导是否已打开，继续提供手选及导出指引。
   const response=native.backup('migration');
+  if(backupFlow!==flow)return;
   if(response==null){
-   status.textContent='若未弹出向导，请使用支持旧版迁移的拾账版本。当前仅预览，未写入账本。';
+   status.textContent=`若未弹出向导，请使用支持旧版迁移的拾账版本。当前${migrationGateLabel()}。`;
    return;
   }
-  const result=typeof response==='string'?JSON.parse(response):response;
-  status.textContent=result?.ok===true?'当前仅预览，退出向导后可重新选择备份。':'迁移未完成，未写入账本。请重新打开向导检查备份。';
- }catch(_){/* 保留本地提示，不展示原生异常中的文件信息。 */}
+  status.textContent=backupEventData(response)?.ok===true
+   ? `迁移向导已打开。当前${migrationGateLabel()}，退出后可重新选择备份。`
+   : '迁移未完成，未写入账本。请重新打开向导检查备份。';
+ }catch(_){/* 原生异常可能含文件信息。 */}
+}
+function receiveMigrationOpened(data){
+ const operation=backupFlow?.operation;
+ if(operation?.kind!=='wizard'||operation.id!==data.requestId)return;
+ finishBackupOperation();
+ if(data.ok!==true)backupFlow.opening=null;
+ $('migration-status').textContent=data.ok===true?'迁移向导已打开。请在向导中核对备份。':'未打开迁移向导。请重试手动选择。';
+}
+function scanMigrationCandidates(){
+ const flow=backupFlow;
+ if(!flow)return;
+ const previous=flow.discovery;
+ const scan={id:nextBackupRequest(),active:true,pending:true,rows:[]};
+ flow.discovery=scan;
+ if(flow.operation?.kind==='candidate')cancelBackupOperation('备份列表已刷新，请重新选择。');
+ if(previous?.active)cancelNativeBackupRequest(previous.id);
+ $('legacy-json-preview').hidden=true;
+ $('migration-discovery-status').textContent='正在查找本机可访问的备份…';
+ renderMigrationCandidates();
+ try{native.discoverBackupMigration(scan.id)}catch(_){
+  if(backupFlow?.discovery===scan)receiveMigrationDiscovery({requestId:scan.id,status:'ERROR'});
+ }
+}
+function cancelMigrationScan(){
+ const scan=backupFlow?.discovery;
+ if(!scan?.pending)return;
+ receiveMigrationDiscovery({requestId:scan.id,status:'CANCELLED'});
+ cancelNativeBackupRequest(scan.id);
+}
+function receiveMigrationDiscovery(data){
+ const scan=backupFlow?.discovery;
+ if(!scan?.active||scan.id!==data.requestId)return;
+ const {status}=data;
+ if(status==='OK'&&!scan.pending)return;
+ if(!['OK','CANCELLED','REVOKED','ERROR'].includes(status))return;
+ scan.pending=false;
+ const unavailable=new Set(Array.isArray(data.unavailableSources)?data.unavailableSources:[]);
+ if(status==='OK'){
+  const rows=Array.isArray(data.rows)?data.rows:[];
+  const ids=new Set();
+  for(const row of rows){
+   if(!row||typeof row.id!=='string'||!row.id||ids.has(row.id)||typeof row.displayName!=='string'
+    ||!backupSourceLabels.has(row.source)||unavailable.has(row.source))continue;
+   const {id,displayName,size,modifiedAt,source}=row;
+   scan.rows.push({id,displayName,size,modifiedAt,source});
+   ids.add(id);
+   if(scan.rows.length===30)break;
+  }
+ }else if(status==='REVOKED'||status==='ERROR'){
+  scan.rows=scan.rows.filter(row=>unavailable.size&&!unavailable.has(row.source));
+ }else scan.rows=[];
+ scan.active=status==='OK'||scan.rows.length>0;
+ const operation=backupFlow.operation;
+ if(operation?.kind==='candidate'&&!scan.rows.includes(operation.candidate)){
+  cancelBackupOperation('备份已不可访问，请刷新或手动选择。');
+ }
+ if(scan.previewSource&&(status!=='OK'&&(!unavailable.size||unavailable.has(scan.previewSource)))){
+  $('legacy-json-preview').hidden=true;
+  scan.previewSource=null;
+ }
+ const appStatus=data.oldAppVisible===true?'已发现花有谱。':'未发现可访问的旧应用。';
+ const count=scan.rows.length;
+ $('migration-discovery-status').textContent={
+  OK:appStatus+(unavailable.size?'部分来源无法访问，可刷新或手动选择。'
+   :count?`找到 ${count} 份可选备份。`:'暂无可访问的备份，可手动选择。'),
+  CANCELLED:'已取消查找，可刷新或手动选择。',
+  REVOKED:'目录授权已失效，可刷新或手动选择。',
+  ERROR:'暂时无法读取备份列表，可刷新或手动选择。'
+ }[status];
+ renderMigrationCandidates();
+}
+function renderMigrationCandidates(){
+ const scan=backupFlow.discovery,list=$('migration-candidates');
+ $('migration-refresh').disabled=scan.pending;
+ $('migration-scan-cancel').hidden=!scan.pending;
+ list.replaceChildren();
+ list.hidden=!scan.rows.length;
+ for(const row of scan.rows){
+  const item=document.createElement('li'),button=document.createElement('button');
+  const size=Number.isSafeInteger(row.size)&&row.size>=0?(row.size===0?'0 B':cloudSize(row.size)):'大小未知';
+  const date=Number.isSafeInteger(row.modifiedAt)&&row.modifiedAt>0&&row.modifiedAt<=8.64e15?cloudDate(row.modifiedAt):'时间未知';
+  button.type='button';
+  button.innerHTML=`<b>${escapeText(row.displayName)}</b><small>${size} · ${date} · ${backupSourceLabels.get(row.source)}</small>`;
+  button.onclick=()=>{
+   if(backupFlow?.discovery!==scan||!scan.rows.includes(row)||backupFlow.operation?.kind==='candidate'||backupFlow.operation?.merging)return;
+   const operation=beginBackupOperation('candidate','migration-status','正在检查所选备份…',row);
+   $('migration-selection-cancel').hidden=false;
+   $('migration-status').after($('legacy-json-preview'));
+   try{native.selectBackupMigrationCandidate(operation.id,scan.id,row.id)}catch(_){
+    if(backupFlow?.operation===operation)receiveBackupPreview({requestId:operation.id,status:'ERROR'});
+   }
+  };
+  item.append(button);
+  list.append(item);
+ }
+}
+function openBackupRestore(){
+ if(!backupFlow||backupFlow.operation?.kind==='restore')return;
+ if(backupFlow.discovery?.pending)cancelMigrationScan();
+ const operation=beginBackupOperation('restore','restore-status','请选择原始 ZIP 或旧版 JSON 文件。');
+ $('restore-status').after($('legacy-json-preview'));
+ $('restore-backup').setAttribute('aria-busy','true');
+ $('restore-cancel').hidden=false;
+ try{
+  if(typeof native?.openBackupRestore==='function'){native.openBackupRestore(operation.id);return}
+  if(typeof native?.backup==='function'){
+   const reply=native.backup('restore');
+   if(backupFlow?.operation!==operation)return;
+   if(reply==null){finishBackupOperation();closeSheet();return}
+   const result=backupEventData(reply);
+   receiveBackupPreview({...result,requestId:operation.id,status:result?.status||'ERROR'});
+   return;
+  }
+ }catch(_){/* 未取得可用结果时显示本地提示。 */}
+ if(backupFlow?.operation===operation)receiveBackupPreview({requestId:operation.id,status:'ERROR'});
+}
+const backupPreviewErrors=new Map([
+ ['E_BAD_UTF8','备份包含损坏的 UTF-8 字节，请重新从旧版导出。'],
+ ['E_BAD_ZIP','ZIP 备份已损坏或校验失败，请重新导出原始 ZIP。'],
+ ['E_CSV','CSV 只包含账单汇总，请选择旧版导出的完整备份。'],
+ ['E_RAW_DB','裸 SQLite 数据库无法直接预览，请选择旧版导出的完整备份。'],
+ ['E_BAD_IMAGE','备份图片无法通过校验，请重新导出备份。'],
+ ['E_REVOKED','备份授权已失效，请刷新列表或手动选择文件。'],
+ ['E_TREE_REVOKED','目录授权已失效，请刷新列表或手动选择文件。'],
+ ['E_LOCKED','迁移已锁定，请保留原始备份，重新启动后复核。'],
+ ['E_BAD_RECEIPT','迁移回执无法核验，请保留原始备份，等待恢复复核。'],
+ ['E_PENDING_RECEIPT','迁移待恢复，请保留原始备份，重新启动后复核。'],
+ ['E_UNAVAILABLE','暂时无法核验迁移回执，请稍后重试。'],
+ ['E_INVALID','备份无法校验，请选择旧版原始 ZIP 或 JSON。']
+]);
+const backupPreviewStates=new Map([
+ ['CANCELLED','已取消选择，可重新选择备份。'],
+ ['REVOKED',backupPreviewErrors.get('E_REVOKED')],
+ ['OPENED','请在原生页面继续核对备份。'],
+ ['ZIP_PREVIEW','ZIP 已校验，请在原生向导中核对。'],
+ ['LEGACY_MERGED','合并完成，采集已暂停。'],
+ ['LEGACY_MERGED_PAUSE_FAILED','合并完成，采集暂停失败。请勿重复导入，请检查采集设置。'],
+ ['HISTORICAL_COMMITTED','已找到历史对账回执，本次未写入。'],
+ ['BAD_RECEIPT',backupPreviewErrors.get('E_BAD_RECEIPT')],
+ ['PENDING_RECEIPT',backupPreviewErrors.get('E_PENDING_RECEIPT')]
+]);
+function receiveBackupPreview(data){
+ const operation=backupFlow?.operation;
+ if(!operation||operation.kind==='wizard'||operation.id!==data.requestId)return;
+ const status=$(operation.statusId);
+ if(data.status==='CHECKING'){status.textContent='正在校验备份…';return}
+ if(operation.kind==='restore'&&data.status==='CONFIRM_LEGACY_MERGE'){
+  if(!operation.merging)status.textContent='请在原生窗口确认合并。';
+  return;
+ }
+ if(operation.kind==='restore'&&data.status==='MERGING_LEGACY_JSON'){
+  operation.merging=true;
+  $('restore-cancel').hidden=true;
+  status.textContent='正在合并旧版账单…';
+  return;
+ }
+ finishBackupOperation();
+ if(data.status==='PREVIEW'&&data.summary&&typeof data.summary==='object'&&!Array.isArray(data.summary)){
+  status.textContent='';
+  if(operation.candidate)backupFlow.discovery.previewSource=operation.candidate.source;
+  renderLegacyJsonPreview(data.summary);
+  return;
+ }
+ if(data.status==='REVOKED'&&operation.candidate){
+  const scan=backupFlow.discovery;
+  if(operation.candidate.source==='SAF_TREE'&&Array.isArray(data.unavailableSources)&&data.unavailableSources.includes('SAF_TREE')){
+   receiveMigrationDiscovery({requestId:scan.id,status:'REVOKED',unavailableSources:['SAF_TREE']});
+  }else{
+   scan.rows=scan.rows.filter(row=>row!==operation.candidate);
+   const remaining=scan.rows.length;
+   $('migration-discovery-status').textContent=remaining
+    ? `有候选已不可访问，还可选择 ${remaining} 份备份。`
+    : '暂无可访问的备份，可刷新或手动选择。';
+   renderMigrationCandidates();
+  }
+ }
+ status.textContent=backupPreviewErrors.get(data.errorCode)||backupPreviewStates.get(data.status)
+  ||'无法预览这个备份。请选择旧版原始 ZIP 或 JSON 后重试。';
+}
+function renderLegacyJsonPreview(summary){
+ const preview=$('legacy-json-preview');
+ const balances=Array.isArray(summary.accountBalances)?summary.accountBalances:[];
+ const balanceList=balances.filter(row=>row&&typeof row.label==='string').map(row=>{
+  const amount=Number.isSafeInteger(row.balanceCents)&&row.status!=='NOT_PROVIDED'?`¥ ${money(row.balanceCents)}`:'';
+  const projected=amount&&Number.isSafeInteger(row.projectedBalanceCents)?row.projectedBalanceCents:null;
+  const state=row.status==='NOT_PROVIDED'?'备份未提供':projected===null?'无法试算':
+   row.status==='VERIFIED'&&projected===row.balanceCents?'试算与来源余额一致':
+   projected!==row.balanceCents?'试算与来源余额有差额，尚未核实':'已试算，结论尚未核实';
+  const trial=projected===null?'':`试算期末 ¥ ${money(projected)} · `;
+  return `<div><dt>${escapeText(row.label)}</dt><dd>${amount?`${amount} · `:''}${trial}${state}</dd></div>`;
+ }).join('');
+ const details=[
+  ['冲突',summary.conflicts],['备份未提供',summary.missing],['版本不适用',summary.notApplicable]
+ ].map(([label,values])=>{
+  const items=Array.isArray(values)?values.filter(value=>typeof value==='string'&&value.trim()):[];
+  return items.length?`<h4>${label}</h4><ul>${items.map(item=>`<li>${escapeText(item)}</li>`).join('')}</ul>`:'';
+ }).join('');
+ const media=[
+  ['Base64 历史截图',summary.embeddedScreenshotCount],['报销标记',summary.reimbursementMarkedCount],
+  ['报销附件声明',summary.reimbursementDeclarationCount],['缺原件',summary.reimbursementMissingOriginalCount],
+  ['已核验报销原件',summary.reimbursementVerifiedOriginalCount]
+ ].map(([label,count])=>`<div><dt>${label}</dt><dd>${Number.isSafeInteger(count)&&count>=0?count:'未提供'}</dd></div>`).join('');
+ const originals=(Array.isArray(summary.reimbursementOriginals)?summary.reimbursementOriginals:[])
+  .filter(row=>row?.status==='MISSING'&&Number.isSafeInteger(row.ordinal)&&row.ordinal>0).map(row=>{
+   const count=Number.isSafeInteger(row.affectedEntityCount)&&row.affectedEntityCount>0?` · 影响 ${row.affectedEntityCount} 项关联资料，无法核对`:' · 无账单关联';
+   const accounts=Array.isArray(row.affectedAccounts)?row.affectedAccounts.filter(label=>typeof label==='string').map(escapeText):[];
+   return `<li>附件声明 ${row.ordinal} · 缺原件${count}${accounts.length?` · 账户 ${accounts.join('、')}`:''}</li>`;
+  }).join('');
+ preview.innerHTML=`
+  <h3 id="legacy-json-title">旧版 JSON · 仅预览</h3>
+  <p>${Number.isSafeInteger(summary.version)&&summary.version>0?`备份版本 v${summary.version}。`:''}带资产关联的旧 JSON 仅供核对。需要迁移时，请用旧版导出的完整 ZIP。</p>
+  ${balanceList?`<h4>账户余额</h4><dl>${balanceList}</dl>`:''}
+  ${details}
+  <h4>历史截图和报销附件</h4><dl>${media}</dl>
+  ${originals?`<h4>缺原件明细</h4><ol>${originals}</ol>`:''}`;
+ preview.hidden=false;
+ preview.focus();
+}
+function handleBackupEvent(type,value){
+ const data=backupEventData(value);
+ if(!data||typeof data.requestId!=='string')return;
+ if(type==='backupMigrationOpened')receiveMigrationOpened(data);
+ else if(type==='backupDiscovery')receiveMigrationDiscovery(data);
+ else receiveBackupPreview(data);
 }
 function showDataTools(){
  showSheet('账单与备份',`
   <button class="sheet-row" id="migration-backup" aria-controls="migration-guide" aria-expanded="false">
-   <span><b>从旧版迁移</b><small>选择旧版完整 ZIP，核对账单与账户余额 · 仅预览</small></span><span aria-hidden="true">›</span>
+   <span><b>从旧版迁移</b><small>选择备份，核对账单与账户余额 · ZIP <span data-migration-gate>${migrationGateLabel()}</span></small></span><span aria-hidden="true">›</span>
   </button>
   <section id="migration-guide" aria-label="旧版迁移指引" hidden>
    <p id="migration-status" role="status"></p>
    <ol>
-    <li>在旧版「账单与备份」中点「完整备份」，把 ZIP 存到容易找到的位置。</li>
-    <li>保留旧应用和备份，先别卸载。回到拾账，在迁移向导里选择原 ZIP，勿解压或重新打包。</li>
+    <li>在旧版花有谱打开「账单与备份 → 完整备份」，用系统保存界面将 ZIP 存到自己能找到的共享位置。菜单名称可能随旧版版本而异。</li>
+    <li>保留旧应用和原 ZIP，先别卸载。回到拾账，选择原 ZIP，无需解压或重新打包。</li>
    </ol>
-   <p>CSV、截图和单独的数据库无法完整迁移。请勿用「恢复备份」代替迁移。</p>
+   <p>CSV、截图和单独的数据库无法完整迁移。只有旧 JSON 时，可以查看余额和缺项。</p>
+   <div class="backup-actions">
+    <button type="button" id="migration-manual">手动选择备份</button>
+    <button type="button" id="migration-selection-cancel" hidden>取消选择</button>
+   </div>
+   <section id="migration-discovery" aria-labelledby="migration-discovery-title" hidden>
+    <h3 id="migration-discovery-title">本机备份候选</h3>
+    <p id="migration-discovery-status" role="status"></p>
+    <div class="backup-actions">
+     <button type="button" id="migration-refresh">刷新列表</button>
+     <button type="button" id="migration-scan-cancel" hidden>取消查找</button>
+    </div>
+    <ul id="migration-candidates" hidden></ul>
+   </section>
   </section>
   <button class="sheet-row" id="import-bills"><span><b>导入账单</b><small>通用 CSV / 钱迹模板 / 咔皮记账 Excel · 预览后导入</small></span><span aria-hidden="true">›</span></button>
   <button class="sheet-row" id="export-bills"><span><b>导出账单</b><small>CSV 表格 · 查看或迁移到其他记账应用</small></span><span aria-hidden="true">›</span></button>
   <button class="sheet-row" id="export-backup"><span><b>完整备份</b><small>ZIP · 账单、截图、商户图标及账户</small></span><span aria-hidden="true">›</span></button>
-  <button class="sheet-row" id="restore-backup"><span><b>恢复备份</b><small>支持 ZIP 与旧版 JSON，保留已有编辑</small></span><span aria-hidden="true">›</span></button>
+  <button class="sheet-row" id="restore-backup" aria-controls="restore-status"><span><b>恢复备份</b><small>ZIP <span data-migration-gate>${migrationGateLabel()}</span> · 带资产旧版 JSON 仅预览</small></span><span aria-hidden="true">›</span></button>
+  <p id="restore-status" role="status"></p>
+  <section id="legacy-json-preview" aria-labelledby="legacy-json-title" tabindex="0" hidden></section>
+  <div class="backup-actions"><button type="button" id="restore-cancel" hidden>取消选择</button></div>
   <button class="sheet-row" id="cloud-backup-entry"><span><b>云端备份</b><small>WebDAV / S3 兼容存储 · 手动备份与恢复指引</small></span><span aria-hidden="true">›</span></button>`,{panel:true,subtitle:'旧版迁移、账单导入导出与备份',full:true});
+ backupFlow={operation:null,discovery:null,opening:null};
  $('migration-backup').onclick=openMigrationGuide;
+ $('migration-manual').onclick=openManualMigration;
+ $('migration-selection-cancel').onclick=()=>cancelBackupOperation('已取消选择，可重新选择备份。');
+ $('migration-refresh').onclick=scanMigrationCandidates;
+ $('migration-scan-cancel').onclick=cancelMigrationScan;
  $('import-bills').onclick=()=>{closeSheet();native?.importBills?.()};
  $('export-bills').onclick=()=>showBillExport();
  $('export-backup').onclick=()=>{closeSheet();native?.backup?.('export')};
- $('restore-backup').onclick=()=>{closeSheet();native?.backup?.('restore')};
+ $('restore-backup').onclick=openBackupRestore;
+ $('restore-cancel').onclick=()=>cancelBackupOperation('已取消选择，可重新选择备份。');
  $('cloud-backup-entry').onclick=()=>{closeSheet();refresh();setTimeout(showCloudBackup,120)};
 }
 function cloudSize(bytes){if(!bytes)return '大小未知';const units=['B','KB','MB','GB'];let value=bytes,index=0;while(value>=1024&&index<units.length-1){value/=1024;index++}return (index?value.toFixed(1):value)+' '+units[index]}
@@ -1240,10 +1722,8 @@ document.querySelectorAll('[data-payment-default-category]').forEach(select=>sel
 document.querySelectorAll('[data-payment-app]').forEach(button=>button.onclick=()=>{if(!native?.setPaymentApplication){notify('请在 Android 应用中设置支付自动识别');return}const enabling=button.getAttribute('aria-checked')!=='true';markPending(button.dataset.paymentApp,enabling?'正在开启…':'正在关闭…');native.setPaymentApplication(button.dataset.paymentApp,enabling);refreshSoon()});
 $('vision-ai-entry').onclick=()=>openSettingsPanel('vision-ai','AI','可选视觉识别：失败时回退本机识别，自动记账截图永不上传');
 $('vision-ai-back').onclick=()=>go('settings');
-$('merchant-profiles-entry').onclick=()=>{
- drawMerchantProfiles();
- openSettingsPanel('merchant-profiles','商户知识库','记住商户所属分类，下次自动带入');
-};
+$('merchant-profiles-entry').onclick=openMerchantProfiles;
+$('merchant-migration-entry').onclick=openMigratedMerchants;
 $('merchant-profiles-back').onclick=()=>go('settings');
 $('vision-ai-provider').onchange=()=>{const provider=(visionAi?.providers||[]).find(p=>p.id===$('vision-ai-provider').value);if(provider){$('vision-ai-base-url').value=provider.baseUrl;$('vision-ai-model').value=provider.model}};
 $('vision-ai-toggle').onclick=()=>{const next=$('vision-ai-toggle').getAttribute('aria-checked')!=='true';if(next&&!$('vision-ai-consent').checked){notify('请先勾选截图上传说明');return}$('vision-ai-toggle').setAttribute('aria-checked',String(next))};

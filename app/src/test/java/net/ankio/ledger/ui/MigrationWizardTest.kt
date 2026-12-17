@@ -150,4 +150,37 @@ class MigrationWizardTest {
         assertTrue(reportTitle(report).contains("成功"))
         assertTrue(reportSummary(report).contains("采集已暂停"))
     }
+
+    @Test fun replayReportDisplaysOriginalBatchWithoutClaimingCaptureIsPaused() {
+        val report = MigrationReport.result("COMMITTED", "对账通过，采集已暂停", syntheticPlan("full"))
+        val text = reportSummary(report, historical = true)
+        assertTrue(text.contains(report.batchId))
+        assertTrue(text.contains("采集状态未改变"))
+        assertFalse(text.contains("采集已暂停"))
+    }
+
+    @Test fun submissionReportKeepsReceiptStatesAndRetryRulesDistinct() {
+        val plan = syntheticPlan("full")
+        val pending = submissionPresentation(MigrationSubmission.Attempt(
+            MigrationReport.result("BLOCKED", "", plan), ReceiptLookup.Pending))
+        assertEquals("迁移待恢复", pending.title)
+        assertTrue(pending.summary.contains("重新启动"))
+        assertFalse(pending.canReselect)
+
+        val bad = submissionPresentation(MigrationSubmission.Attempt(
+            MigrationReport.result("LOCKED", "合成回执损坏证据", plan), ReceiptLookup.BadReceipt(null, "损坏")))
+        assertEquals("迁移回执无法核验", bad.title)
+        assertTrue(bad.summary.contains("合成回执损坏证据"))
+        assertFalse(bad.canReselect)
+
+        val invalid = submissionPresentation(MigrationSubmission.Attempt(
+            MigrationReport.result("BLOCKED", "", plan), ReceiptLookup.Invalid))
+        assertEquals("备份未通过校验", invalid.title)
+        assertTrue(invalid.canReselect)
+
+        val locked = submissionPresentation(MigrationSubmission.Attempt(MigrationReport.result("LOCKED", "", plan)))
+        assertEquals("已停止写入 · 等待恢复", locked.title)
+        assertTrue(locked.summary.contains("重新启动"))
+        assertFalse(locked.canReselect)
+    }
 }

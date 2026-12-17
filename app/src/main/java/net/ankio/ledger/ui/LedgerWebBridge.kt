@@ -33,6 +33,11 @@ import net.ankio.ledger.data.paymentProvider
 import net.ankio.ledger.ledger
 import org.json.JSONArray
 import org.json.JSONException
+import net.ankio.ledger.data.DiscoverySource
+import net.ankio.ledger.data.MIGRATION_WRITES_ENABLED
+import net.ankio.ledger.data.MigrationErrorCode
+import net.ankio.ledger.data.ReceiptLookup
+import net.ankio.ledger.data.MerchantNames
 import org.json.JSONObject
 import kotlinx.coroutines.launch
 
@@ -253,7 +258,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
     private fun snapshotViewData(month:String,search:String,limit:Int,direction:String,known:String):JSONObject = try {
         val read=LedgerReadView(app.store)
         val key="${app.revision.value}|$month|$search|$limit|$direction|${app.channels.permitted(ChannelSettings.Channel.OCR)}|${net.ankio.ledger.capture.CaptureRuntime.running}|${net.ankio.ledger.capture.ScreenCaptureService.current!=null}"
-        if(known==key)JSONObject().put("ok",true).put("unchanged",true)
+        if(known==key)JSONObject().put("ok",true).put("unchanged",true).put("migrationWritesEnabled", MIGRATION_WRITES_ENABLED)
         else {
             val view=read.records(month,search,limit=200,direction=direction)
             // Each page is bounded, even when the caller requests more history.
@@ -267,7 +272,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
             view.put("summary",read.summary(month)).put("month",month)
             buildSnapshot(view).put("viewKey",key)
         }
-    } catch(_:Exception) { failure("账本读取失败，请重试") }
+    } catch(_:Exception) { failure("账本读取失败，请重试").put("migrationWritesEnabled", MIGRATION_WRITES_ENABLED) }
 
     private fun buildSnapshot(view:JSONObject?=null):JSONObject = try {
         val disabledCategories = app.store.disabledCategories()
@@ -412,6 +417,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
                 .put("coverage",if(item.packageName=="com.taobao.taobao")"testing" else "adapted"))
         }
         JSONObject().put("ok", true).put("version", BuildConfig.VERSION_NAME)
+            .put("migrationWritesEnabled", MIGRATION_WRITES_ENABLED)
             .put("categoryDisabled", categoryDisabled)
             .put("ledgerView",view?.let { JSONObject().put("hasMore",it.getBoolean("hasMore")).put("summary",it.getJSONObject("summary"))
                 .put("nextCursor",it.opt("nextCursor")?:JSONObject.NULL) }?:JSONObject.NULL)
@@ -439,6 +445,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
     } catch (_: Exception) {
         // An explicit error avoids making a failed read look like an empty ledger.
         failure("账本读取失败，请稍后重试").put("version", BuildConfig.VERSION_NAME)
+            .put("migrationWritesEnabled", MIGRATION_WRITES_ENABLED)
     }
 
     @JavascriptInterface
@@ -650,9 +657,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
                 "请等待识别完成，或重新打开识别记录")
             val original = if (id == 0L) null else (app.store.get(id)
                 ?: throw InvalidInput("账单已不存在，请刷新后重试"))
-            val merchant = if (original?.capture?.source == Source.MANUAL && original.bill.merchant == merchantInput) {
-                merchantInput
-            } else merchantInput.trim().ifBlank { "未填写商户" }
+            val merchant = MerchantNames.edited(original?.bill?.merchant, merchantInput)
             checkInput(original?.bill?.refund == null || original.state == RecordState.POSTED,
                 "退款需先选择原账单，不能另记为一笔支出")
             val refund = original?.bill?.refund
@@ -1101,9 +1106,8 @@ class LedgerWebBridge(private val activity: MainActivity) {
     @JavascriptInterface
     fun setScreenshotRetention(days:Int):String = try {
         checkInput(days in setOf(7,30,90,0),"截图保留期限无效")
-        app.screenshots.setRetentionDays(days)
-        app.screenshots.cleanup()
-        JSONObject().put("ok",true).put("storage",app.screenshots.stats()).toString()
+        val stats = app.store.setScreenshotRetentionDays(days)
+        JSONObject().put("ok",true).put("storage",stats).toString()
     } catch(_:Exception) { failure("无法更新截图保留设置").toString() }
 
     @JavascriptInterface
@@ -1114,6 +1118,22 @@ class LedgerWebBridge(private val activity: MainActivity) {
             "restore" -> onMain { activity.restoreBackup() }
         }
     }
+
+    @JavascriptInterface
+    fun openBackupMigration(requestId: String) = onMain { activity.openBackupMigration(requestId) }
+
+    @JavascriptInterface
+    fun discoverBackupMigration(requestId: String) = onMain { activity.discoverBackupMigration(requestId) }
+
+    @JavascriptInterface
+    fun selectBackupMigrationCandidate(requestId: String, discoveryRequestId: String, candidateId: String) =
+        onMain { activity.selectBackupMigrationCandidate(requestId, discoveryRequestId, candidateId) }
+
+    @JavascriptInterface
+    fun openBackupRestore(requestId: String) = onMain { activity.restoreBackup(requestId) }
+
+    @JavascriptInterface
+    fun cancelBackupRequest(requestId: String) = onMain { activity.cancelBackupRequest(requestId) }
 
     // ---- 云端备份 ----
 
@@ -1574,4 +1594,90 @@ class LedgerWebBridge(private val activity: MainActivity) {
         const val MAX_SAFE_INTEGER = 9_007_199_254_740_991L
         val DECIMAL = Regex("[0-9]+(?:\\.[0-9]{1,2})?")
     }
+}
+
+
+internal class BackupRequestSlot {
+    class Token(val id: String?)
+
+    private var active: Token? = null
+
+    fun begin(id: String?) = Token(id).also { active = it }
+    fun isCurrent(token: Token) = active === token
+    fun clear() { active = null }
+    fun cancel(id: String): Boolean {
+        if (active?.id != id) return false
+        clear()
+        return true
+    }
+}
+
+internal data class BackupDisplayRow(
+    val id: String, val displayName: String, val size: Long?, val modifiedAt: Long?, val source: DiscoverySource
+)
+
+internal class BackupCandidateRound<T>(rows: Map<String, T>, unavailable: Set<DiscoverySource> = emptySet(),
+                                       private val source: (T) -> DiscoverySource) {
+    private val candidates = rows.toMutableMap()
+    private val unavailableSet = unavailable.toMutableSet()
+    val rows: Map<String, T> get() = candidates
+    val unavailableSources: Set<DiscoverySource> get() = unavailableSet
+
+    fun invalidate(id: String, treeRevoked: Boolean) {
+        val row = candidates[id] ?: return
+        if (treeRevoked && source(row) == DiscoverySource.SAF_TREE) {
+            candidates.values.removeAll { source(it) == DiscoverySource.SAF_TREE }
+            unavailableSet += DiscoverySource.SAF_TREE
+        } else candidates.remove(id)
+    }
+}
+
+internal val MigrationErrorCode.backupNotice: String get() = when (this) {
+    MigrationErrorCode.E_BAD_UTF8 -> "备份包含损坏的 UTF-8 字节，请重新从旧版导出。"
+    MigrationErrorCode.E_BAD_ZIP -> "ZIP 备份已损坏或校验失败，请重新导出原始 ZIP。"
+    MigrationErrorCode.E_CSV -> "CSV 只包含账单汇总，请选择旧版导出的完整备份。"
+    MigrationErrorCode.E_RAW_DB -> "裸 SQLite 数据库无法直接预览，请选择旧版导出的完整备份。"
+    MigrationErrorCode.E_BAD_IMAGE -> "备份图片无法通过校验，请重新导出备份。"
+    MigrationErrorCode.E_REVOKED -> "备份已不可访问，请刷新列表或手动选取文件。"
+    MigrationErrorCode.E_TREE_REVOKED -> "目录授权已失效，请重新授权或手动选取文件。"
+    MigrationErrorCode.E_LOCKED -> "迁移已锁定，请保留原始备份，重新启动后复核。"
+    MigrationErrorCode.E_BAD_RECEIPT -> "迁移回执无法核验，请保留原始备份，等待恢复复核。"
+    MigrationErrorCode.E_PENDING_RECEIPT -> "迁移待恢复，请保留原始备份，重新启动后复核。"
+    MigrationErrorCode.E_INVALID -> "备份无法校验，请选择旧版原始 ZIP 或 JSON。"
+    MigrationErrorCode.E_UNAVAILABLE -> "暂时无法核验迁移回执，请稍后重试。"
+}
+
+internal data class BackupPreviewOutcome(val status: String, val error: MigrationErrorCode?)
+
+internal fun backupReceiptPreviewOutcome(receipt: ReceiptLookup): BackupPreviewOutcome = BackupPreviewOutcome(
+    when (receipt) {
+        ReceiptLookup.Absent -> "ZIP_PREVIEW"
+        is ReceiptLookup.Committed -> "HISTORICAL_COMMITTED"
+        ReceiptLookup.Pending -> "PENDING_RECEIPT"
+        is ReceiptLookup.BadReceipt -> "BAD_RECEIPT"
+        ReceiptLookup.Invalid, ReceiptLookup.Unavailable -> "ERROR"
+    }, receipt.errorCode
+)
+
+internal fun backupPreviewPayload(requestId: String, status: String, summary: JSONObject? = null,
+                                  error: MigrationErrorCode? = null): JSONObject =
+    JSONObject().put("requestId", requestId).put("status", status).apply {
+        if (summary != null) put("summary", summary)
+        if (error != null) put("errorCode", error.name)
+        if (error == MigrationErrorCode.E_TREE_REVOKED) {
+            put("unavailableSources", org.json.JSONArray(listOf(DiscoverySource.SAF_TREE.name)))
+        }
+    }
+
+internal fun backupDiscoveryPayload(
+    requestId: String, status: String, oldAppVisible: Boolean? = null,
+    rows: List<BackupDisplayRow>? = null, unavailableSources: Set<DiscoverySource>? = null
+): JSONObject = JSONObject().put("requestId", requestId).put("status", status).apply {
+    if (oldAppVisible != null) put("oldAppVisible", oldAppVisible)
+    if (rows != null) put("rows", org.json.JSONArray(rows.map { row ->
+        JSONObject().put("id", row.id).put("displayName", row.displayName)
+            .put("size", row.size ?: JSONObject.NULL).put("modifiedAt", row.modifiedAt ?: JSONObject.NULL)
+            .put("source", row.source.name)
+    }))
+    if (unavailableSources != null) put("unavailableSources", org.json.JSONArray(unavailableSources.map { it.name }))
 }

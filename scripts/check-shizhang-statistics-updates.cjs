@@ -81,6 +81,7 @@ function fixture() {
       const records = selected(from, through, reimbursement, this.syntheticSample || (this.dual ? dualRows : rows))
         .filter(row => row.direction === direction).filter(row => !drill ||
         drill.type === 'merchant' && (row.id % 2 ? 'm1' : 'm2') === drill.key ||
+        drill.type === 'account' && drill.key === 'unknown' && !row.accountUid ||
         drill.type === 'categoryTree' && categoryParent(row.category) === drill.key ||
         drill.type === 'categoryExact' && row.category === drill.key)
         .filter(row => !cursor || row.occurredAt < cursor.occurredAt || row.occurredAt === cursor.occurredAt && row.id < cursor.id)
@@ -97,6 +98,19 @@ function fixture() {
 async function checkReviewedRegressions(browser) {
   const heat = date => `.stats-heat-month button[data-heat-date="${date}"]`;
   const cases = {
+    '旧桥未关联账户文案、原查询键与账单详情': async page => {
+      await page.evaluate(() => go('stats'));
+      await waitForStatistics(page);
+      await page.locator('[data-stats-tab="structure"]').click();
+      const account = page.locator('[data-stats-dimension="accounts"] button');
+      assert.match(await account.innerText(), /未关联账户/);
+      await account.click();
+      assert.equal(await page.locator('#sheet-title').innerText(), '未关联账户');
+      assert.deepEqual(await page.evaluate(() => LedgerNative.queries.at(-1).drill), {type: 'account', key: 'unknown'});
+      await page.locator('#sheet [data-category-record]').click();
+      await page.locator('#record-panel').waitFor();
+      assert.equal(await page.locator('#record-account').innerText(), '未关联账户');
+    },
     '旧 Chromium 与旧桥': async page => {
       await page.evaluate(() => go('stats'));
       await waitForStatistics(page);
@@ -476,7 +490,7 @@ async function checkPreview(browser) {
   assert.deepEqual(required.top.filter(row => row.direction === 'EXPENSE').map(row => row.id), [3, 2]);
   for (const [key, type, value, amount, count, label] of [
     ['merchants', 'merchant', 'text:合成店', 1790, 3, '合成店'], ['merchants', 'merchant', 'unfilled', 0, 1, '未填写商家'],
-    ['accounts', 'account', 'account:account-fixture', 1790, 3, '合成账户'], ['accounts', 'account', 'unknown', 0, 1, '未知账户'],
+    ['accounts', 'account', 'account:account-fixture', 1790, 3, '合成账户'], ['accounts', 'account', 'unknown', 0, 1, '未关联账户'],
     ['hours', 'hour', '9', 1800, 2, '09:00'], ['weekdays', 'weekday', '7', 1800, 2, '周日'],
     ['amountBands', 'amountBand', 'negative', -10, 1, '负净额'], ['amountBands', 'amountBand', 'zero', 0, 1, '0 元']]) {
     assert.deepEqual(year[key].find(row => row.direction === 'EXPENSE' && row.key === value),

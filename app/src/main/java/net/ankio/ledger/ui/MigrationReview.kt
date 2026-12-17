@@ -3,19 +3,94 @@ package net.ankio.ledger.ui
 import net.ankio.ledger.core.Money
 import net.ankio.ledger.data.*
 import org.json.JSONObject
+import java.io.File
+import java.io.FilterInputStream
+import java.io.InputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal fun ValidatedBackup.canMergeLegacyJson() = accounts.isEmpty() && transfers.isEmpty() &&
     defaultAccountUid == null && channelDefaultAccounts.isEmpty() &&
     records.none { it.accountUid != null || it.accountEffect != 0L }
 
+internal sealed interface LeasedBackupPreview {
+    data class Zip(val source: ImportPreview, val lease: InputLease) : LeasedBackupPreview
+    data class Json(val preview: LegacyJsonPreview) : LeasedBackupPreview
+}
+
+internal class MigrationPreviewFailure(val errorCode: MigrationErrorCode, message: String) : java.io.IOException(message)
+
+/** 从所选流建立一份私有快照。ZIP 的所有权交给向导，JSON 核验完即释放。 */
+internal fun leaseBackupPreview(raw: InputStream, cacheDir: File, forRestore: Boolean,
+                                checkCancelled: () -> Unit = {},
+                                imageCheck: (ByteArray) -> Unit = ArchiveManifest::checkImage,
+                                classifySnapshot: ((File) -> BackupContent)? = null): LeasedBackupPreview {
+    val input = object : FilterInputStream(raw) {
+        override fun read(): Int { checkCancelled(); return super.read() }
+        override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+            checkCancelled()
+            return super.read(bytes, offset, length)
+        }
+    }.buffered()
+    input.mark(4)
+    val zip = input.read() == 0x50 && input.read() == 0x4b
+    if (zip && (input.read() != 0x03 || input.read() != 0x04)) throw MigrationPreviewFailure(MigrationErrorCode.E_BAD_ZIP, "ZIP 备份已损坏")
+    input.reset()
+    val lease = MigrationInputCache(cacheDir, MigrationQaCheckpoints::hit).capture(input, if (zip) SourceKind.ZIP else SourceKind.LEGACY_JSON_READ_ONLY)
+    var transferred = false
+    try {
+        checkCancelled()
+        // 分类回调只核验已暂存的私有快照，不再访问提供程序。
+        // UNSUPPORTED 仍走严格 JSON 解析，以便区分坏 UTF-8、CSV 与裸 SQLite。
+        val content = classifySnapshot?.invoke(lease.file)
+        if (content == BackupContent.DAMAGED_ZIP) {
+            throw MigrationPreviewFailure(MigrationErrorCode.E_BAD_ZIP, "ZIP 备份已损坏")
+        }
+        if (content == BackupContent.ZIP || (content == null && zip)) {
+            val source = ArchiveManifest.inspectZip(lease.file, cacheDir.usableSpace, imageCheck)
+            if (source.issues.isNotEmpty()) {
+                val code = if (source.sections["images"] == "CORRUPT") MigrationErrorCode.E_BAD_IMAGE
+                    else MigrationErrorCode.E_BAD_ZIP
+                throw MigrationPreviewFailure(code, source.issues.joinToString("；"))
+            }
+            check(source.kind == SourceKind.ZIP && source.sourceHash == lease.sha256)
+            return LeasedBackupPreview.Zip(source, lease).also { transferred = true }
+        }
+        val preview = lease.file.inputStream().use { LegacyJsonPreview.read(it, forRestore = forRestore) }
+        check(preview.source.sourceHash == lease.sha256)
+        return LeasedBackupPreview.Json(preview)
+    } finally {
+        if (!transferred) lease.close()
+    }
+}
+
 internal class MigrationApproval(
     private val plan: ImportPlan,
-    private val submit: ((ImportPlan) -> MigrationReport)?
+    private val submit: ((ImportPlan) -> MigrationReport)? = null
 ) {
     private val active = AtomicBoolean(true)
 
     fun cancel() = active.set(false)
+
+    /** 提交层验证快照和回执，只有无历史回执时才读取并重验写入目标。 */
+    fun applyVerified(source: ImportPreview, commit: (ImportPlan) -> MigrationSubmission): MigrationSubmission? {
+        if (!plan.canApply || !active.get()) return null
+        if (source.kind != SourceKind.ZIP || source.issues.isNotEmpty() || source.sourceHash != plan.sourceHash ||
+            !source.sourceHash.matches(migrationDigestPattern)) {
+            cancel()
+            return null
+        }
+        if (!active.compareAndSet(true, false)) return null
+        return commit(plan).also { result ->
+            when (result) {
+                is MigrationSubmission.Historical -> check(result.sourceHash == source.sourceHash &&
+                    result.report.status == "COMMITTED" && result.report.batchId.matches(migrationDigestPattern)) {
+                    "历史回执与已核验来源不匹配"
+                }
+                is MigrationSubmission.Attempt -> check(result.report.status != "COMMITTED" ||
+                    result.report.batchId == plan.batchId) { "迁移回执批次不匹配" }
+            }
+        }
+    }
 
     fun applyChecked(source: ImportPreview, target: TargetSnapshot): MigrationReport? {
         if (submit == null || !plan.canApply || !active.get()) return null
@@ -57,9 +132,13 @@ internal fun ImportPlan.confirmBalance(balance: MigrationBalance, manual: String
     return MigrationPlanner.planImport(source, target, next)
 }
 
-internal fun MigrationEntity.options(): List<String> = buildList {
+internal const val APPEND_HISTORY = "APPEND_HISTORY"
+internal const val APPEND_HISTORY_CHOICE = "保留本地，补入旧截图与识别历史"
+
+internal fun MigrationEntity.options(hasHistoryTarget: Boolean = false): List<String> = buildList {
     if (kind == "account") add("MAP")
     if (action == "REVIEW" && kind in setOf("record", "transfer")) add("INSERT")
+    if (kind == "record" && action == "REVIEW" && hasHistoryTarget) add(APPEND_HISTORY)
     if (action == "CONFLICT" && kind in setOf("record", "config", "channelDefaultAccounts", "merchantChoices",
             "merchantProfiles", "forgottenThrough", "confirmedAliases", "categoryOrder", "categoryArchive",
             "categoryIcons", "categoryNames")) add("UPDATE")
@@ -70,6 +149,7 @@ private val labels = mapOf(
     "EMPTY" to "空账本迁移", "MERGE" to "智能合并", "ASSET" to "资产", "LIABILITY" to "负债",
     "INSERT" to "新增", "DUPLICATE" to "完全重复", "REVIEW" to "疑似重复", "CONFLICT" to "冲突",
     "BLOCKED" to "不可导入", "SKIP" to "跳过", "MAP" to "映射", "UPDATE" to "更新",
+    APPEND_HISTORY to "补入旧截图与识别历史",
     "SNAPSHOT" to "采用来源快照，不叠加流水", "MANUAL" to "部分导入，手填期末余额", "DELTA" to "仅计入净影响",
     "POSTED" to "已入账", "PENDING" to "待核", "IGNORED" to "已忽略", "EXPENSE" to "支出",
     "INCOME" to "收入", "UNKNOWN" to "方向未知", "record" to "账单", "records" to "账单",
@@ -162,14 +242,15 @@ internal fun reportTitle(report: MigrationReport) = when (report.status) {
     else -> "已停止写入 · 等待恢复"
 }
 
-internal fun reportSummary(report: MigrationReport): String = with(report) {
+internal fun reportSummary(report: MigrationReport, historical: Boolean = false): String = with(report) {
     fun JSONObject.counts() = namesSet().joinToString("、") { "${migrationLabel(it)} ${getInt(it)}" }.ifEmpty { "无" }
     fun JSONObject.amounts() = namesSet().associateWith { getLong(it) }
     buildString {
-        appendLine("${migrationLabel(mode)} · 批次 ${batchId.take(12)}")
-        if (reason.isNotEmpty()) appendLine(reason)
+        appendLine("${migrationLabel(mode)} · 批次 ${if (historical) batchId else batchId.take(12)}")
+        if (!historical && reason.isNotEmpty()) appendLine(reason)
         if (status == "COMMITTED") {
-            appendLine("已保存对账回执，采集已暂停。请保留原应用和备份。")
+            appendLine(if (historical) "这是原批次的对账回执。本次未写入，采集状态未改变。"
+                else "已保存对账回执，采集已暂停。请保留原应用和备份。")
             appendLine("新增 ${inserted.counts()}\n更新 ${JSONObject(json).getJSONObject("updated").counts()}\n跳过及重复 ${skipped.counts()}")
             val totals = recordTotals.namesSet().associateWith {
                 val row = recordTotals.getJSONObject(it)
@@ -189,7 +270,7 @@ internal fun JSONObject.centsOrNull(key: String) = if (isNull(key)) null else in
 
 internal const val CLOUD_MIGRATION_GUIDE = "请用 WebDAV 或 S3 客户端将原始 ZIP 保存到本机，无需解压。然后打开拾账「设置 → 账单与备份 → 从旧版迁移」，选择原 ZIP 进行预览。"
 
-// 规划器目前只标记疑重，不返回命中的本地键。此处仅生成核对提示，决策和写入仍由规划器负责。
+// 此处生成核对用候选，决策校验和写入由规划器及提交层负责。
 internal fun ImportPlan.localDuplicateCandidates(item: MigrationEntity, local: Map<MigrationKey, String>,
                                                  sourceRow: String?): List<MigrationKey> {
     if (sourceRow == null || item.kind !in setOf("record", "transfer") ||
@@ -217,6 +298,22 @@ internal fun ImportPlan.localDuplicateCandidates(item: MigrationEntity, local: M
             (transactionId != null && transactionId == row.textOrNull("transactionId")) ||
             (identities.isNotEmpty() && identities(row).any { it in identities })
     }.map { it.key }.toList()
+}
+
+internal fun ImportPlan.historyAppendTargets(item: MigrationEntity, candidates: List<MigrationKey>,
+                                            incoming: Map<MigrationKey, String>): List<MigrationKey> {
+    if (kind != SourceKind.ZIP || item.kind != "record" || item.action != "REVIEW") return emptyList()
+    val history = incoming[MigrationKey("histories", item.sourceUid)] ?: return emptyList()
+    if (org.json.JSONArray(history).length() == 0) return emptyList()
+    return candidates.filter { it.kind == "record" }
+}
+
+internal fun ImportPlan.acceptsHistoryAppend(key: MigrationKey, targetUid: String?): Boolean {
+    if (kind != SourceKind.ZIP || key.kind != "record" || targetUid == null) return false
+    fun matches(kind: String, action: String) = entities.singleOrNull {
+        it.kind == kind && it.sourceUid == key.uid
+    }?.let { it.action == action && it.targetUid == targetUid } == true
+    return matches("record", APPEND_HISTORY) && matches("histories", "UPDATE")
 }
 
 // 只呈现核对所需字段，避免带出原文、凭据或附件内容。

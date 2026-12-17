@@ -64,12 +64,12 @@ const RecordExperience=(()=>{
    [$('bill-labels-editor'),$('review-reason'),$('refund-match'),$('original-message'),editor.querySelector('.editor-tools')].forEach(node=>move(node,advanced));
    fields.after(advanced);
    const attachment=document.createElement('section');attachment.id='record-attachment';attachment.className='record-attachment';attachment.innerHTML=`<button id="record-original" type="button">${line('paperclip')}<span>原始付款截图</span>${line('right')}</button><div id="record-originals" hidden></div>`;
-   advanced.after(attachment);move($('capture-gallery'),$('record-originals'));move(editor.querySelector('.scanner'),$('record-originals'));
-   $('record-original').onclick=()=>{const first=(draft.history||[]).find(h=>h.hasScreenshot)||(draft.history||[])[0];if(first){viewHistory(first.sequence);return}if(previewUrl){viewOrPickImage();return}const originals=$('record-originals');originals.hidden=!originals.hidden;$('record-original').setAttribute('aria-expanded',String(!originals.hidden))};
+   advanced.after(attachment);move($('capture-gallery'),attachment);move(editor.querySelector('.scanner'),$('record-originals'));
+   $('record-original').onclick=()=>{const history=orderedCaptureHistory(),first=history.find(h=>h.hasScreenshot)||history[0];if(first){viewHistory(first.sequence);return}if(previewUrl){viewOrPickImage();return}const originals=$('record-originals');originals.hidden=!originals.hidden;$('record-original').setAttribute('aria-expanded',String(!originals.hidden))};
   }
   const a=accounts.find(a=>a.uid===draft.accountUid);
   const income=$('direction').dataset.value==='INCOME',isDefault=a&&(a.isDefault||a.isWechatDefault&&draft.paymentProvider==='wechat'||a.isAlipayDefault&&draft.paymentProvider==='alipay');
-  $('record-attachment').hidden=income;
+  $('record-attachment').hidden=income&&$('capture-gallery').hidden;
   const symbol=a?.kind==='wechat'?'<i class="fa-brands fa-weixin record-wechat" aria-hidden="true"></i>':a?AccountExperience.symbol(a):line('card');
   const accountText=usesDefaultOnSave()?'保存时使用默认账户':accountLabel(draft.accountUid)+(isDefault?' (默认)':'');
   $('record-account').innerHTML='<span class="record-select-surface">'+symbol+`<span class="record-select-value">${escapeText(accountText)}</span>`+line('down')+'</span>';$('record-account').disabled=working;
@@ -78,7 +78,11 @@ const RecordExperience=(()=>{
   $('record-reimbursement-switch').setAttribute('aria-checked',$('reimbursement-yes').getAttribute('aria-pressed'));$('record-reimbursement-switch').disabled=working;
   const reimbursementLabel=document.querySelector('#bill-reimbursement-editor>span');if(reimbursementLabel._recordOriginalHTML==null)reimbursementLabel._recordOriginalHTML=reimbursementLabel.innerHTML;reimbursementLabel.innerHTML=line('receipt')+'标记为待报销';
   const note=editor.querySelector('.note-row');if(!note.querySelector('svg')){note._recordOriginalIcon=note.querySelector('i')?.outerHTML;note.querySelector('i')?.remove();note.insertAdjacentHTML('afterbegin',line('bubble'))}$('note').placeholder='添加备注信息...';
-  $('record-original').querySelector('span').textContent=(draft.history||[]).some(h=>h.hasScreenshot)||previewUrl?'原始付款截图（已智能识别）· 点击查看大图':'原始付款截图未保存';
+  const manualHistory=draft.source==='MANUAL'&&draft.history?.length;
+  const hasOriginal=draft.history?.some(h=>h.hasScreenshot)||previewUrl;
+  $('record-original').querySelector('span').textContent=manualHistory
+   ?(hasOriginal?'历史截图 · 点击查看大图':'历史截图未保存')
+   :(hasOriginal?'原始付款截图（已智能识别）· 点击查看大图':'原始付款截图未保存');
   editor.querySelector('.card-heading .pending').textContent=draft.state==='POSTED'?(draft.source==='MANUAL'?'已入账':'已自动入账 ✓'):'待确认';
   mirror('merchant');mirror('amount');updateAmountSign();
  }

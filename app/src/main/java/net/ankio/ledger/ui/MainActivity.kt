@@ -9,6 +9,11 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.Build
+import android.os.CancellationSignal
+import android.os.OperationCanceledException
+import android.os.Process
+import android.content.pm.PackageManager
+import android.provider.DocumentsContract
 import android.provider.Settings
 import android.view.WindowInsets
 import android.view.View
@@ -33,7 +38,9 @@ import net.ankio.ledger.data.*
 import net.ankio.ledger.ledger
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.util.UUID
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 
 /** Bundled HTML is the presentation layer; all ledger operations stay in the native local store. */
 class MainActivity : Activity() {
@@ -41,12 +48,33 @@ class MainActivity : Activity() {
     internal var migrationTargetReader: (() -> TargetSnapshot?)? = null
     private val migrationWizard = MigrationWizard(this,
         readTarget = { migrationTargetReader?.invoke() },
-        submit = if (MIGRATION_WRITES_ENABLED) { uri, plan ->
-            ledger.store.applyMigration(uri, plan).also { if (it.status == "COMMITTED") ledger.changed() }
+        submit = if (MIGRATION_WRITES_ENABLED) { lease, plan ->
+            ledger.store.applyMigration(lease, plan)
         } else null
     )
 
-    internal fun openMigrationWizard() = migrationWizard.open()
+    internal fun openMigrationWizard() = legacyMergeToken == null && migrationWizard.open()
+
+    private val backupDiscovery by lazy { LegacyBackupDiscovery(this) }
+    private val backupSelection = BackupRequestSlot()
+    private val backupScan = BackupRequestSlot()
+    private var backupSelectionJob: Job? = null
+    private var legacyMergeToken: BackupRequestSlot.Token? = null
+    private var backupScanJob: Job? = null
+    private var backupScanSignal: CancellationSignal? = null
+    private var wizardSelection = false
+    private var selectionCandidate: Pair<BackupScanRound, String>? = null
+    private var wizardScan = false
+    private var wizardTree: Uri? = null
+    private data class BackupScanRound(
+        val token: BackupRequestSlot.Token, val tree: Uri?, val oldAppVisible: Boolean,
+        val candidates: BackupCandidateRound<BackupCandidate>
+    )
+    private var shownCandidates: BackupScanRound? = null
+    private enum class BackupPickerKind { RESTORE, WIZARD, TREE }
+    private data class BackupPicker(val code: Int, val token: BackupRequestSlot.Token, val kind: BackupPickerKind)
+    private var backupPicker: BackupPicker? = null
+    private var nextBackupPicker = RESTORE_REQUEST
 
     private var cloudMigrationGuide: MintDialog? = null
 
@@ -112,6 +140,7 @@ class MainActivity : Activity() {
         }
         forkUpdate.restoreState(savedInstanceState)
         billReports.restore()
+        nextBackupPicker = savedInstanceState?.getInt("nextBackupPicker", RESTORE_REQUEST) ?: RESTORE_REQUEST
         nextImageRequest = savedInstanceState?.getInt("nextImageRequest", IMAGE_REQUEST) ?: IMAGE_REQUEST
         pendingImageRequest = savedInstanceState?.getInt("pendingImageRequest")?.takeIf { it > 0 }
         imageTaskId = savedInstanceState?.getLong("imageTaskId")?.takeIf { it > 0 }
@@ -536,6 +565,7 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         forkUpdate.saveState(outState)
         outState.putInt("nextImageRequest", nextImageRequest)
+        outState.putInt("nextBackupPicker", nextBackupPicker)
         pendingImageRequest?.let { outState.putInt("pendingImageRequest", it) }
         imageTaskId?.let { outState.putLong("imageTaskId", it) }
         imageContext?.let { outState.putString("imageContext", it) }
@@ -550,6 +580,8 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         cloudMigrationGuide?.dismiss()
         migrationWizard.destroy()
+        clearBackupSelection()
+        clearBackupScan()
         popupPreview?.dismiss()
         if (::webView.isInitialized) {
             forkUpdate.destroy()
@@ -737,14 +769,368 @@ class MainActivity : Activity() {
         type="application/json";addCategory(Intent.CATEGORY_OPENABLE)
         putExtra(Intent.EXTRA_TITLE,"拾账识别诊断-${java.time.LocalDate.now()}.json")
     }, DIAGNOSTICS_REQUEST) }
-    fun restoreBackup() { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-        type="*/*";putExtra(Intent.EXTRA_MIME_TYPES,arrayOf("application/zip","application/json","application/octet-stream","application/x-zip-compressed"));addCategory(Intent.CATEGORY_OPENABLE)
-    }, RESTORE_REQUEST) }
+    fun restoreBackup() = restoreBackup(null)
+
+    internal fun restoreBackup(requestId: String?) = pickBackup(BackupPickerKind.RESTORE, requestId)
+    internal fun pickWizardBackup() = pickBackup(BackupPickerKind.WIZARD, null)
+    internal fun pickWizardBackupDirectory() = pickBackup(BackupPickerKind.TREE, null)
+
+    private fun pickBackup(kind: BackupPickerKind, requestId: String?) {
+        if (migrationWizard.isCommitting || legacyMergeToken != null) {
+            if (requestId != null) dispatch("backupRestorePreview", backupPreviewPayload(requestId, "ERROR",
+                error = MigrationErrorCode.E_LOCKED).toString())
+            return
+        }
+        val token = beginBackupSelection(requestId, kind != BackupPickerKind.RESTORE)
+        if (kind != BackupPickerKind.RESTORE) clearBackupScan()
+        val code = nextBackupPicker
+        nextBackupPicker = if (code == RESTORE_REQUEST || code == 0x3fff) 0x2000 else code + 1
+        backupPicker = BackupPicker(code, token, kind)
+        try {
+            val intent = Intent(if (kind == BackupPickerKind.TREE) Intent.ACTION_OPEN_DOCUMENT_TREE else Intent.ACTION_OPEN_DOCUMENT)
+                .putExtra(Intent.EXTRA_LOCAL_ONLY, true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (kind != BackupPickerKind.TREE) intent.setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
+            startActivityForResult(intent, code)
+        } catch (_: Exception) {
+            finishBackupSelection(token, "ERROR")
+            if (kind != BackupPickerKind.RESTORE) migrationWizard.guide("无法打开系统选择器，请重试。")
+        }
+    }
+
+    internal fun openBackupMigration(requestId: String) {
+        val opened = openMigrationWizard()
+        if (opened) clearBackupSelection()
+        dispatch("backupMigrationOpened", JSONObject().put("requestId", requestId).put("ok", opened).toString())
+    }
+
+    internal fun discoverBackupMigration(requestId: String) = scanBackups(requestId)
+    internal fun discoverWizardBackups() = scanBackups(null)
+
+    private fun scanBackups(requestId: String?) {
+        if (requestId == null && legacyMergeToken != null) return
+        clearBackupScan()
+        if (requestId == null) {
+            clearBackupSelection()
+            migrationWizard.checking("查找本机备份")
+        }
+        val token = backupScan.begin(requestId)
+        wizardScan = requestId == null
+        val signal = CancellationSignal().also { backupScanSignal = it }
+        val tree = wizardTree
+        backupScanJob = uiScope.launch {
+            try {
+                val state = withContext(Dispatchers.IO) { backupDiscovery.scan(tree, signal) }
+                if (!backupScan.isCurrent(token)) return@launch
+                val candidates = state.rows.associateBy { UUID.randomUUID().toString() }
+                val round = BackupScanRound(token, tree, state.oldAppVisible,
+                    BackupCandidateRound(candidates, state.unavailableSources, BackupCandidate::source))
+                shownCandidates = round
+                if (requestId == null) {
+                    showWizardCandidates(round)
+                } else {
+                    val rows = candidates.map { (id, file) ->
+                        BackupDisplayRow(id, file.displayName, file.size, file.modifiedAt, file.source)
+                    }
+                    dispatch("backupDiscovery", backupDiscoveryPayload(requestId, "OK", state.oldAppVisible,
+                        rows, state.unavailableSources).toString())
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (!backupScan.isCurrent(token)) return@launch
+                val status = if (error is OperationCanceledException) "CANCELLED" else "ERROR"
+                if (requestId == null) migrationWizard.guide("无法查找备份，请手动选择或重新授权。")
+                else dispatch("backupDiscovery", backupDiscoveryPayload(requestId, status).toString())
+            }
+        }
+    }
+
+    private fun showWizardCandidates(round: BackupScanRound, notice: String? = null) {
+        val rows = round.candidates.rows.entries.toList()
+        migrationWizard.showCandidates(DiscoveryState(round.oldAppVisible, rows.map { it.value },
+            round.candidates.unavailableSources.toSet()), notice = notice, select = { index ->
+            selectBackupCandidate(null, round, rows[index].key)
+        })
+    }
+
+    internal fun selectBackupMigrationCandidate(requestId: String, discoveryRequestId: String, candidateId: String) {
+        val round = shownCandidates?.takeIf { it.token.id == discoveryRequestId }
+        if (round == null) {
+            dispatch("backupRestorePreview", backupPreviewPayload(requestId, "REVOKED",
+                error = MigrationErrorCode.E_REVOKED).toString())
+            return
+        }
+        selectBackupCandidate(requestId, round, candidateId)
+    }
+
+    private fun selectBackupCandidate(requestId: String?, round: BackupScanRound, candidateId: String) {
+        if (legacyMergeToken != null) {
+            if (requestId != null) dispatch("backupRestorePreview", backupPreviewPayload(requestId, "ERROR",
+                error = MigrationErrorCode.E_LOCKED).toString())
+            return
+        }
+        if (shownCandidates !== round || !backupScan.isCurrent(round.token)) return
+        val row = round.candidates.rows[candidateId]
+        if (row == null) {
+            if (requestId != null) dispatch("backupRestorePreview", backupPreviewPayload(requestId, "REVOKED",
+                error = MigrationErrorCode.E_REVOKED).toString())
+            return
+        }
+        val token = beginBackupSelection(requestId, requestId == null)
+        selectionCandidate = round to candidateId
+        inspectBackup(token, row.uri, forRestore = false, inWizard = requestId == null)
+    }
+
+    private fun invalidateBackupCandidate(): MigrationErrorCode {
+        val (round, id) = selectionCandidate ?: return MigrationErrorCode.E_REVOKED
+        if (shownCandidates !== round || !backupScan.isCurrent(round.token)) return MigrationErrorCode.E_REVOKED
+        val row = round.candidates.rows[id] ?: return MigrationErrorCode.E_REVOKED
+        val treeRevoked = row.source == DiscoverySource.SAF_TREE && round.tree?.let { tree ->
+            val authority = tree.authority ?: return@let false
+            val grant = DocumentsContract.buildTreeDocumentUri(authority, DocumentsContract.getTreeDocumentId(tree))
+            checkUriPermission(grant, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) !=
+                PackageManager.PERMISSION_GRANTED
+        } == true
+        round.candidates.invalidate(id, treeRevoked)
+        if (treeRevoked && wizardTree == round.tree) wizardTree = null
+        return if (treeRevoked) MigrationErrorCode.E_TREE_REVOKED else MigrationErrorCode.E_REVOKED
+    }
+
+    internal fun cancelBackupRequest(requestId: String) {
+        if (legacyMergeToken?.id != requestId && backupSelection.cancel(requestId)) clearBackupSelection()
+        if (backupScan.cancel(requestId)) clearBackupScan()
+    }
+
+    internal fun leaveWizardBackupCandidates() {
+        if (wizardScan) clearBackupScan()
+    }
+
+    internal fun cancelWizardBackupRequests() {
+        if (wizardSelection) clearBackupSelection()
+        leaveWizardBackupCandidates()
+        wizardTree = null
+    }
+
+    private fun clearBackupScan() {
+        if (selectionCandidate != null) clearBackupSelection()
+        backupScan.clear()
+        backupScanSignal?.cancel()
+        backupScanSignal = null
+        backupScanJob?.cancel()
+        backupScanJob = null
+        shownCandidates = null
+        wizardScan = false
+    }
+
+    private fun clearBackupSelection() {
+        backupSelection.clear()
+        selectionCandidate = null
+        backupPicker = null
+        backupSelectionJob?.cancel()
+        backupSelectionJob = null
+        wizardSelection = false
+    }
+
+    private fun beginBackupSelection(id: String?, fromWizard: Boolean): BackupRequestSlot.Token {
+        clearBackupSelection()
+        wizardSelection = fromWizard
+        return backupSelection.begin(id)
+    }
+
+    private fun backupPreviewEvent(token: BackupRequestSlot.Token, status: String, summary: JSONObject? = null,
+                                   error: MigrationErrorCode? = null) {
+        val id = token.id ?: return
+        dispatch("backupRestorePreview", backupPreviewPayload(id, status, summary, error).toString())
+    }
+
+    private fun finishBackupSelection(token: BackupRequestSlot.Token, status: String, summary: JSONObject? = null,
+                                      error: MigrationErrorCode? = null) {
+        if (!backupSelection.isCurrent(token)) return
+        backupPreviewEvent(token, status, summary, error)
+        releaseBackupSelection()
+    }
+
+    private fun releaseBackupSelection() {
+        backupSelection.clear()
+        backupSelectionJob = null
+        selectionCandidate = null
+        wizardSelection = false
+    }
+
+    private fun inspectBackup(token: BackupRequestSlot.Token, uri: Uri, forRestore: Boolean, inWizard: Boolean) {
+        if (!backupSelection.isCurrent(token)) return
+        if (migrationWizard.isCommitting) {
+            finishBackupSelection(token, "ERROR", error = MigrationErrorCode.E_LOCKED)
+            return
+        }
+        if (inWizard) migrationWizard.checking("校验所选备份")
+        backupPreviewEvent(token, "CHECKING")
+        backupSelectionJob = uiScope.launch {
+            // withContext 被取消时可能丢弃返回值，仍须由调用方回收已经发布的快照。
+            val unclaimedLease = AtomicReference<InputLease>()
+            try {
+                val (selected, receipt, plan) = withContext(Dispatchers.IO) {
+                    val job = coroutineContext.job
+                    val selected = readSelectedBackupPreview({ read -> backupDiscovery.readSelected(uri, read) },
+                        cacheDir, forRestore, checkCancelled = { job.ensureActive() },
+                        classifySnapshot = backupDiscovery::classifySnapshot).also {
+                        if (it is LeasedBackupPreview.Zip) unclaimedLease.set(it.lease)
+                    }
+                    job.ensureActive()
+                    val source = when (selected) {
+                        is LeasedBackupPreview.Zip -> selected.source
+                        is LeasedBackupPreview.Json -> selected.preview.source
+                    }
+                    val receipt = if (selected is LeasedBackupPreview.Zip)
+                        ledger.store.reviewMigrationReceipt(selected.lease, selected.source) else null
+                    val shouldPlan = when (selected) {
+                        is LeasedBackupPreview.Json -> selected.preview.mergeBackup == null
+                        is LeasedBackupPreview.Zip -> receipt == ReceiptLookup.Absent
+                    }
+                    val plan = if (shouldPlan) migrationWizard.planPreview(source) else null
+                    Triple(selected, receipt, plan)
+                }
+                if (!backupSelection.isCurrent(token) || isFinishing || isDestroyed) return@launch
+                if (migrationWizard.isCommitting) {
+                    finishBackupSelection(token, "ERROR", error = MigrationErrorCode.E_LOCKED)
+                    return@launch
+                }
+                when (selected) {
+                    is LeasedBackupPreview.Zip -> {
+                        val checkedReceipt = checkNotNull(receipt)
+                        val outcome = backupReceiptPreviewOutcome(checkedReceipt)
+                        when (checkedReceipt) {
+                            is ReceiptLookup.Committed -> migrationWizard.showHistorical(checkedReceipt.report)
+                            is ReceiptLookup.BadReceipt -> migrationWizard.guide(
+                                "${MigrationErrorCode.E_BAD_RECEIPT.backupNotice}\n${checkedReceipt.diagnosis()}")
+                            ReceiptLookup.Pending, ReceiptLookup.Invalid, ReceiptLookup.Unavailable ->
+                                migrationWizard.guide(checkNotNull(outcome.error).backupNotice)
+                            ReceiptLookup.Absent -> {
+                                migrationWizard.showPreview(selected.source, plan, lease = selected.lease)
+                                unclaimedLease.set(null)
+                            }
+                        }
+                        finishBackupSelection(token, outcome.status, error = outcome.error)
+                    }
+                    is LeasedBackupPreview.Json -> {
+                        val preview = selected.preview
+                        val merge = preview.mergeBackup?.takeIf { forRestore && it.canMergeLegacyJson() }
+                        if (merge != null) mergeLegacyBackup(token, merge)
+                        else {
+                            migrationWizard.showPreview(preview.source, plan, preview)
+                            finishBackupSelection(token, "PREVIEW", preview.summary(plan))
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (!backupSelection.isCurrent(token) || isFinishing || isDestroyed) return@launch
+                val revoked = error is SelectedBackupAccessFailure
+                val round = selectionCandidate?.first
+                val code = if (revoked) invalidateBackupCandidate() else error.backupContentErrorCode()
+                val notice = when {
+                    revoked || code != MigrationErrorCode.E_INVALID -> code.backupNotice
+                    error is IllegalArgumentException || error is java.net.ProtocolException ->
+                        error.message?.take(100) ?: "备份无法校验，请重新选择文件。"
+                    else -> "备份无法校验，请选择旧版原始 ZIP 或 JSON。"
+                }
+                finishBackupSelection(token, if (revoked) "REVOKED" else "ERROR", error = code)
+                if (inWizard) {
+                    if (revoked && round != null) showWizardCandidates(round, notice)
+                    else migrationWizard.guide(notice)
+                }
+                else if (token.id == null) message(notice)
+            } finally {
+                unclaimedLease.getAndSet(null)?.close()
+            }
+        }
+    }
+
+    private suspend fun mergeLegacyBackup(token: BackupRequestSlot.Token, backup: ValidatedBackup) {
+        backupPreviewEvent(token, "CONFIRM_LEGACY_MERGE")
+        if (!confirmLegacyMerge(backup.records.size)) {
+            finishBackupSelection(token, "CANCELLED")
+            return
+        }
+        if (!backupSelection.isCurrent(token) || isFinishing || isDestroyed) return
+        val gate = MigrationGate.process
+        val ticket = gate.ticket()
+        if (migrationWizard.isCommitting || legacyMergeToken != null || ticket == null) {
+            finishBackupSelection(token, "ERROR", error = MigrationErrorCode.E_LOCKED)
+            return
+        }
+        legacyMergeToken = token
+        backupPreviewEvent(token, "MERGING_LEGACY_JSON")
+        try {
+            val count = withContext(Dispatchers.IO) {
+                val job = coroutineContext.job
+                synchronized(ledger.channels) {
+                    job.ensureActive()
+                    if (!gate.valid(ticket)) throw MigrationPreviewFailure(MigrationErrorCode.E_LOCKED, "账本已发生迁移")
+                    ledger.store.guardedWrite {
+                        job.ensureActive()
+                        if (!gate.valid(ticket)) throw MigrationPreviewFailure(MigrationErrorCode.E_LOCKED, "账本已发生迁移")
+                        check(backup.canMergeLegacyJson())
+                        LedgerArchive.PreparedBackup(backup, null, legacy = true).use { prepared ->
+                            try {
+                                LedgerArchive.restoreAndPause(ledger.store, prepared, ledger.channels).also { ledger.changed() }
+                            } catch (error: LedgerArchive.PauseFailed) {
+                                ledger.changed()
+                                throw error
+                            }
+                        }
+                    }
+                }
+            }
+            finishBackupSelection(token, "LEGACY_MERGED")
+            if (!isFinishing && !isDestroyed) message("已合并 $count 笔账单，采集已暂停，可按需开启")
+        } catch (error: LedgerArchive.PauseFailed) {
+            finishBackupSelection(token, "LEGACY_MERGED_PAUSE_FAILED")
+            if (!isFinishing && !isDestroyed) {
+                val sheet = MintDialog(this, "合并完成，请检查采集")
+                sheet.content.addView(sheet.text(error.message.orEmpty()))
+                sheet.action("知道了", true) { sheet.dismiss() }
+                sheet.show()
+            }
+        } catch (error: IllegalStateException) {
+            if (gate.valid(ticket)) throw error
+            finishBackupSelection(token, "ERROR", error = MigrationErrorCode.E_LOCKED)
+            if (token.id == null && !isFinishing && !isDestroyed) message(MigrationErrorCode.E_LOCKED.backupNotice)
+        } finally {
+            legacyMergeToken = null
+        }
+    }
+
+    private suspend fun confirmLegacyMerge(recordCount: Int): Boolean = suspendCancellableCoroutine { result ->
+        val sheet = MintDialog(this, "合并到当前账本？")
+        sheet.content.addView(sheet.text("备份含 $recordCount 笔账单。将合并账单、分类、商户档案和识别截图。\n\n" +
+            "相同标识的账单保留本地版本。同一交易的标识不同时可能重复入账。合并后暂停采集。"))
+        var confirmed = false
+        sheet.action("确认合并", true) {
+            confirmed = true
+            sheet.dismiss()
+        }
+        sheet.action("取消") { sheet.dismiss() }
+        sheet.dialog.setOnDismissListener { if (result.isActive) result.resumeWith(Result.success(confirmed)) }
+        result.invokeOnCancellation { runOnUiThread { sheet.dismiss() } }
+        sheet.show()
+    }
+
     @Deprecated("Native document picker result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
-        if (requestCode == MigrationWizard.REQUEST) {
-            migrationWizard.selected(data?.data?.takeIf { resultCode == RESULT_OK })
+        val picker = backupPicker?.takeIf { it.code == requestCode }
+        if (picker != null) {
+            backupPicker = null
+            val uri = data?.data?.takeIf { resultCode == RESULT_OK }
+            if (uri == null) finishBackupSelection(picker.token, "CANCELLED")
+            else if (picker.kind == BackupPickerKind.TREE) {
+                finishBackupSelection(picker.token, "OPENED")
+                wizardTree = uri
+                discoverWizardBackups()
+            } else inspectBackup(picker.token, uri, forRestore = picker.kind == BackupPickerKind.RESTORE,
+                inWizard = picker.kind == BackupPickerKind.WIZARD)
             return
         }
         if (requestCode == pendingImageRequest) {
@@ -824,89 +1210,7 @@ class MainActivity : Activity() {
                 catch(_:Exception) { message("导出失败，请检查账单或可用空间") }
                 finally { dispatch("fileOperation", "null") }
             }
-            RESTORE_REQUEST -> chooseLocalRestore(uri)
         }
-    }
-
-    private fun chooseLocalRestore(uri: Uri) {
-        val sheet = MintDialog(this, "恢复本地备份？")
-        sheet.content.addView(sheet.text("完整 ZIP 请进入迁移向导，核对内容、缺项与余额。目前仅预览。", 14, MintDialog.MUTED))
-        sheet.action("从旧版迁移（仅预览）", true) {
-            sheet.dismiss()
-            migrationWizard.open(uri)
-        }
-        sheet.content.addView(sheet.text("普通合并仅用于无资产关联的旧 JSON。相同交易的标识不同时可能重复入账。", 14, MintDialog.MUTED))
-        sheet.action("合并到当前账本") {
-            sheet.dismiss()
-            restoreLocal(uri)
-        }
-        sheet.action("取消") { sheet.dismiss() }
-        sheet.show()
-    }
-
-    private fun restoreLocal(uri: Uri) = uiScope.launch {
-        dispatch("fileOperation", JSONObject.quote("正在校验备份"))
-        try {
-            val count = withContext(Dispatchers.IO) {
-                val prepared = requireNotNull(contentResolver.openInputStream(uri)).buffered().use { input ->
-                    input.mark(2)
-                    val zip = input.read() == 0x50 && input.read() == 0x4b
-                    input.reset()
-                    if (zip) {
-                        withContext(Dispatchers.Main) { migrationWizard.open(uri) }
-                        return@withContext null
-                    }
-                    LedgerArchive.read(input, cacheDir)
-                }
-                prepared.use { backup ->
-                    if (!backup.legacy || !backup.backup.canMergeLegacyJson()) {
-                        withContext(Dispatchers.Main) { migrationWizard.open() }
-                        return@withContext null
-                    }
-                    val confirmed = withContext(Dispatchers.Main) {
-                        dispatch("fileOperation", "null")
-                        confirmLocalRestore(backup).also { accepted ->
-                            if (accepted) dispatch("fileOperation", JSONObject.quote("正在合并备份"))
-                        }
-                    }
-                    if (!confirmed) return@withContext null
-                    LedgerArchive.restoreAndPause(ledger.store, backup, ledger.channels)
-                }
-            } ?: return@launch
-            ledger.changed()
-            message("已合并 $count 笔账单，采集已暂停，可按需开启")
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: LedgerArchive.PauseFailed) {
-            ledger.changed()
-            val sheet = MintDialog(this@MainActivity, "合并完成，请检查采集")
-            sheet.content.addView(sheet.text(error.message.orEmpty()))
-            sheet.action("知道了", true) { sheet.dismiss() }
-            sheet.show()
-        } catch (error: Exception) {
-            if (error is LedgerBackup.ProfileLimitExceeded) message(error.message.orEmpty())
-            else message("恢复失败，备份无效或已损坏，现有账单未修改")
-        } finally {
-            dispatch("fileOperation", "null")
-        }
-    }
-
-    private suspend fun confirmLocalRestore(prepared: LedgerArchive.PreparedBackup): Boolean = suspendCancellableCoroutine { result ->
-        val sheet = MintDialog(this, "合并到当前账本？")
-        val summary = "备份含 ${prepared.recordCount} 笔账单。将合并账单、分类、商户档案和识别截图。旧备份可能缺少截图。\n\n" +
-            "相同标识的账单保留本地版本。同一交易的标识不同时会重复入账。合并后暂停采集。"
-        sheet.content.addView(sheet.text(summary))
-        var confirmed = false
-        sheet.action("确认合并", true) {
-            confirmed = true
-            sheet.dismiss()
-        }
-        sheet.action("取消") { sheet.dismiss() }
-        sheet.dialog.setOnDismissListener {
-            if (result.isActive) result.resumeWith(Result.success(confirmed))
-        }
-        result.invokeOnCancellation { runOnUiThread { sheet.dismiss() } }
-        sheet.show()
     }
 
     fun changeChannel(key: String, enabled: Boolean) {

@@ -11,7 +11,7 @@ const extra = Array.from({length: 20}, (_, i) => `合成组${i + 1}`);
 const rejection = '合成分类写入失败';
 
 async function launchOfflineBrowser() {
-  const executablePath = process.env.CHROME_PATH;
+  const executablePath = process.env.CHROMIUM_PATH || process.env.CHROME_PATH;
   const spawn = channel('tracing:child_process.spawn:start');
   function closeInheritedPipes({process: child}) {
     if (child.spawnfile !== executablePath || !child.spawnargs.includes('--remote-debugging-pipe')) return;
