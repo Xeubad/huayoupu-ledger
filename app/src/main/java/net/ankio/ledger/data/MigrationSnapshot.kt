@@ -149,12 +149,29 @@ internal class MigrationSnapshot(val context: Context, val name: String, val db:
         }
         data.put("reimbursement", reimbursement)
         histories(data, active.associateBy { it.id }, refs)
+        registrations(data)
         data.put("attachmentManifest", JSONArray(lengths.map { (path, length) ->
             JSONObject().put("path", path).put("length", length).put("sha256", path.substringAfter('/').removeSuffix(".bin"))
         }))
         val revision = db.migrationQuery("SELECT rev FROM category_generation WHERE id=1") { it.getLong(0) }.singleOrNull() ?: 0
         check(refs == owners() && canonicalJson(prefs) == canonicalJson(preferences()) && dataVersion() == version)
         return TargetSnapshot(revision, data)
+    }
+
+    // 旧库可能没有这张表，缺表按无登记处理。
+    private fun registrations(data: JSONObject) {
+        val exists = db.migrationQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='migration_entities'") {
+            it.getString(0)
+        }.isNotEmpty()
+        if (!exists) return
+        val rows = db.migrationQuery("""SELECT source_uid,target_uid FROM migration_entities
+            WHERE kind=? ORDER BY source_uid""", APPEND_REGISTRATION_KIND) { c ->
+            JSONObject().put("sourceUid", c.getString(0)).put("targetUid", c.getString(1))
+        }
+        if (rows.isEmpty()) return
+        val all = JSONObject()
+        for (row in rows) all.put(row.getString("sourceUid"), row)
+        data.put("appendRegistrations", all)
     }
 
     private fun categories(data: JSONObject) {
@@ -237,6 +254,8 @@ internal class MigrationSnapshot(val context: Context, val name: String, val db:
         val snapshot = read()
         val ledger = snapshot.copyData()
         ledger.remove("deletedRecords")
+        // 内部追加登记不进入导出备份，也不接受来源携带的登记。
+        ledger.remove("appendRegistrations")
         val root = JSONObject().put("format", "simple-ledger-archive").put("version", 1)
             .put("merchantIcons", ledger.remove("merchantIcons")).put("ledger", ledger)
         ledger.put("format", "simple-ledger").put("version", 10).put("currency", "CNY")

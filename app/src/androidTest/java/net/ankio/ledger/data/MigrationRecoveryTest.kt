@@ -78,6 +78,7 @@ class MigrationRecoveryTest {
         override fun writeRelated(db: SQLiteDatabase, plan: ImportPlan) {
             check(db.inTransaction() && plan.entities.all { it.kind in setOf("transfer", "account") })
         }
+        override fun screenshotHash(recordId: Long, sequence: Int): String? = null
     }
 
     private fun transferPlan(): ImportPlan {

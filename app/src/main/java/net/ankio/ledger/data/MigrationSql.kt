@@ -9,6 +9,39 @@ import org.json.JSONObject
 internal interface MigrationStoreAdapter {
     fun recordValues(row: LedgerRecord): ContentValues
     fun writeRelated(db: SQLiteDatabase, plan: ImportPlan)
+    fun screenshotHash(recordId: Long, sequence: Int): String?
+}
+
+// 追加历史的纯裁尾：存储前缀逐条核对（含截图哈希），只返回合并尾部供一次性落库。
+// 备份、合成行与数据库回读对同一空值的表达不同（缺键或 JSON null），比较前统一归一。
+internal fun normalizedHistoryRow(row: JSONObject): JSONObject = JSONObject(row.toString()).apply {
+    for (name in namesSet().toList()) if (isNull(name)) remove(name)
+}
+
+internal fun appendHistoryTail(
+    targetUid: String,
+    stored: List<JSONObject>,
+    full: JSONArray,
+    expectedPrefix: Int? = null,
+): String {
+    check(stored.size <= full.length()) { "本地历史比计划前缀更长：$targetUid" }
+    check(stored.size != full.length()) { "追加历史没有可写入的尾部：$targetUid" }
+    val basePrefix = (0 until full.length()).firstOrNull {
+        isFormalCaptureHistory(full.getJSONObject(it).getString("kind")).not()
+    } ?: full.length()
+    // 本地前缀本身可能含旧版事件；已存条数多于正式前缀时仍逐条核对，避免把已存储的事件当尾部追加。
+    val prefixSize = expectedPrefix ?: if (stored.size > basePrefix) stored.size else basePrefix
+    check(stored.size == prefixSize) { "本地历史前缀条数已变化：$targetUid" }
+    for (index in 0 until prefixSize) {
+        check(canonicalJson(normalizedHistoryRow(full.getJSONObject(index))) ==
+            canonicalJson(normalizedHistoryRow(stored[index]))) {
+            "目标历史前缀已变化：$targetUid#${index + 1}"
+        }
+    }
+    val tail = JSONArray()
+    for (index in stored.size until full.length()) tail.put(full.getJSONObject(index))
+    check(tail.length() > 0) { "追加历史没有可写入的尾部：$targetUid" }
+    return canonicalJson(tail)
 }
 
 internal class MigrationSql(private val db: SQLiteDatabase, private val store: MigrationStoreAdapter) : MigrationDatabase {
@@ -137,20 +170,52 @@ internal class MigrationSql(private val db: SQLiteDatabase, private val store: M
         store.writeRelated(db, plan.forRelatedWrites())
     }
 
-    // 关联表按原序号追加，提交前仍以完整历史对账，避免重复插入旧事件及其截图。
-    private fun ImportPlan.forRelatedWrites(): ImportPlan {
+    // 关联表按本地目标裁出唯一的合并尾部，提交前仍以完整历史对账。
+    internal fun ImportPlan.forRelatedWrites(): ImportPlan {
         val updates = entities.filter { it.kind == "histories" && it.action == "UPDATE" }
         if (updates.isEmpty()) return this
-        val previous = target.copyData().getJSONObject("histories")
         val writes = expected.toMutableMap()
-        for (entity in updates) {
-            val key = MigrationKey("histories", entity.sourceUid)
-            val prefixSize = previous.getJSONArray(key.uid).length()
-            val events = JSONArray(expected.getValue(key))
-            check(prefixSize in 1 until events.length())
-            val tail = JSONArray()
-            for (index in prefixSize until events.length()) tail.put(events.getJSONObject(index))
-            writes[key] = canonicalJson(tail)
+        for ((targetUid, group) in updates.groupBy { requireNotNull(it.targetUid) }) {
+            val key = MigrationKey("histories", targetUid)
+            val full = JSONArray(expected.getValue(key))
+            // 事务内重读目标：必须是仍活动的本地账单，历史前缀含截图哈希逐条核对。
+            val recordId = db.migrationQuery(
+                """SELECT r.id FROM records r LEFT JOIN record_deletions d ON d.record_id=r.id
+                   WHERE r.uid=? AND d.record_id IS NULL""", targetUid
+            ) { it.getLong(0) }.singleOrNull()
+            check(recordId != null) { "追加历史的目标账单不存在或已删除" }
+            val stored = db.migrationQuery("""SELECT sequence,at,kind,amount,refunded,raw_text,refund_mode,
+                refund_id,refund_amount FROM capture_history WHERE record_id=? ORDER BY sequence""", recordId.toString()) { c ->
+                JSONObject().put("sequence", c.getLong(0)).put("at", c.getLong(1)).put("kind", c.getString(2))
+                    .put("amountCents", if (c.isNull(3)) JSONObject.NULL else c.getLong(3))
+                    .put("refundedCents", c.getLong(4)).put("rawText", c.getString(5))
+                    .put("refundMode", if (c.isNull(6)) JSONObject.NULL else c.getString(6))
+                    .put("refundId", if (c.isNull(7)) JSONObject.NULL else c.getString(7))
+                    .put("refundAmountCents", if (c.isNull(8)) JSONObject.NULL else c.getLong(8))
+                    .put("asset", store.screenshotHash(recordId, c.getLong(0).toInt()) ?: JSONObject.NULL)
+            }.toMutableList()
+            val targetPrefix = target.copyData().optJSONObject("histories")?.rows(targetUid).orEmpty()
+            val mainImage = if (stored.isEmpty()) store.screenshotHash(recordId, 1) else null
+            if (stored.isEmpty() && targetPrefix.size == 1 && mainImage != null) {
+                // 仅有主图的旧账在快照内合成首条历史。追加前先物化该条，沿用原截图 owner，不新建引用。
+                val synthesized = JSONObject(targetPrefix.single().toString())
+                check(synthesized.textOrNull("asset") == mainImage) { "仅含主图的合成历史与截图不一致" }
+                db.execSQL("""INSERT INTO capture_history(record_id,sequence,at,kind,amount,refunded,raw_text,
+                    refund_mode,refund_id,refund_amount) VALUES(?,?,?,?,?,?,?,?,?,?)""", arrayOf<Any?>(recordId,
+                    synthesized.integer("sequence"), synthesized.integer("at"), synthesized.getString("kind"),
+                    if (synthesized.isNull("amountCents")) null else synthesized.integer("amountCents"),
+                    synthesized.integer("refundedCents"), synthesized.getString("rawText"),
+                    synthesized.textOrNull("refundMode"), synthesized.textOrNull("refundId"),
+                    if (synthesized.isNull("refundAmountCents")) null else synthesized.integer("refundAmountCents")))
+                if (db.migrationQuery("SELECT 1 FROM capture_images WHERE record_id=?", recordId.toString()) {
+                        it.getInt(0)
+                    }.isEmpty()) {
+                    db.insertOrThrow("capture_images", null, ContentValues().apply { put("record_id", recordId) })
+                }
+                stored.add(synthesized)
+            }
+            check(group.all { it.action == "UPDATE" }) { "追加历史只能更新目标历史：$targetUid" }
+            writes[key] = appendHistoryTail(targetUid, stored, full, targetPrefix.size)
         }
         return ImportPlan(source, target, decisions, mode, entities, accountPlans, blockers, decisionHash, writes)
     }
@@ -181,6 +246,7 @@ internal class MigrationSql(private val db: SQLiteDatabase, private val store: M
         for (entity in plan.entities) {
             if (entity.action == "SKIP") continue
             val target = requireNotNull(entity.targetUid)
+            if (entity.action == "APPEND_HISTORY") continue
             val existing = db.rawQuery("""SELECT target_uid FROM migration_entities
                 WHERE kind=? AND source_uid=? AND content_hash=?""",
                 arrayOf(entity.kind, entity.sourceUid, entity.contentHash)).use { if (it.moveToFirst()) it.getString(0) else null }
@@ -192,6 +258,17 @@ internal class MigrationSql(private val db: SQLiteDatabase, private val store: M
                 put("kind", entity.kind)
                 put("source_uid", entity.sourceUid)
                 put("content_hash", entity.contentHash)
+                put("target_uid", target)
+                put("batch", plan.batchId)
+            })
+        }
+        // 追加登记与回执同事务落库。主键含来源 UID，已登记时严格失败，不静默接受再次追加。
+        for (entity in plan.entities.filter { it.action == "APPEND_HISTORY" }) {
+            val target = requireNotNull(entity.targetUid)
+            db.insertOrThrow("migration_entities", null, ContentValues().apply {
+                put("kind", APPEND_REGISTRATION_KIND)
+                put("source_uid", entity.sourceUid)
+                put("content_hash", APPEND_REGISTRATION_HASH)
                 put("target_uid", target)
                 put("batch", plan.batchId)
             })

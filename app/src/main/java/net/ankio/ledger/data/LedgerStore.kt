@@ -107,28 +107,49 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     @Synchronized internal fun recoverMigration(): Boolean = runCatching {
         writableDatabase
         true
-    }.onFailure { migration.lock() }.getOrDefault(false)
+    }.onFailure { if (migrationRecoveryObservation?.status != "LOCKED") migration.lock() }.getOrDefault(false)
 
-    @Synchronized internal fun applyMigration(uri: android.net.Uri, plan: ImportPlan): MigrationReport {
-        if (!MIGRATION_WRITES_ENABLED) return MigrationReport.result("BLOCKED", "当前仅支持预览", plan)
-        return migration.access {
-            categoryOperations.recover()
-            // getter 返回的 SQLiteDatabase 可在调用方长期持有，提交前必须撤销旧句柄。
-            val previous = writableDatabase
-            if (!migration.canRotate(previous)) return@access MigrationReport.result("BLOCKED", "账本使用中，请稍后重试", plan)
-            close()
-            if (previous.isOpen) return@access MigrationReport.result("BLOCKED", "账本使用中，请稍后重试", plan)
-            try {
-                migration.submit(writableDatabase, uri, plan)
-            } finally {
-                if (MigrationGate.process.locked) close()
-            }
-        }
+    internal var migrationRecoveryObservation: MigrationRecoveryObservation? = null
+        private set
+
+    internal fun lookupReceipt(source: ImportPreview): ReceiptLookup = migration.lookupReceipt(source)
+
+    @Synchronized internal fun reviewMigrationReceipt(lease: InputLease, source: ImportPreview): ReceiptLookup =
+        migration.reviewReceipt(lease, source, ::close)
+
+    internal fun setScreenshotRetentionDays(days: Int): JSONObject = guardedWrite {
+        screenshots.setRetentionDays(days)
+    }
+
+    @Synchronized internal fun applyMigration(uri: android.net.Uri, plan: ImportPlan): MigrationReport =
+        withMigrationWriteEnabled(MIGRATION_WRITES_ENABLED, plan) {
+            migration.submit(uri, plan, ::rotateMigrationHandle, ::close)
+        }.report
+
+    @Synchronized internal fun applyMigration(lease: InputLease, plan: ImportPlan): MigrationSubmission {
+        if (!migrationSubmissionEnabled(MIGRATION_WRITES_ENABLED, plan)) return migrationInputBlocked(plan)
+        return migration.submit(lease, plan, ::rotateMigrationHandle, ::close)
+    }
+
+    private fun rotateMigrationHandle(): SQLiteDatabase? {
+        categoryOperations.recover()
+        // 旧 getter 可能被调用方长期持有，写入前必须撤销旧句柄。
+        val previous = writableDatabase
+        if (!migration.canRotate(previous)) return null
+        close()
+        return if (previous.isOpen) null else writableDatabase
     }
 
     @Synchronized internal fun exportMigration(output: java.io.OutputStream) = migration.access {
         categoryOperations.recover()
         migration.export(readableDatabase, output)
+    }
+
+    @Synchronized internal fun migrationMerchantCandidates(): JSONObject = migration.access {
+        val file = reimbursementContext.getDatabasePath(name)
+        if (file.exists()) SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use {
+            knowledge.migratedSnapshot(it)
+        } else JSONObject().put("ok", true).put("rev", payloadHash(0L, "[]")).put("rows", JSONArray())
     }
 
     internal fun <T> guardedWrite(block: () -> T): T {
@@ -181,7 +202,14 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             check(db.migrationQuery("SELECT singleton FROM migration_pending") { it.getInt(0) }.isEmpty())
             return
         }
-        check(migration.recover(db)) { "迁移恢复待复核，暂停写入" }
+        recoverMigrationBeforeMaintenance(
+            recover = { observe -> migration.recover(db, observe) },
+            observe = { migrationRecoveryObservation = it },
+            maintain = { runStartupMaintenance(db) }
+        )
+    }
+
+    private fun runStartupMaintenance(db: SQLiteDatabase) {
         // 一次性回填：从已入账账单聚合商户档案。标记表保证只跑一次，中途失败下次启动重试。
         db.execSQL("CREATE TABLE IF NOT EXISTS kb_backfill (id INTEGER PRIMARY KEY CHECK(id=1), done_at INTEGER NOT NULL)")
         val backfilled=db.rawQuery("SELECT 1 FROM kb_backfill WHERE id=1",null).use { it.moveToFirst() }
@@ -868,7 +896,8 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         for(recordId in unidentified) {
             val record=get(recordId)?:continue
             if (record.isImageReview()) continue
-            val texts=(listOf(record.capture.text)+captureHistory(record.id).map { it.rawText }).distinct()
+            // 追加迁移来的旧证据只是历史原文，不能当作本机识别的正式依据。
+            val texts=(listOf(record.capture.text)+captureHistory(record.id).filter { isFormalCaptureHistory(it.kind) }.map { it.rawText }).distinct()
             val id=texts.mapNotNull { raw -> LocalOcrBillParser.transactionId(raw.lines().map { LocalOcrLine(it) }) }.distinct().singleOrNull()?:continue
             db.update("records",ContentValues().apply { put("transaction_id",id) },"id=?",arrayOf(record.id.toString()))
             persistIdentities(db,record.id,(record.identities+TransactionIdentities.from(record.capture,record.bill.copy(transactionId=id))).distinct())
@@ -892,8 +921,9 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
                 if(current.note.isNotBlank() && copy.note.isNotBlank() && current.note!=copy.note)continue
                 db.beginTransaction()
                 try {
-                    val entries=captureHistory(copy.id)
-                    if(entries.isEmpty())appendPaymentScreenshot(db,current,copy.capture,screenshot(copy.id))
+                    val all=captureHistory(copy.id)
+                    val entries=all.filter { isFormalCaptureHistory(it.kind) }
+                    if(all.isEmpty())appendPaymentScreenshot(db,current,copy.capture,screenshot(copy.id))
                     else entries.forEach { entry -> appendPaymentScreenshot(db,current,copy.capture.copy(text=entry.rawText,receivedAt=entry.at),historyScreenshot(copy.id,entry.sequence)) }
                     if(current.note.isBlank() && copy.note.isNotBlank())db.update("records",ContentValues().apply { put("note",copy.note) },"id=?",arrayOf(current.id.toString()))
                     if(MerchantNames.key(current.bill.merchant)==MerchantNames.key(copy.bill.merchant))linkMerchantIcon(db,current.id,current.bill.merchant,merchantIcon(copy.id))
@@ -907,8 +937,9 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             val original=uniqueRepeatedPayment(pending.capture,pending.bill)?:continue
             val db=writableDatabase;db.beginTransaction()
             try {
-                val entries=captureHistory(pending.id)
-                if(entries.isEmpty())appendPaymentScreenshot(db,original,pending.capture,screenshot(pending.id))
+                val all=captureHistory(pending.id)
+                val entries=all.filter { isFormalCaptureHistory(it.kind) }
+                if(all.isEmpty())appendPaymentScreenshot(db,original,pending.capture,screenshot(pending.id))
                 else entries.forEach { entry -> appendPaymentScreenshot(db,original,pending.capture.copy(text=entry.rawText,receivedAt=entry.at),historyScreenshot(pending.id,entry.sequence)) }
                 linkMerchantIcon(db,original.id,original.bill.merchant,merchantIcon(pending.id))
                 delete(pending.id);merged[pending.id]=original.id
@@ -1500,7 +1531,8 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         val incoming=requireNotNull(bill.refund)
         val current=original.bill.refund?.refundedCents ?: 0L
         val history=if(incoming.mode=="single")captureHistory(original.id) else null
-        val prior=history?.any { it.refundId==incoming.refundId && it.kind!="payment" }==true
+        // 旧迁移证据不参与单号去重，否则旧退款会挡住同号的正式退款。
+        val prior=history?.any { isFormalRefundCaptureHistory(it.kind) && it.refundId==incoming.refundId }==true
         val total=if(incoming.mode=="single")if(prior)current else current+incoming.refundedCents else maxOf(current,incoming.refundedCents)
         if(total==current && original.bill.refund!=null) {
             // Another view of the same successful refund may add evidence, but an older
@@ -1797,15 +1829,22 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     }
 
     fun catalogPaths(direction: Direction): List<String> {
+        return catalogPaths(direction, customCategories())
+    }
+
+    private fun catalogPaths(direction: Direction, categories: List<CustomCategory>): List<String> {
         val builtIn = CategoryCatalog.builtInNames(direction)
         // 自定义一级存自身名称，自定义二级存“一级/二级”，与 records.category 的约定一致。
-        val custom = customCategories().filter { it.direction == direction }
+        val custom = categories.filter { it.direction == direction }
             .map { if (it.parent == null) it.name else "${it.parent}/${it.name}" }
         return (builtIn + custom).distinct()
     }
 
     fun categoryNames(direction: Direction): List<String> =
-        CategoryCatalog.usable(catalogPaths(direction), direction, CategoryState.disabled(readableDatabase, direction))
+        categoryNames(readableDatabase, direction)
+
+    internal fun categoryNames(db: SQLiteDatabase, direction: Direction): List<String> =
+        CategoryCatalog.usable(catalogPaths(direction, customCategories(db)), direction, CategoryState.disabled(db, direction))
 
     /** 只含一级，用于自动入账默认类别等不应落到二级的配置。 */
     fun topLevelCategoryNames(direction: Direction): List<String> =
@@ -1923,7 +1962,9 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             source = MerchantProfiles.SOURCE_USER, updatedAt = System.currentTimeMillis()))
     }
 
-    fun customCategories(): List<CustomCategory> = readableDatabase.query("custom_categories", null,
+    fun customCategories(): List<CustomCategory> = customCategories(readableDatabase)
+
+    private fun customCategories(db: SQLiteDatabase): List<CustomCategory> = db.query("custom_categories", null,
         null, null, null, null, "direction ASC, rowid ASC").use { cursor -> buildList {
         val parentIndex = cursor.getColumnIndexOrThrow("parent")
         while (cursor.moveToNext()) add(CustomCategory(cursor.getString(cursor.getColumnIndexOrThrow("name")),

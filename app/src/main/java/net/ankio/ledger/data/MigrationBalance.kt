@@ -18,6 +18,8 @@ internal class BalanceChanges(private val accounts: Map<String, JSONObject>) {
     }
 
     fun record(row: JSONObject, action: String, previous: JSONObject?) {
+        // 追加识别历史不改账单金额，账户不产生任何增量，也不需要期末确认。
+        if (action == "APPEND_HISTORY") return
         val uid = row.textOrNull("accountUid") ?: return
         if (action != "INSERT") partial.add(uid)
         if (action !in setOf("INSERT", "UPDATE")) return

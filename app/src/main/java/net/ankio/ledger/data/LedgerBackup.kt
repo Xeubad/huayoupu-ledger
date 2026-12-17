@@ -4,8 +4,12 @@ import net.ankio.ledger.capture.ChannelSettings
 import net.ankio.ledger.core.*
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.InputStream
 import java.io.ByteArrayOutputStream
+import java.nio.charset.CharacterCodingException
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 import java.util.UUID
 
 data class ValidatedBackup(val records: List<LedgerRecord>, val channels: Map<ChannelSettings.Channel, Boolean>,
@@ -56,44 +60,66 @@ object LedgerBackup {
     /** Shared by archive preflight and database restore; no database mutation is needed. */
     internal fun validateHistory(record:LedgerRecord, entries:List<RestoredCaptureHistory>) {
         require(entries.map { it.entry.sequence } == (1..entries.size).toList()) { "识别记录序号不连续" }
-        var previousRefund=0L
-        val ids=mutableSetOf<String>()
-        val modes=mutableSetOf<String>()
-        entries.forEachIndexed { index, restored ->
-            val entry=restored.entry
-            require(entry.at>0 && entry.rawText.length<=32_768 && (restored.image==null || restored.image.isNotEmpty() && restored.image.size<=5*1024*1024))
-            require(entry.amountCents==null || entry.amountCents in 0..Money.MAX_CENTS)
-            require(entry.refundedCents>=previousRefund)
-            if(index==0)require(entry.kind in setOf("payment","refund_pending","partial_refund","full_refund"))
-            if (index == 0 && entry.kind == "refund_pending") {
-                val summary = requireNotNull(record.bill.refund) { "待确认退款缺少汇总" }
-                require(record.state == RecordState.REVIEW && entry.amountCents == record.bill.amountCents &&
-                    entry.refundedCents == summary.refundedCents && entry.refundMode == summary.mode &&
-                    entry.refundId == summary.refundId && entry.refundAmountCents == summary.refundedCents) {
-                    "待确认退款历史与汇总不一致"
+        entries.forEach { restored ->
+            val entry = restored.entry
+            require(entry.kind in formalCaptureHistoryKinds + legacyCaptureHistoryKinds) { "识别历史事件类型不受支持" }
+            require(entry.at > 0 && entry.rawText.length <= 32_768 &&
+                (restored.image == null || restored.image.isNotEmpty() && restored.image.size <= 5 * 1024 * 1024))
+            require(entry.amountCents == null || entry.amountCents in 0..Money.MAX_CENTS)
+            require(entry.refundedCents in 0..Money.MAX_CENTS)
+            require(entry.refundMode in setOf("cumulative", "single"))
+            require(entry.refundId == null || entry.refundId.length in 1..160)
+            require(entry.refundAmountCents == null || entry.refundAmountCents in 1..Money.MAX_CENTS)
+        }
+        val formal = entries.filter { isFormalCaptureHistory(it.entry.kind) }
+        if (formal.isEmpty()) return
+        val summary = record.bill.refund
+        val first = formal.first().entry
+        require(first.kind in setOf("payment", "refund_pending", "partial_refund", "full_refund",
+            "payment_supplement", "refund_supplement")) { "正式识别历史首条类型无效" }
+        if (first.kind == "refund_pending") {
+            require(formal.size == 1 && record.state == RecordState.REVIEW && summary != null)
+            require(first.amountCents == record.bill.amountCents && first.refundedCents == summary.refundedCents &&
+                first.refundMode == summary.mode && first.refundId == summary.refundId &&
+                first.refundAmountCents == summary.refundedCents) { "待确认退款历史与汇总不一致" }
+        }
+        if (first.kind == "payment") {
+            require(first.refundedCents == 0L && first.refundId == null && first.refundAmountCents == null)
+            if (summary != null) require(first.amountCents == summary.originalAmountCents) { "付款历史与退款汇总不一致" }
+        }
+        var previousRefund = 0L
+        val ids = mutableSetOf<String>()
+        val modes = mutableSetOf<String>()
+        formal.forEachIndexed { index, restored ->
+            val entry = restored.entry
+            require(entry.refundedCents >= previousRefund)
+            if (entry.kind in setOf("payment_supplement", "refund_supplement")) {
+                require(entry.refundedCents == previousRefund &&
+                    entry.refundId == null && entry.refundAmountCents == null) {
+                    "补充截图不能改变退款金额、单号或金额"
                 }
-            } else if(index==0 && entry.kind=="payment") Unit
-            else if(entry.kind in setOf("payment_supplement","refund_supplement")) {
-                require(entry.refundedCents==previousRefund && entry.refundId==null && entry.refundAmountCents==null) { "补充截图不能改变退款金额" }
-                if(previousRefund>0) {
-                    val summary=requireNotNull(record.bill.refund)
-                    require(entry.amountCents==summary.originalAmountCents-previousRefund) { "补充截图净额不一致" }
+                if (entry.refundedCents > 0) {
+                    requireNotNull(summary)
+                    require(entry.amountCents == summary.originalAmountCents - entry.refundedCents) { "补充截图净额不一致" }
                 }
-            } else {
-                val summary=requireNotNull(record.bill.refund)
-                require(entry.kind in setOf("partial_refund","full_refund") && entry.amountCents==summary.originalAmountCents-entry.refundedCents)
-                require(entry.refundedCents<=summary.refundedCents && entry.refundMode in setOf("single","cumulative"))
-                if(index==0)require(entry.refundMode=="cumulative") { "首次入账需要完整累计退款信息" }
-                modes.add(entry.refundMode);require(modes.size==1) { "退款口径冲突" }
-                if(entry.refundMode=="single") {
+            } else if (entry.kind in setOf("partial_refund", "full_refund")) {
+                requireNotNull(summary) { "退款历史缺少汇总" }
+                require(entry.amountCents == summary.originalAmountCents - entry.refundedCents)
+                require(entry.refundedCents <= summary.refundedCents && entry.refundMode in setOf("single", "cumulative"))
+                if (index == 0) require(entry.refundMode == "cumulative") { "首次入账需要完整累计退款信息" }
+                modes.add(entry.refundMode)
+                require(modes.size == 1) { "退款口径冲突" }
+                if (entry.refundMode == "single") {
                     require(!entry.refundId.isNullOrBlank() && ids.add(entry.refundId))
-                    require(entry.refundAmountCents==entry.refundedCents-previousRefund && entry.refundAmountCents!!>0)
+                    require(entry.refundAmountCents == entry.refundedCents - previousRefund &&
+                        entry.refundAmountCents!! > 0) { "单次退款金额不一致" }
                 }
             }
-            previousRefund=entry.refundedCents
+            previousRefund = entry.refundedCents
         }
-        if(entries.size>1 || entries.firstOrNull()?.entry?.kind in setOf("partial_refund","full_refund"))
-            require(previousRefund==(record.bill.refund?.refundedCents ?: 0L)) { "退款历史与汇总不一致" }
+        if (formal.size > 1 || first.kind in setOf("partial_refund", "full_refund", "refund_supplement")) {
+            require(previousRefund == (summary?.refundedCents ?: 0L)) { "退款历史与汇总不一致" }
+        }
     }
     fun encode(store: LedgerStore, channels: ChannelSettings): String = synchronized(store) {
         val records=store.all()
@@ -251,6 +277,12 @@ object LedgerBackup {
     }
 
     fun decode(stream: InputStream): ValidatedBackup {
+        val source = readLegacyJson(stream)
+        val media = LegacyJsonMedia()
+        return decodeLegacyJson(source) { encoded -> media.check(encoded) }
+    }
+
+    internal fun readLegacyJson(stream: InputStream): LegacyJsonDocument {
         val buffer = ByteArray(8192)
         val collected = ByteArrayOutputStream()
         while (true) {
@@ -260,7 +292,71 @@ object LedgerBackup {
             collected.write(buffer, 0, count)
         }
         val bytes = collected.toByteArray()
-        return decodeMetadata(JSONObject(bytes.toString(Charsets.UTF_8)))
+        val text = try {
+            Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
+        } catch (_: CharacterCodingException) {
+            throw IllegalArgumentException("备份含无效或截断的 UTF-8 字节")
+        }
+        require('\u0000' !in text && text.trimStart().startsWith('{')) { "备份不是 JSON 对象" }
+        val tokens = JSONTokener(text)
+        val root = JSONObject(tokens)
+        require(tokens.nextClean() == '\u0000') { "JSON 对象后还有内容" }
+        val version = validatedVersion(root)
+        val caps = LegacyJsonCapabilities(version)
+        validateLegacyFields(root, caps)
+        return LegacyJsonDocument(root, caps, bytes.migrationHash())
+    }
+
+    private fun validateLegacyFields(root: JSONObject, caps: LegacyJsonCapabilities) {
+        fun emptyArray(key: String) {
+            require(!root.has(key) || root.isNull(key) || root.optJSONArray(key)?.length() == 0) { "备份版本与 $key 数据不符" }
+        }
+        fun emptyObject(key: String) {
+            require(!root.has(key) || root.optJSONObject(key)?.length() == 0) { "备份版本与 $key 数据不符" }
+        }
+        if (!caps.accounts) {
+            emptyArray("accounts")
+            if (root.has("customCategories") && !root.isNull("customCategories")) {
+                val categories = root.optJSONObject("customCategories") ?: error("备份版本与自建分类不符")
+                require(categories.keys().asSequence().all { it in setOf("expense", "income") &&
+                    categories.optJSONArray(it)?.length() == 0 }) { "备份版本与自建分类不符" }
+            }
+        }
+        if (!caps.accountLinks) {
+            require(root.isNull("defaultAccountUid")) { "备份版本与默认账户不符" }
+            val records = root.getJSONArray("records")
+            require(records.length() <= MAX_RECORDS) { "备份记录过多" }
+            for (index in 0 until records.length()) {
+                val record = records.getJSONObject(index)
+                val effect = record.opt("accountEffect")
+                require(record.isNull("accountUid") && (!record.has("accountEffect") || effect == 0 || effect == 0L)) {
+                    "备份版本与账单账户关联不符"
+                }
+            }
+        }
+        if (!caps.channelDefaults) emptyObject("channelDefaultAccounts")
+        if (!caps.transfers) {
+            emptyArray("transfers")
+            if (caps.accounts) {
+                val accounts = root.getJSONArray("accounts")
+                require(accounts.length() <= 10_000) { "备份账户过多" }
+                for (index in 0 until accounts.length()) {
+                    val account = accounts.getJSONObject(index)
+                    require(!account.has("includedInAssets") || account.get("includedInAssets") == true) {
+                        "备份版本与计入资产开关不符"
+                    }
+                }
+            }
+        }
+        require(!root.has("histories") || root.isNull("histories") || root.optJSONObject("histories") != null) { "截图历史格式错误" }
+    }
+
+    internal fun decodeLegacyJson(document: LegacyJsonDocument, imageDecoder: (String) -> ByteArray?): ValidatedBackup {
+        val backup = decodeMetadata(document.root, imageDecoder)
+        LegacyMigration.validateReferences(backup)
+        backup.records.forEach { row -> backup.histories[row.uid]?.let { validateHistory(row, it) } }
+        return backup
     }
 
     internal fun validatedVersion(root: JSONObject): Int {
@@ -270,7 +366,7 @@ object LedgerBackup {
     }
 
     /** Reuse the legacy schema validation for ZIP metadata, whose image bytes live separately. */
-    internal fun decodeMetadata(root: JSONObject): ValidatedBackup {
+    internal fun decodeMetadata(root: JSONObject, imageDecoder: ((String) -> ByteArray?)? = null): ValidatedBackup {
         val version = validatedVersion(root)
         val array = root.getJSONArray("records")
         require(array.length() <= MAX_RECORDS) { "备份记录过多" }
@@ -408,24 +504,24 @@ object LedgerBackup {
             for(uid in all.keys()) {
                 require(uid in uids) { "截图没有关联账单" }
                 val entries=all.getJSONArray(uid);require(entries.length()<=1000)
-                var previous=0
                 histories[uid]=(0 until entries.length()).map { index ->
                     val e=entries.getJSONObject(index)
                     fun num(key:String):Long { val v=e.get(key);require(v is Int || v is Long);return (v as Number).toLong() }
-                    val sequence=num("sequence");require(sequence>previous && sequence<=Int.MAX_VALUE);previous=sequence.toInt()
+                    val sequence=num("sequence");require(sequence==(index+1).toLong() && sequence<=Int.MAX_VALUE.toLong())
                     val at=num("at");require(at in 1..4_102_444_800_000L)
-                    val kind=e.getString("kind");require(kind.length<=40)
+                    val kind=e.getString("kind");require(kind in formalCaptureHistoryKinds + legacyCaptureHistoryKinds)
                     val amount=if(e.isNull("amountCents"))null else num("amountCents");require(amount==null || amount in 0..Money.MAX_CENTS)
                     val refunded=num("refundedCents");require(refunded in 0..Money.MAX_CENTS)
                     val raw=e.getString("rawText");require(raw.length<=32_768)
                     val mode=e.optString("refundMode","cumulative");require(mode in setOf("cumulative","single"))
                     val refundId=if(e.isNull("refundId"))null else e.getString("refundId");require(refundId==null || refundId.length in 1..160)
                     val refundAmount=if(e.isNull("refundAmountCents"))null else num("refundAmountCents");require(refundAmount==null || refundAmount in 1..Money.MAX_CENTS)
-                    val image=if(e.isNull("image"))null else {
-                        val encoded=e.getString("image");require(encoded.length<=7_000_000)
-                        android.util.Base64.decode(encoded,android.util.Base64.NO_WRAP).also { require(it.isNotEmpty() && it.size<=5*1024*1024) }
+                    val hasImage = !e.isNull("image")
+                    val image = if (!hasImage) null else {
+                        requireNotNull(imageDecoder) { "ZIP 历史不得包含内嵌图" }(
+                            e.get("image") as? String ?: error("历史截图 Base64 类型错误"))
                     }
-                    RestoredCaptureHistory(RecordCaptureHistory(sequence.toInt(),at,kind,amount,refunded,raw,image!=null,mode,refundId,refundAmount),image)
+                    RestoredCaptureHistory(RecordCaptureHistory(sequence.toInt(),at,kind,amount,refunded,raw,hasImage,mode,refundId,refundAmount),image)
                 }
             }
         }

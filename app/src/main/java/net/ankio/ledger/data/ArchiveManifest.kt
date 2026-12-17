@@ -6,9 +6,13 @@ import net.ankio.ledger.core.Money
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -55,7 +59,7 @@ internal fun canonicalJson(value: Any?): String = when (value) {
 }
 
 internal object ArchiveManifest {
-    private const val MAX_ZIP = 544L * 1024 * 1024
+    internal const val MAX_ZIP = 544L * 1024 * 1024
     private const val MANIFEST = "manifest.json"
     private val pathPattern = Regex("(images|originals)/([0-9a-f]{64})\\.bin")
     private val legacy = setOf("records", "accounts", "customCategories", "defaultAccountUid",
@@ -68,27 +72,8 @@ internal object ArchiveManifest {
         inspectZip(it, cacheDir.usableSpace, ::checkImage)
     }
 
-    internal fun <T> withArchive(input: InputStream, cacheDir: File, action: (File) -> T): T {
-        val available = cacheDir.usableSpace
-        val file = File.createTempFile("migration-", ".zip", cacheDir)
-        try {
-            file.outputStream().use { out ->
-                val buffer = ByteArray(32768)
-                var total = 0L
-                while (true) {
-                    val size = input.read(buffer)
-                    if (size < 0) break
-                    total += size
-                    require(total <= MAX_ZIP && total <= available) { "压缩包过大或暂存空间不足" }
-                    out.write(buffer, 0, size)
-                }
-            }
-            return action(file)
-        } finally {
-            // 仅释放本次自建的私有缓存，源 URI 始终只读。
-            file.delete()
-        }
-    }
+    internal fun <T> withArchive(input: InputStream, cacheDir: File, action: (File) -> T): T =
+        MigrationInputCache(cacheDir).capture(input, SourceKind.ZIP).use { action(it.file) }
 
     internal fun checkImage(bytes: ByteArray) {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -447,3 +432,121 @@ internal fun refundTotals(rows: List<JSONObject>): Map<String, Long> {
 internal fun transferTotals(rows: List<JSONObject>) = mapOf("count" to rows.size.toLong(),
     "amount" to rows.sumOf { it.integer("amountCents") }, "from" to rows.sumOf { it.integer("fromEffect") },
     "to" to rows.sumOf { it.integer("toEffect") })
+
+internal enum class SourceKind { ZIP, LEGACY_JSON_READ_ONLY }
+
+internal class InputLease internal constructor(
+    val file: File, val sha256: String, val attemptId: String,
+    private val bindAttempt: (String) -> Unit, private val release: () -> Unit
+) : java.io.Closeable {
+    fun bind(batchId: String) = bindAttempt(batchId)
+    override fun close() = release()
+}
+
+/** 私有快照的活跃持有与 pending 归属分别管理。冷启动的归属以数据库为准。 */
+internal class MigrationInputCache(cacheDir: File, private val checkpoint: (String) -> Unit = {}) {
+    private val root = File(cacheDir, "migration-input").canonicalFile
+
+    private companion object {
+        val lock = Any()
+        val active = mutableSetOf<File>()
+        val bound = mutableMapOf<File, String>()
+        val namePattern = Regex("([a-f0-9]{32})\\.(tmp|snapshot)")
+    }
+
+    fun capture(input: InputStream, kind: SourceKind): InputLease {
+        val id = UUID.randomUUID().toString().replace("-", "")
+        val completed = File(root, "$id.snapshot")
+        val partial = File(root, "$id.tmp")
+        synchronized(lock) {
+            check(root.isDirectory || root.mkdirs())
+            check(partial.createNewFile())
+            check(active.add(completed))
+        }
+        var leased = false
+        try {
+            val budget = minOf(root.usableSpace, when (kind) {
+                SourceKind.ZIP -> ArchiveManifest.MAX_ZIP
+                SourceKind.LEGACY_JSON_READ_ONLY -> LedgerBackup.MAX_BYTES.toLong()
+            })
+            val digest = MessageDigest.getInstance("SHA-256")
+            checkpoint("afterInputTempCreated")
+            FileOutputStream(partial).use { out ->
+                val buffer = ByteArray(32768)
+                var total = 0L
+                var firstChunk = true
+                while (true) {
+                    val size = input.read(buffer)
+                    if (size < 0) break
+                    if (size == 0) continue
+                    total += size
+                    require(total <= budget) { "备份过大或暂存空间不足" }
+                    digest.update(buffer, 0, size)
+                    out.write(buffer, 0, size)
+                    if (firstChunk) checkpoint("duringInputWrite")
+                    firstChunk = false
+                }
+                out.fd.sync()
+            }
+            checkpoint("afterInputSync")
+            Files.move(partial.toPath(), completed.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            checkpoint("afterInputPublished")
+            val lease = InputLease(completed, digest.digest().migrationHex(), id, { batch ->
+                check(bind(completed, batch) == id)
+            }, { close(completed) })
+            leased = true
+            return lease
+        } catch (failure: Exception) {
+            synchronized(lock) {
+                partial.delete()
+                completed.delete()
+            }
+            throw failure
+        } finally {
+            if (!leased) synchronized(lock) { active.remove(completed) }
+        }
+    }
+
+    fun bind(file: File, batch: String): String? = synchronized(lock) {
+        val candidate = file.absoluteFile
+        if (candidate.parentFile != root) return@synchronized null
+        val id = requireNotNull(namePattern.matchEntire(candidate.name)).groupValues[1]
+        check(candidate in active && candidate.isFile && candidate.extension == "snapshot")
+        check(batch.matches(migrationDigestPattern) && bound[candidate].let { it == null || it == batch })
+        bound[candidate] = batch
+        id
+    }
+
+    fun finish(attempt: String, batch: String) = synchronized(lock) {
+        require(attempt.matches(Regex("[a-f0-9]{32}")))
+        val file = File(root, "$attempt.snapshot")
+        check(bound[file].let { it == null || it == batch })
+        if (file !in active) remove(file)
+        remove(File(root, "$attempt.tmp"))
+        bound.remove(file)
+        Unit
+    }
+
+    fun reap(pendingAttempts: Set<String>) = synchronized(lock) {
+        if (!root.exists()) return@synchronized
+        for (file in checkNotNull(root.listFiles())) {
+            val id = namePattern.matchEntire(file.name)?.groupValues?.get(1) ?: continue
+            val completed = File(root, "$id.snapshot")
+            if (id in pendingAttempts) continue
+            bound.remove(completed)
+            if (completed !in active) {
+                remove(file)
+                checkpoint("afterInputReaped")
+            }
+        }
+    }
+
+    private fun close(file: File) = synchronized(lock) {
+        active.remove(file)
+        if (file !in bound) remove(file)
+    }
+
+    private fun remove(file: File) {
+        if (file.exists()) check(file.isFile && file.delete())
+    }
+}

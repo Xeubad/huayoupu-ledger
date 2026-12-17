@@ -7,6 +7,11 @@ import org.json.JSONArray
 internal data class Resolution(val kind: String, val sourceUid: String, val action: String,
                                val targetUid: String? = null, val cents: Long? = null)
 internal data class MigrationKey(val kind: String, val uid: String)
+// 追加登记复用 migration_entities 主键。来源 UID 唯一即可拦截换包、改内容与换目标后的再次追加。
+internal const val APPEND_REGISTRATION_KIND = "appendHistory"
+internal const val APPEND_REGISTRATION_HASH = "APPEND_HISTORY"
+internal fun appendRegistration(sourceUid: String, targetUid: String): String =
+    canonicalJson(JSONObject().put("sourceUid", sourceUid).put("targetUid", targetUid))
 internal data class MigrationEntity(val kind: String, val sourceUid: String, val targetUid: String?,
                                     val contentHash: String, val action: String, val reason: String = "")
 internal class TargetSnapshot(val rev: Long, data: JSONObject) {
@@ -14,17 +19,25 @@ internal class TargetSnapshot(val rev: Long, data: JSONObject) {
     val hash = snapshot.toByteArray().migrationHash()
     fun copyData() = JSONObject(snapshot)
 }
+
+// 旧 JSON 适配后的账本保留共同的 ledger 结构，但没有 ZIP 外层标记。
+internal val ImportPreview.kind: SourceKind
+    get() = if (issues.isNotEmpty() || runCatching {
+        manifest().optString("format") == "simple-ledger-archive"
+    }.getOrDefault(false)) SourceKind.ZIP else SourceKind.LEGACY_JSON_READ_ONLY
+
 internal class ImportPlan(
     val source: ImportPreview, val target: TargetSnapshot, val decisions: List<Resolution>,
     val mode: String, val entities: List<MigrationEntity>, val accountPlans: List<MigrationBalance>,
     val blockers: List<String>, val decisionHash: String, val expected: Map<MigrationKey, String>
 ) {
+    val kind = source.kind
     val sourceHash = source.sourceHash
     val targetRev = target.rev
     val targetHash = target.hash
     val batchId = "$sourceHash:$targetHash:$targetRev:$decisionHash".toByteArray().migrationHash()
     val planId = "migration-v1:$batchId".toByteArray().migrationHash()
-    val canApply get() = blockers.isEmpty()
+    val canApply get() = kind == SourceKind.ZIP && blockers.isEmpty()
     val complete get() = mode == "EMPTY" && canApply && source.sections["accounts"] == "PRESENT" &&
         entities.none { it.action == "SKIP" }
 }
@@ -49,9 +62,16 @@ internal fun JSONObject.migrationRows(): Map<MigrationKey, String> = buildMap {
         val obj = optJSONObject(field) ?: continue
         for (uid in obj.keys()) {
             if (field == "histories") {
-                for (event in obj.rows(uid)) if (event.isNull("asset")) event.remove("asset")
+                val events = JSONArray()
+                for (event in obj.rows(uid)) {
+                    val normalized = JSONObject(event.toString())
+                    if (normalized.isNull("asset")) normalized.remove("asset")
+                    events.put(normalized)
+                }
+                row(field, uid, events)
+            } else {
+                row(field, uid, obj.get(uid))
             }
-            row(field, uid, obj.get(uid))
         }
     }
     optJSONObject("customCategories")?.let { cats ->
@@ -91,6 +111,10 @@ internal fun JSONObject.migrationRows(): Map<MigrationKey, String> = buildMap {
             }
         }
     }
+    // 内部追加登记参与行级对账与目标指纹；空登记不写字段，保持旧库与旧备份兼容。
+    optJSONObject("appendRegistrations")?.let { registrations ->
+        for (uid in registrations.keys()) row("appendRegistration", uid, registrations.get(uid))
+    }
 }
 
 internal object MigrationPlanner {
@@ -109,9 +133,12 @@ internal object MigrationPlanner {
         if (issues.isEmpty()) try {
             val root = source.manifest()
             val ledger = root.getJSONObject("ledger").put("merchantIcons", root.getJSONObject("merchantIcons"))
+            if (ledger.has("appendRegistrations")) issues.add("来源备份携带内部追加登记")
+            else {
             expected.putAll(snapshot.migrationRows())
             Planning(ledger, snapshot, choices, entities, balances, issues, expected).resolve()
-        } catch (_: Exception) {
+            }
+        } catch (error: Exception) {
             issues.add("实体、引用或金额校验失败，请重新预览")
         }
         return ImportPlan(source, target, choices, mode, entities, balances, issues.distinct(), digest, expected)
@@ -130,6 +157,8 @@ private class Planning(
     private val skipped = mutableSetOf<String>()
     private val skippedRecords = mutableSetOf<String>()
     private val historyAppends = mutableSetOf<String>()
+    private val appendSources = mutableMapOf<String, String>()
+    private val appendOrder = mutableListOf<String>()
     private val mappings = mutableMapOf<String, String>()
     private val localAccounts = target.rows("accounts").associateBy { it.getString("uid") }
     private val accounts = localAccounts.toMutableMap()
@@ -142,7 +171,9 @@ private class Planning(
                 confirmations[decision.sourceUid] = decision
             } else {
                 confirmations.clear()
-                require(decision.cents == null && (decision.action == "MAP") == (decision.targetUid != null))
+                require(decision.cents == null)
+                require((decision.action in setOf("MAP", "APPEND_HISTORY")) == (decision.targetUid != null))
+                require(decision.action != "APPEND_HISTORY" || (decision.kind == "record" && decision.targetUid != decision.sourceUid))
                 choices[MigrationKey(decision.kind, decision.sourceUid)] = decision
             }
         }
@@ -168,6 +199,7 @@ private class Planning(
             expected.putIfAbsent(MigrationKey("config", "defaultAccountUid"), canonicalJson(it.uid))
         }
         if (choices.isNotEmpty() || confirmations.isNotEmpty()) issues.add("存在过期或未知决策")
+        appendHistories()
         validateReferences()
     }
 
@@ -241,6 +273,11 @@ private class Planning(
             val uid = row.getString("uid")
             val key = MigrationKey(kind, uid)
             val choice = choices.remove(key)
+            if (kind == "record" && choice?.action == "APPEND_HISTORY") {
+                for (field in accountFields) row.textOrNull(field)?.let { row.put(field, mappings.getValue(it)) }
+                appendHistoryRecord(key, row, requireNotNull(choice.targetUid))
+                continue
+            }
             val skipGroup = accountFields.any { row.textOrNull(it) in skipped }
             for (field in accountFields) row.textOrNull(field)?.let { row.put(field, mappings.getValue(it)) }
             val content = canonicalJson(row)
@@ -278,27 +315,94 @@ private class Planning(
         }
     }
 
+    private fun appendHistoryRecord(key: MigrationKey, row: JSONObject, targetUid: String) {
+        val sourceUid = key.uid
+        val events = source.optJSONObject("histories")?.rows(sourceUid).orEmpty()
+        val targetRow = target.rows("records").firstOrNull { it.getString("uid") == targetUid }
+        val deleted = target.rows("deletedRecords").any { it.getString("uid") == targetUid }
+        val matches = targetRow != null && signatures(row, "record").any { it in signatures(targetRow, "record") }
+        // 登记键是来源 UID。无论换包、改内容还是换目标，同一来源只能被追加一次。
+        val registered = target.optJSONObject("appendRegistrations")?.optJSONObject(sourceUid)
+        val sameTarget = registered != null && registered.textOrNull("targetUid") == targetUid
+        val reason = when {
+            registered != null && !sameTarget -> "该来源已追加到其他本地账单"
+            registered != null && sameTarget -> "该来源历史已追加过"
+            targetRow == null -> "追加目标账单不存在"
+            deleted -> "追加目标账单已删除"
+            sourceUid == targetUid -> "追加目标不能是来源账单"
+            events.isEmpty() -> "来源账单没有识别历史"
+            !matches -> "来源与本地账单不满足疑似重复条件"
+            else -> ""
+        }
+        if (reason.isNotEmpty()) {
+            emit(key, "BLOCKED", reason)
+            skippedRecords.add(sourceUid)
+            return
+        }
+        appendSources[sourceUid] = targetUid
+        appendOrder.add(sourceUid)
+        skippedRecords.add(sourceUid)
+        entities.add(MigrationEntity("record", sourceUid, targetUid,
+            incoming.getValue(key).toByteArray().migrationHash(), "APPEND_HISTORY"))
+    }
+
+    private fun appendHistories() {
+        if (appendSources.isEmpty()) return
+        // 与目标快照同一行键，保证登记参与最终逐行对账与恢复证明。
+        for (sourceUid in appendOrder) {
+            expected[MigrationKey("appendRegistration", sourceUid)] =
+                appendRegistration(sourceUid, appendSources.getValue(sourceUid))
+        }
+        for ((targetUid, sourceUids) in appendOrder.groupBy { appendSources.getValue(it) }) {
+            // 正式退款更新与追加都会改写同一目标历史，两者不能同时落地。
+            if (targetUid in historyAppends) {
+                issues.add("正式退款更新与追加历史不能同时追加到同一本地账单：$targetUid")
+                continue
+            }
+            val merged = JSONArray()
+            for (event in target.optJSONObject("histories")?.rows(targetUid).orEmpty()) merged.put(JSONObject(event.toString()))
+            for (sourceUid in sourceUids) {
+                for (event in requireNotNull(source.optJSONObject("histories")).rows(sourceUid)) {
+                    merged.put(JSONObject(event.toString())
+                        .put("kind", migratedCaptureHistoryKind(event.getString("kind")))
+                        .put("sequence", merged.length() + 1))
+                }
+                entities.add(MigrationEntity("histories", sourceUid, targetUid,
+                    incoming.getValue(MigrationKey("histories", sourceUid)).toByteArray().migrationHash(), "UPDATE"))
+            }
+            if (merged.length() > 1000) {
+                issues.add("合并后的识别历史超过 1000 条")
+                continue
+            }
+            expected[MigrationKey("histories", targetUid)] = canonicalJson(merged)
+        }
+    }
+
     private fun validHistory(row: JSONObject, old: String?): Boolean {
         val uid = row.getString("uid")
         val events = source.optJSONObject("histories")?.rows(uid).orEmpty()
+        val prefix = target.optJSONObject("histories")?.rows(uid).orEmpty()
+        val formal = events.filter { isFormalCaptureHistory(it.getString("kind")) }
         val refund = row.optJSONObject("refund")
-        val first = events.firstOrNull()
+        val first = formal.firstOrNull()
         if (first?.getString("kind") == "payment") {
             if (first.integer("refundedCents") != 0L || !first.isNull("refundId") || !first.isNull("refundAmountCents")) return false
             if (refund != null && first.integer("amountCents") != refund.integer("originalAmountCents")) return false
         }
         if (refund == null) return true
-        val prefix = target.optJSONObject("histories")?.rows(uid).orEmpty()
         // 旧版无明细时只能延续无明细的累计口径，不能舍弃本地已记录的单笔退款 ID。
         if (events.isEmpty()) return prefix.isEmpty() && refund.getString("mode") == "cumulative"
         if (choices[MigrationKey("histories", uid)]?.action == "SKIP" ||
-            events.last().integer("refundedCents") != refund.integer("refundedCents")) return false
+            formal.lastOrNull()?.integer("refundedCents") != refund.integer("refundedCents")) return false
         if (old == null) return prefix.isEmpty()
         val previousRefund = JSONObject(old).optJSONObject("refund")?.integer("refundedCents") ?: 0L
-        if ((prefix.lastOrNull()?.integer("refundedCents") ?: 0L) != previousRefund || prefix.size >= events.size) return false
+        val localFormal = prefix.filter { isFormalCaptureHistory(it.getString("kind")) }
+        if ((localFormal.lastOrNull()?.integer("refundedCents") ?: 0L) != previousRefund || prefix.size >= events.size) return false
         // 来源已通过 LedgerBackup.validateHistory。逐事件核对原始前缀，含退款 ID、金额、截图及顺序。
-        if (prefix.indices.any { canonicalJson(prefix[it]) != canonicalJson(events[it]) }) return false
-        if (prefix.isNotEmpty()) historyAppends.add(uid)
+        if (prefix.indices.any {
+                canonicalJson(normalizedHistoryRow(prefix[it])) != canonicalJson(normalizedHistoryRow(events[it]))
+            }) return false
+        historyAppends.add(uid)
         return true
     }
 
@@ -334,6 +438,17 @@ private class Planning(
             "expenses", "items", "links", "merchantChoices" -> item?.textOrNull("recordUid")
             "repayments" -> item?.textOrNull("sourceRecordUid")
             else -> null
+        }
+        val missingRecord = dependent != null && MigrationKey("record", dependent) !in expected
+        if ((dependent in skippedRecords || missingRecord) && key.kind != "histories") {
+            emit(key, "SKIP", "来源账单未实际迁入")
+            return
+        }
+        if (key.kind == "histories" && key.uid in appendSources) {
+            if (decision?.action == "SKIP") {
+                emit(key, "BLOCKED", "显式跳过来源历史与追加冲突")
+            }
+            return
         }
         val value = when {
             account != null -> canonicalJson(mappings.getValue(account))

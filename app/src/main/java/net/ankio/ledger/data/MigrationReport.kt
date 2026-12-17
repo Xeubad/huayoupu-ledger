@@ -1,7 +1,10 @@
 package net.ankio.ledger.data
 
+import net.ankio.ledger.core.Direction
+import net.ankio.ledger.core.RecordState
 import org.json.JSONArray
 import org.json.JSONObject
+import java.math.BigInteger
 
 internal class MigrationReport private constructor(val json: String, private val payload: JSONObject) {
     constructor(json: String) : this(json, JSONObject(json))
@@ -18,6 +21,7 @@ internal class MigrationReport private constructor(val json: String, private val
     val refunds = payload.getJSONObject("refunds")
     val transfers = payload.getJSONObject("transfers")
     val mediaChecks = payload.getJSONObject("mediaChecks")
+    val reconciliation: JSONObject? get() = payload.optJSONObject("reconciliation")
 
     companion object {
         fun result(status: String, reason: String, plan: ImportPlan? = null,
@@ -54,7 +58,50 @@ internal class MigrationReport private constructor(val json: String, private val
                 .put("accountDiffs", accounts).put("recordTotals", totals)
                 .put("refunds", JSONObject(refundTotals(records))).put("transfers", JSONObject(transferTotals(rows("transfer"))))
                 .put("mediaChecks", JSONObject().put("verified", media.size).put("added", added).put("reused", media.size - added))
+            if (applied != null) payload.put("reconciliation", JSONObject()
+                .put("before", migrationReconciliation(applied.target.copyData().migrationRows()))
+                .put("after", migrationReconciliation(applied.expected)))
             return MigrationReport(canonicalJson(payload))
         }
     }
+}
+
+/** 按向导核对过的有效账本统计，截图文件按引用的内容摘要去重。 */
+internal fun migrationReconciliation(rows: Map<MigrationKey, String>): JSONObject {
+    val recordUids = mutableSetOf<String>()
+    var accountCount = 0
+    var categoryCount = Direction.entries.sumOf { CategoryCatalog.builtInNames(it).size }
+    val counts = mutableMapOf<Direction, Int>()
+    val cents = mutableMapOf<Direction, BigInteger>()
+    for ((key, raw) in rows) when (key.kind) {
+        "account" -> accountCount++
+        "category" -> categoryCount++
+        "record" -> {
+            recordUids.add(key.uid)
+            val record = JSONObject(raw)
+            if (record.getString("state") == RecordState.POSTED.name) {
+                val direction = Direction.valueOf(record.getString("direction"))
+                counts[direction] = counts.getOrDefault(direction, 0) + 1
+                cents[direction] = cents.getOrDefault(direction, BigInteger.ZERO) + BigInteger.valueOf(record.integer("amount"))
+            }
+        }
+    }
+    val screenshotHashes = mutableSetOf<String>()
+    var screenshotRefs = 0
+    for ((key, raw) in rows) {
+        if (key.kind != "histories" || key.uid !in recordUids) continue
+        val events = JSONArray(raw)
+        for (index in 0 until events.length()) {
+            val hash = events.getJSONObject(index).textOrNull("asset") ?: continue
+            screenshotRefs++
+            screenshotHashes.add(hash)
+        }
+    }
+    return JSONObject().put("billCount", recordUids.size)
+        .put("expenseCount", counts.getOrDefault(Direction.EXPENSE, 0))
+        .put("expenseCents", cents.getOrDefault(Direction.EXPENSE, BigInteger.ZERO).toString())
+        .put("incomeCount", counts.getOrDefault(Direction.INCOME, 0))
+        .put("incomeCents", cents.getOrDefault(Direction.INCOME, BigInteger.ZERO).toString())
+        .put("categoryCount", categoryCount).put("screenshotRefCount", screenshotRefs)
+        .put("screenshotFileCount", screenshotHashes.size).put("accountCount", accountCount)
 }
