@@ -628,8 +628,14 @@ internal class ForkUpdate(private val activity: MainActivity) {
         val size = Formatter.formatShortFileSize(activity, release.sizeBytes)
         val origin = source?.let { " · 清单来自 ${it.host}" }.orEmpty()
         content.addView(text("版本 ${release.versionName} · 安装包 $size$origin"))
-        label("更新日志")
-        content.addView(text(release.releaseNotes).apply { autoLinkMask = 0; linksClickable = false })
+        // 手机端只展示「更新概述」条目，与 GitHub Release 正文（markdown）分开；
+        // 旧清单混入 markdown 时经 ReleaseNotes 清洗兜底，清洗后仍为空才退回整段纯文本。
+        val overview = ReleaseNotes.overview(release.releaseNotes)
+        if (overview.isNotEmpty()) notes(overview, "更新概述")
+        else if (release.releaseNotes.isNotBlank()) {
+            label("更新概述")
+            content.addView(text(ReleaseNotes.clean(release.releaseNotes)).apply { autoLinkMask = 0; linksClickable = false })
+        }
     }
 
     private fun MintDialog.officialReleasesAction() {
