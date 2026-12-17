@@ -129,11 +129,7 @@ class RefundBackupTest {
             val tampered=org.json.JSONObject(encoded)
             tampered.getJSONObject("histories").getJSONArray(saved.record.uid).getJSONObject(1).put("refundedCents",9999)
             // A history that contradicts the financial summary must be rejected before writing.
-            val invalid=LedgerBackup.decode(ByteArrayInputStream(tampered.toString().toByteArray()))
-            val thirdName="refund-invalid-${UUID.randomUUID()}.db";val third=LedgerStore(context,thirdName)
-            try { try { LedgerBackup.restore(third,invalid);fail("inconsistent history accepted") } catch(_:IllegalArgumentException) { }
-                assertTrue(third.all().isEmpty())
-            } finally { third.all().forEach { third.delete(it.id) };third.close();context.deleteDatabase(thirdName) }
+            try { LedgerBackup.decode(ByteArrayInputStream(tampered.toString().toByteArray()));fail("inconsistent history accepted") } catch(_:IllegalArgumentException) { }
         } finally {
             for(store in listOf(first,second)) { store.all().forEach { store.delete(it.id) };store.close() }
             names.forEach(context::deleteDatabase)
