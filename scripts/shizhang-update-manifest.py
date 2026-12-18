@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_KEY = ROOT / 'app/src/main/res/raw/shizhang_update_public.der'
-REPOSITORY = 'Xeubad/huayoupu-ledger'
+REPOSITORY = 'Xeubad/shizhang'
 PACKAGE = 'asia.xeu.shizhang'
 CHANNEL = 'shizhang-stable'
 # 取自整包 SHA-256 已核对的公开正式 v2.0.0 APK，见 docs/updates.md。
