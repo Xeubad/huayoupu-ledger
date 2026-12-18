@@ -358,7 +358,11 @@ class RecognitionBanner(private val service:Context) {
         val token=generation.get()
         val store=service.ledger.store
         val defaults=store.channelDefaultAccounts().values.toSet()+listOfNotNull(store.defaultAccount()?.uid)
-        val accounts=store.accounts().sortedByDescending {it.uid in defaults}
+        val allAccounts=store.accounts()
+        val channelAccounts=allAccounts.filter { it.kind=="wechat" || it.kind=="alipay" }
+        // 一般自动记账弹窗优先只展示微信/支付宝账户；若用户尚未添加渠道账户或当前账单已关联其他特定账户，则保留完整列表。
+        val visibleAccounts=if(channelAccounts.isNotEmpty() && (record.accountUid==null || channelAccounts.any { it.uid==record.accountUid })) channelAccounts else allAccounts
+        val accounts=visibleAccounts.sortedByDescending {it.uid in defaults}
         val options=accounts.map {account ->
             val balanceLabel=if(account.type==AccountType.LIABILITY)"待还" else "余额"
             ResultPicker.Option(account.uid,account.name,"$balanceLabel ¥${Money.display(account.amountCents)}",account.kind)

@@ -1498,14 +1498,8 @@ class MainActivity : Activity() {
         if(modelPage?.isClosing==true)modelPage?.dismiss(false)
         if(modelPage!=null)return
         val sheet=MintDialog(this,"拾账","少点手动，收支有谱 · ${BuildConfig.VERSION_NAME}",closable=false)
-        sheet.label("为什么做这个 App")
-        sheet.content.addView(sheet.text("平时想把账记清楚，却总会遇到这些小麻烦：付款时忘了记，月底想补又记不清；账单散在不同应用里，手动一笔笔填也很费时间。\n\n所以做了拾账，希望把日常记账变得简单一点。能识别的收支少填几步，需要补充的账单随时记录，让每个月的钱花在哪里更清楚。\n\n无需配置，识别在本机完成，截图和账本保存在本机。",15,MintDialog.INK))
-        // 构建时从发行说明取当前版本条目；官方包版本对不上时为空，不会显示这一节。
-        sheet.notes(ReleaseNotes.parse(BuildConfig.RELEASE_NOTES))
+        sheet.content.addView(sheet.text("本地优先的自动记账工具，识别、截图与账本均保存在本机。版本更新与发行说明请在「版本更新」中查看。",14,MintDialog.INK))
         var afterDismiss:(()->Unit)?=null
-        if (forkUpdateOnline()) {
-            sheet.action("版本与更新") { afterDismiss={ updateEntry() };sheet.dismiss() }
-        }
         sheet.action("许可与第三方声明") { afterDismiss={ showLicenses() };sheet.dismiss() }
         sheet.onPageDismiss { if(!isFinishing&&!isDestroyed)afterDismiss?.invoke() }
         sheet.showEmbedded(this,origin,originRadius,"about-page")

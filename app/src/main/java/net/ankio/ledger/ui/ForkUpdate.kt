@@ -177,7 +177,6 @@ internal class ForkUpdate(private val activity: MainActivity) {
                     content.addView(text("如需手动更新，请从 GitHub 官方发布页下载同签名的拾账正式版 APK，再用系统文件管理器打开并确认安装。"))
                     officialReleasesAction()
                 }
-                action("关于拾账") { dismiss(); activity.showAbout() }
                 return@show
             }
             status?.let { content.addView(text(it)) }
@@ -211,7 +210,6 @@ internal class ForkUpdate(private val activity: MainActivity) {
                 setOnCheckedChangeListener { _, enabled -> autoCheckEnabled = enabled }
             })
             action("更新线路 · ${preferenceLabel()}") { showRouteSettings() }
-            action("关于拾账") { dismiss(); activity.showAbout() }
         }
     }
 

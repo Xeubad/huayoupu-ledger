@@ -163,14 +163,15 @@ class OcrClient internal constructor(
             categorySource = decision.source)
     }
 
-    fun prepareScreenshot(bitmap: Bitmap): ByteArray {
+    fun prepareScreenshot(bitmap: Bitmap, maxDimension: Int = 1800): ByteArray {
         if (bitmap.isRecycled || bitmap.width < 1 || bitmap.height < 1) throw RecognitionException("截图已失效，请重新截图")
+        val targetMax = maxDimension.coerceIn(720, 1800)
         val longest = maxOf(bitmap.width, bitmap.height)
-        val scaled = if (longest > 1800) Bitmap.createScaledBitmap(bitmap,
-            maxOf(1, bitmap.width * 1800 / longest), maxOf(1, bitmap.height * 1800 / longest), true) else bitmap
+        val scaled = if (longest > targetMax) Bitmap.createScaledBitmap(bitmap,
+            maxOf(1, bitmap.width * targetMax / longest), maxOf(1, bitmap.height * targetMax / longest), true) else bitmap
         return try {
             val bytes = java.io.ByteArrayOutputStream().use { stream ->
-                if (!scaled.compress(Bitmap.CompressFormat.JPEG, 88, stream)) throw RecognitionException("截图处理失败，请重试")
+                if (!scaled.compress(Bitmap.CompressFormat.JPEG, 80, stream)) throw RecognitionException("截图处理失败，请重试")
                 stream.toByteArray()
             }
             if (bytes.size > 5 * 1024 * 1024) throw RecognitionException("图片过大，请裁剪后重试")

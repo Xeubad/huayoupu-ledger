@@ -35,6 +35,8 @@ data class VisionBill(
 /** 传输层单独抽出，单元测试可注入假响应，不需要真实网络。 */
 fun interface VisionAiTransport {
     suspend fun post(url: String, apiKey: String, body: String): String
+    suspend fun get(url: String, apiKey: String): String =
+        throw UnsupportedOperationException("当前传输层不支持 GET 请求")
 }
 
 /**
@@ -82,6 +84,34 @@ class VisionAiClient(
             .toString()
         val response = transport.post(endpoint(config.baseUrl), apiKey, body)
         recordUsage(config.model, response, fallbackPromptChars = 4, imageCount = 0)
+    }
+
+    /** 拉取 OpenAI 兼容服务商的模型列表（GET /models），去重并按名称排序。 */
+    suspend fun fetchModels(baseUrl: String, apiKey: String): List<String> {
+        val raw = transport.get(baseUrl.trimEnd('/') + "/models", apiKey)
+        return parseModelIds(raw)
+    }
+
+    internal fun parseModelIds(raw: String): List<String> {
+        val trimmed = raw.trim()
+        val array = when {
+            trimmed.startsWith("[") -> JSONArray(trimmed)
+            else -> {
+                val obj = JSONObject(trimmed)
+                obj.optJSONArray("data") ?: obj.optJSONArray("models") ?: JSONArray()
+            }
+        }
+        val ids = linkedSetOf<String>()
+        for (i in 0 until array.length()) {
+            val item = array.opt(i)
+            val id = when (item) {
+                is JSONObject -> item.optString("id").ifBlank { item.optString("name") }
+                is String -> item
+                else -> ""
+            }.trim()
+            if (id.isNotEmpty()) ids += id
+        }
+        return ids.sorted()
     }
 
     private fun recordUsage(model: String, rawResponse: String, fallbackPromptChars: Int, imageCount: Int) {
@@ -256,21 +286,27 @@ class VisionAiClient(
     }
 }
 
-/** 零依赖实现：只发一个 JSON POST，超时覆盖连接与读取。 */
+/** 零依赖实现：支持 JSON POST 与 GET，超时覆盖连接与读取。 */
 class HttpVisionAiTransport(private val timeoutMs: Int = 30_000) : VisionAiTransport {
-    override suspend fun post(url: String, apiKey: String, body: String): String = withContext(Dispatchers.IO) {
+    override suspend fun post(url: String, apiKey: String, body: String): String = request("POST", url, apiKey, body)
+
+    override suspend fun get(url: String, apiKey: String): String = request("GET", url, apiKey, null)
+
+    private suspend fun request(method: String, url: String, apiKey: String, body: String?): String = withContext(Dispatchers.IO) {
         val parsed = URL(url)
         require(parsed.protocol == "http" || parsed.protocol == "https") { "仅支持 HTTP 或 HTTPS 地址" }
         val connection = (parsed.openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
+            requestMethod = method
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Authorization", "Bearer $apiKey")
+            if (body != null) {
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
         }
         try {
-            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            if (body != null) connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.bufferedReader()?.use(BufferedReader::readText).orEmpty()

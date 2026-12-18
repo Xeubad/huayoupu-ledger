@@ -133,36 +133,14 @@
      <button type="button" data-batch-action="delete" class="is-danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>删除</button>
     </div>
     <nav aria-label="主导航" class="bottom-nav">
-     <button aria-current="page" aria-label="首页" class="nav-item active" onclick="go('ledger')">
-      <i aria-hidden="true" class="fa-solid fa-house">
-      </i>
-      <span>
-       首页
-      </span>
-     </button>
-     <button aria-label="统计" class="nav-item" onclick="go('stats')">
-      <i aria-hidden="true" class="fa-solid fa-chart-simple">
-      </i>
-      <span>
-       统计
-      </span>
-     </button>
-     <button aria-label="添加记账" class="nav-item" onclick="beginManual()">
+     <div class="nav-pill">
+      <button aria-current="page" aria-label="首页" class="nav-item active" onclick="go('ledger')"><i aria-hidden="true" class="fa-solid fa-house"></i><span>首页</span></button>
+      <button aria-label="统计" class="nav-item" onclick="go('stats')"><i aria-hidden="true" class="fa-solid fa-chart-simple"></i><span>统计</span></button>
+      <button aria-label="资产" class="nav-item" onclick="go('assets')"><i aria-hidden="true" class="fa-solid fa-wallet"></i><span>资产</span></button>
+      <button aria-label="我的" class="nav-item" onclick="go('settings')"><i aria-hidden="true" class="fa-solid fa-user"></i><span>我的</span></button>
+     </div>
+     <button aria-label="添加记账" class="nav-item nav-add-wrap" onclick="beginManual()">
       <span class="round-add nav-add" aria-hidden="true"><i aria-hidden="true" class="fa-solid fa-plus nav-add-icon"></i><span class="nav-add-text">＋记账</span></span>
-     </button>
-     <button aria-label="资产" class="nav-item" onclick="go('assets')">
-      <i aria-hidden="true" class="fa-solid fa-wallet">
-      </i>
-      <span>
-       资产
-      </span>
-     </button>
-     <button aria-label="我的" class="nav-item" onclick="go('settings')">
-      <i aria-hidden="true" class="fa-solid fa-user">
-      </i>
-      <span>
-       我的
-      </span>
      </button>
     </nav>
    </section>
@@ -375,36 +353,14 @@
     <button id="popup-debug-entry" type="button"><i aria-hidden="true" class="fa-solid fa-play"></i>Debug · 启动弹窗</button>
     <button class="about-app" onclick="about()">关于拾账</button>
     <nav aria-label="主导航" class="bottom-nav">
-     <button aria-label="首页" class="nav-item" onclick="go('ledger')">
-      <i aria-hidden="true" class="fa-solid fa-house">
-      </i>
-      <span>
-       首页
-      </span>
-     </button>
-     <button aria-label="统计" class="nav-item" onclick="go('stats')">
-      <i aria-hidden="true" class="fa-solid fa-chart-simple">
-      </i>
-      <span>
-       统计
-      </span>
-     </button>
-     <button aria-label="添加记账" class="nav-item" onclick="beginManual()">
+     <div class="nav-pill">
+      <button aria-label="首页" class="nav-item" onclick="go('ledger')"><i aria-hidden="true" class="fa-solid fa-house"></i><span>首页</span></button>
+      <button aria-label="统计" class="nav-item" onclick="go('stats')"><i aria-hidden="true" class="fa-solid fa-chart-simple"></i><span>统计</span></button>
+      <button aria-label="资产" class="nav-item" onclick="go('assets')"><i aria-hidden="true" class="fa-solid fa-wallet"></i><span>资产</span></button>
+      <button aria-current="page" aria-label="我的" class="nav-item active" onclick="go('settings')"><i aria-hidden="true" class="fa-solid fa-user"></i><span>我的</span></button>
+     </div>
+     <button aria-label="添加记账" class="nav-item nav-add-wrap" onclick="beginManual()">
       <span class="round-add nav-add" aria-hidden="true"><i aria-hidden="true" class="fa-solid fa-plus nav-add-icon"></i><span class="nav-add-text">＋记账</span></span>
-     </button>
-     <button aria-label="资产" class="nav-item" onclick="go('assets')">
-      <i aria-hidden="true" class="fa-solid fa-wallet">
-      </i>
-      <span>
-       资产
-      </span>
-     </button>
-     <button aria-current="page" aria-label="我的" class="nav-item active" onclick="go('settings')">
-      <i aria-hidden="true" class="fa-solid fa-user">
-      </i>
-      <span>
-       我的
-      </span>
      </button>
     </nav>
    </section>
@@ -453,7 +409,15 @@
         <label>重试次数<select id="vision-ai-retries"></select></label>
        </div>
        <label>API 地址<input autocomplete="off" id="vision-ai-base-url" inputmode="url" placeholder="https://api.openai.com/v1" type="url"/></label>
-       <label>模型名称<input autocomplete="off" id="vision-ai-model" placeholder="例如 gpt-4o / qwen-vl-plus" type="text"/></label>
+       <label>模型名称
+        <div class="ai-model-wrap">
+         <input autocomplete="off" id="vision-ai-model" placeholder="例如 gpt-4o / qwen-vl-plus" type="text"/>
+         <button id="vision-ai-fetch-models" type="button">获取模型</button>
+        </div>
+       </label>
+       <div class="ai-model-picker" id="vision-ai-model-picker" hidden>
+        <select id="vision-ai-model-select" aria-label="选择已获取的模型"></select>
+       </div>
        <label>API Key
         <div class="ai-key-wrap">
          <input autocomplete="off" id="vision-ai-api-key" placeholder="请填写 API Key" type="password"/>
@@ -691,16 +655,23 @@
     </div>
     <section id="stats-analysis" class="card" aria-label="本地统计分析" aria-live="polite" hidden></section>
     <div id="stats-overview" data-stats-panel="overview" role="region" aria-label="概览">
+     <section class="card analysis-card stats-hero-card" data-stats-module="comparison">
+      <div class="stats-hero-top">
+       <div>
+        <div class="muted" id="analysis-label"></div>
+        <div class="analysis-total" id="analysis-total"></div>
+       </div>
+       <div class="stats-hero-meta">
+        <div class="change" id="stats-change"></div>
+       </div>
+      </div>
+      <div class="stats-hero-ratio" id="stats-hero-ratio" hidden></div>
+      <p class="muted small" id="stats-compare-range" hidden></p>
+     </section>
      <div data-stats-module="summary">
       <h2 class="category-heading" id="stats-summary-heading">账单汇总</h2>
       <section class="card stats-summary" id="stats-summary" aria-labelledby="stats-summary-heading"></section>
      </div>
-     <section class="card analysis-card" data-stats-module="comparison">
-      <div class="muted" id="analysis-label"></div>
-      <div class="analysis-total" id="analysis-total"></div>
-      <div class="change" id="stats-change"></div>
-      <p class="muted small" id="stats-compare-range" hidden></p>
-     </section>
      <div data-stats-module="top">
       <h2 class="category-heading" id="stats-top-heading">单笔排行</h2>
       <div class="card stats-top" id="stats-top"></div>
@@ -755,36 +726,14 @@
      <section class="card stats-module-card" data-stats-module="amountBands" data-stats-dimension="amountBands"></section>
     </div>
     <nav aria-label="主导航" class="bottom-nav">
-     <button aria-label="首页" class="nav-item" onclick="go('ledger')">
-      <i aria-hidden="true" class="fa-solid fa-house">
-      </i>
-      <span>
-       首页
-      </span>
-     </button>
-     <button aria-current="page" aria-label="统计" class="nav-item active" onclick="go('stats')">
-      <i aria-hidden="true" class="fa-solid fa-chart-simple">
-      </i>
-      <span>
-       统计
-      </span>
-     </button>
-     <button aria-label="添加记账" class="nav-item" onclick="beginManual()">
+     <div class="nav-pill">
+      <button aria-label="首页" class="nav-item" onclick="go('ledger')"><i aria-hidden="true" class="fa-solid fa-house"></i><span>首页</span></button>
+      <button aria-current="page" aria-label="统计" class="nav-item active" onclick="go('stats')"><i aria-hidden="true" class="fa-solid fa-chart-simple"></i><span>统计</span></button>
+      <button aria-label="资产" class="nav-item" onclick="go('assets')"><i aria-hidden="true" class="fa-solid fa-wallet"></i><span>资产</span></button>
+      <button aria-label="我的" class="nav-item" onclick="go('settings')"><i aria-hidden="true" class="fa-solid fa-user"></i><span>我的</span></button>
+     </div>
+     <button aria-label="添加记账" class="nav-item nav-add-wrap" onclick="beginManual()">
       <span class="round-add nav-add" aria-hidden="true"><i aria-hidden="true" class="fa-solid fa-plus nav-add-icon"></i><span class="nav-add-text">＋记账</span></span>
-     </button>
-     <button aria-label="资产" class="nav-item" onclick="go('assets')">
-      <i aria-hidden="true" class="fa-solid fa-wallet">
-      </i>
-      <span>
-       资产
-      </span>
-     </button>
-     <button aria-label="我的" class="nav-item" onclick="go('settings')">
-      <i aria-hidden="true" class="fa-solid fa-user">
-      </i>
-      <span>
-       我的
-      </span>
      </button>
     </nav>
    </section>
@@ -869,36 +818,14 @@
     <div id="accounts">
     </div>
     <nav aria-label="主导航" class="bottom-nav">
-     <button aria-label="首页" class="nav-item" onclick="go('ledger')">
-      <i aria-hidden="true" class="fa-solid fa-house">
-      </i>
-      <span>
-       首页
-      </span>
-     </button>
-     <button aria-label="统计" class="nav-item" onclick="go('stats')">
-      <i aria-hidden="true" class="fa-solid fa-chart-simple">
-      </i>
-      <span>
-       统计
-      </span>
-     </button>
-     <button aria-label="添加记账" class="nav-item" onclick="beginManual()">
+     <div class="nav-pill">
+      <button aria-label="首页" class="nav-item" onclick="go('ledger')"><i aria-hidden="true" class="fa-solid fa-house"></i><span>首页</span></button>
+      <button aria-label="统计" class="nav-item" onclick="go('stats')"><i aria-hidden="true" class="fa-solid fa-chart-simple"></i><span>统计</span></button>
+      <button aria-current="page" aria-label="资产" class="nav-item active" onclick="go('assets')"><i aria-hidden="true" class="fa-solid fa-wallet"></i><span>资产</span></button>
+      <button aria-label="我的" class="nav-item" onclick="go('settings')"><i aria-hidden="true" class="fa-solid fa-user"></i><span>我的</span></button>
+     </div>
+     <button aria-label="添加记账" class="nav-item nav-add-wrap" onclick="beginManual()">
       <span class="round-add nav-add" aria-hidden="true"><i aria-hidden="true" class="fa-solid fa-plus nav-add-icon"></i><span class="nav-add-text">＋记账</span></span>
-     </button>
-     <button aria-current="page" aria-label="资产" class="nav-item active" onclick="go('assets')">
-      <i aria-hidden="true" class="fa-solid fa-wallet">
-      </i>
-      <span>
-       资产
-      </span>
-     </button>
-     <button aria-label="我的" class="nav-item" onclick="go('settings')">
-      <i aria-hidden="true" class="fa-solid fa-user">
-      </i>
-      <span>
-       我的
-      </span>
      </button>
     </nav>
    </section>

@@ -122,6 +122,9 @@ class LedgerApp : Application() {
     // 设置页的连通性测试结果；只在内存中保留，重启后清空。
     @Volatile var visionTesting = false
     @Volatile var visionTestResult = ""
+    @Volatile var visionModelsFetching = false
+    @Volatile var visionModelsError = ""
+    @Volatile var visionModels: List<String> = emptyList()
     // 助手连接测试与工具探针结果；只在内存中保留。
     @Volatile var assistantTesting = false
     @Volatile var assistantTestResult = ""

@@ -150,6 +150,11 @@
 :is(#vision-ai,#sheet-content) .vision-ai-actions{display:flex;gap:8px}
 :is(#vision-ai,#sheet-content) .vision-ai-actions button{flex:1;min-height:42px;border-radius:12px;border:1px solid var(--line,#dbe5eb);background:var(--soft,#f1f7fa);font-size:13.5px;font-weight:600;color:var(--ink,#2f4858)}
 :is(#vision-ai,#sheet-content) .vision-ai-actions #vision-ai-save{background:var(--action,#21a38a);border-color:var(--action,#21a38a);color:var(--on-action,#fff)}
+:is(#vision-ai,#sheet-content) .ai-model-wrap{display:flex;align-items:center;gap:8px}
+:is(#vision-ai,#sheet-content) .ai-model-wrap input{flex:1;min-width:0}
+:is(#vision-ai,#sheet-content) #vision-ai-fetch-models{flex:none;min-height:42px;padding:0 12px;border-radius:11px;border:1px solid var(--line,#dbe5eb);background:var(--soft,#f1f7fa);color:var(--accent,#16866c);font-size:12.5px;font-weight:600;white-space:nowrap}
+:is(#vision-ai,#sheet-content) #vision-ai-fetch-models:disabled{opacity:.6}
+:is(#vision-ai,#sheet-content) .ai-model-picker{margin-top:-2px}
 @media(max-width:340px){.ai-token-kpis{grid-template-columns:1fr}.ai-field-row{grid-template-columns:1fr}}
 /* 商户知识库：顶部概览 + 搜索筛选 + 手风琴紧凑卡片，默认收起操作区保持列表清爽。 */
 :is(#merchant-profiles,#sheet-content) .merchant-profiles-card{padding:14px;display:flex;flex-direction:column;gap:12px}
