@@ -329,7 +329,7 @@ jobs:
               previous = m.verify(prev_bytes, public, crypto, m.REPOSITORY, None)
           except m.ManifestError:
               previous = m.verify(prev_bytes, public, crypto, 'Xeubad/huayoupu-ledger', None)
-          next_seq = previous.sequence + 1
+          next_seq = int(previous.fields['sequence']) + 1
 
           meta = json.loads(Path('release/build-info.json').read_text(encoding='utf-8'))
           version = meta['version']
@@ -387,7 +387,7 @@ jobs:
           accepted.accept_after(previous)
           out = Path(os.environ['RUNNER_TEMP']) / 'new-update.json'
           out.write_bytes(envelope)
-          print(f'Signed shizhang-stable update.json sequence={accepted.sequence} tag={accepted.fields["tag"]}')
+          print(f'Signed shizhang-stable update.json sequence={accepted.fields["sequence"]} tag={accepted.fields["tag"]}')
           PY
           git worktree add "$RUNNER_TEMP/stable-branch" origin/shizhang-stable
           cp "$RUNNER_TEMP/new-update.json" "$RUNNER_TEMP/stable-branch/update.json"
