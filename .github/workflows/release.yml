@@ -313,7 +313,9 @@ jobs:
           fi
           git fetch origin shizhang-stable
           git show origin/shizhang-stable:update.json > "$RUNNER_TEMP/previous-update.json"
-          python - <<'PY'
+          java_real=$(readlink -f "$(which java)")
+          sudo chmod go-w "$ANDROID_HOME/build-tools/35.0.0/aapt" "$ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" "$java_real" /usr/bin/openssl
+          JAVA_REAL_BIN="$java_real" python - <<'PY'
           import base64, datetime, importlib.util, json, os, pathlib, re, subprocess
           from pathlib import Path
 
@@ -359,7 +361,7 @@ jobs:
           expiry = (now + datetime.timedelta(days=365)).strftime('%Y-%m-%dT%H:%M:%SZ')
           tools = m.AndroidTools.from_paths(
               Path(os.environ['ANDROID_HOME']) / 'build-tools/35.0.0',
-              Path(subprocess.check_output(['which', 'java'], text=True).strip()),
+              Path(os.environ['JAVA_REAL_BIN']),
           )
           raw = m.prepare_release(
               apk_path, version, version_code, os.environ['EXPECTED_CERT_SHA256'], sha256,
