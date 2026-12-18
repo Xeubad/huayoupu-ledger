@@ -48,6 +48,15 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="page recognition keep-alive" />
         </service>
+        <service android:name=".backup.AutoBackupJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <receiver android:name=".ui.ShizhangWidgetProvider" android:exported="true" android:label="拾账 · 收支概览">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/shizhang_widget_info" />
+        </receiver>
         <!-- 更新包交给系统安装器前：把 cache/updates 下的 APK 临时授权出去。
              缺这个声明时 FileProvider.getUriForFile 会直接抛异常，界面只看到「无法打开系统安装器」。 -->
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.updates"

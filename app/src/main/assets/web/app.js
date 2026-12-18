@@ -44,7 +44,7 @@ function interruptShare(){
 }
 function go(id){
  if(page==='stats'&&id!=='stats')StatisticsDisplay.leave();
- if(id!=='import')interruptShare();manualReview=false;closeSheet(false);$('stats-reimbursement').open=false;if(manualOpen||manualClosing)closeManual(false);if(recordPanelOpen||recordPanelClosing)closeRecordPanel(false);if(id!=='ledger'&&searching)setSearchOpen(false,false);page=id;document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('mobile-active',s.id===id));if(id==='ledger')MonthlyBudget.open();if(id==='settings')drawSettings();if(id==='import'&&!draft)newDraft();if(id==='manual'){drawCategories();RecordExperience.manualFields()}if(id==='stats')drawStats();if(typeof AssistantScreen!=='undefined'&&id!=='assistant')AssistantScreen.close();if(id==='assistant')AssistantScreen.open();if(id==='assets')drawAssets();if(id==='account-detail')AccountExperience.renderDetail();if(id==='vision-ai')drawVisionAi();if(id==='merchant-profiles')drawMerchantProfiles();remember()
+ if(id!=='import')interruptShare();manualReview=false;closeSheet(false);$('stats-reimbursement').open=false;if(manualOpen||manualClosing)closeManual(false);if(recordPanelOpen||recordPanelClosing)closeRecordPanel(false);if(id!=='ledger'&&searching)setSearchOpen(false,false);page=id;document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('mobile-active',s.id===id));if(id==='ledger')MonthlyBudget.open();if(id==='settings')drawSettings();if(id==='import'&&!draft)newDraft();if(id==='manual'){drawCategories();RecordExperience.manualFields()}if(id==='stats')drawStats();if(typeof AssistantScreen!=='undefined'&&id!=='assistant')AssistantScreen.close();if(id==='assistant')AssistantScreen.open();if(id==='assets')drawAssets();if(id==='account-detail')AccountExperience.renderDetail();if(id==='vision-ai')drawVisionAi();if(id==='merchant-profiles')drawMerchantProfiles();if(id==='panel-library'&&typeof PanelLibrary!=='undefined')PanelLibrary.render();remember()
 }
 function categoryStyle(r){return [iconForCategory(r.category,r.direction),r.direction==='INCOME'?'pink':/交通|停车|高速/.test(r.category)?'blue':/购物|服饰|日用/.test(r.category)?'orange':'green']}
 function ledgerIcon(r,pending=false){
@@ -149,7 +149,8 @@ function render(){
  renderTimeline((query?'<p class="search-scope">搜索全部月份</p>':'')+(timelineMarkup||`<div class="empty-state">${query?'未找到匹配的账单':'这个月还没有'+(selected==='income'?'收入':'支出')+'账单'}<br>点「＋记账」手记或导入账单截图</div>`)+(ledgerView?.hasMore?'<button type="button" id="load-more-records" class="load-more-records">加载更多账单</button>':''));
  if($('load-more-records'))$('load-more-records').onclick=loadMoreRecords;
  $('entries').querySelectorAll('.merchant-icon img').forEach(img=>{const failed=()=>{img.parentElement.classList.remove('merchant-icon');img.remove()};img.onerror=failed;if(img.complete&&!img.naturalWidth)failed()});
- $('entries').querySelectorAll('[data-record],[data-pending]').forEach(e=>e.onclick=()=>openRecord(Number(e.dataset.record||e.dataset.pending),false,e.getBoundingClientRect()));
+ $('entries').querySelectorAll('[data-record],[data-pending]').forEach(e=>e.onclick=()=>{const id=Number(e.dataset.record||e.dataset.pending);if(e.dataset.record&&typeof LedgerFeatures!=='undefined'&&LedgerFeatures.toggleRecordSelection(id))return;openRecord(id,false,e.getBoundingClientRect())});
+ if(typeof LedgerFeatures!=='undefined'&&LedgerFeatures.isBatchMode())LedgerFeatures.syncBatchUI();
  $('entries').querySelectorAll('[data-task]').forEach(e=>e.onclick=()=>openTask(Number(e.dataset.task),e.getBoundingClientRect()));
  bindSwipeRows();
  document.querySelectorAll('[data-filter]').forEach(e=>{e.classList.toggle('active',e.dataset.filter===filter);e.setAttribute('aria-pressed',String(e.dataset.filter===filter))});
@@ -251,14 +252,83 @@ function drawVersionUpdateEntry(){
  $('version-update-state').textContent=info?.version?`${info.version}${entry.disabled?' · 更新关闭':''}`:'';
  entry.onclick=entry.disabled?null:()=>native.updateEntry();
 }
+function formatTokens(n){
+ const value=Math.max(0,Number(n||0));
+ if(value>=1000000)return (value/1000000).toFixed(2).replace(/\.00$/,'')+'M';
+ if(value>=10000)return (value/1000).toFixed(1).replace(/\.0$/,'')+'k';
+ return value.toLocaleString();
+}
+function drawTokenDashboard(usage){
+ const kpis=$('ai-token-kpis'),split=$('ai-token-split'),chart=$('ai-token-chart'),features=$('ai-token-features'),foot=$('ai-token-foot'),resetBtn=$('ai-token-reset');
+ if(!kpis)return;
+ const u=usage||{};
+ const today=u.today||{tokens:0,requests:0,prompt:0,completion:0};
+ const month=u.month||{tokens:0,requests:0,prompt:0,completion:0};
+ const total=u.total||{tokens:0,requests:0,prompt:0,completion:0};
+ const vision=u.vision||{tokens:0,requests:0};
+ const assistant=u.assistant||{tokens:0,requests:0};
+ const recent=Array.isArray(u.recentDays)?u.recentDays:[];
+ const last=u.last||{};
+ if(resetBtn)resetBtn.disabled=!total.tokens&&!total.requests;
+
+ kpis.innerHTML=[
+  ['今日消耗',today.tokens,today.requests,true],
+  ['本月消耗',month.tokens,month.requests,false],
+  ['累计消耗',total.tokens,total.requests,false],
+ ].map(([label,tokens,reqs,accent])=>`<div class="ai-kpi-tile${accent?' is-accent':''}">
+  <span>${label}</span>
+  <b>${formatTokens(tokens)}</b>
+  <small>${reqs} 次调用</small>
+ </div>`).join('');
+
+ const promptSum=Math.max(0,Number(total.prompt||0));
+ const compSum=Math.max(0,Number(total.completion||0));
+ const ioTotal=promptSum+compSum;
+ const promptPct=ioTotal?Math.round(promptSum/ioTotal*100):50;
+ const compPct=ioTotal?100-promptPct:50;
+ split.innerHTML=`<div class="ai-split-labels">
+   <span><i class="ai-dot-in"></i>输入 Prompt <b>${formatTokens(promptSum)}</b>${ioTotal?` (${promptPct}%)`:''}</span>
+   <span><i class="ai-dot-out"></i>输出 Completion <b>${formatTokens(compSum)}</b>${ioTotal?` (${compPct}%)`:''}</span>
+  </div>
+  <div class="ai-split-bar" aria-hidden="true"><span class="is-in" style="width:${ioTotal?promptPct:0}%"></span><span class="is-out" style="width:${ioTotal?compPct:0}%"></span></div>`;
+
+ const peak=recent.reduce((max,d)=>Math.max(max,Number(d.total||0)),0);
+ chart.innerHTML=recent.length?`<div class="ai-chart-head"><span>近 7 天趋势</span><small>${peak?`峰值 ${formatTokens(peak)}`:'暂无波动'}</small></div>
+  <div class="ai-chart-bars">${recent.map(d=>{
+   const val=Number(d.total||0);
+   const h=peak?Math.max(val?12:0,Math.round(val/peak*100)):0;
+   const isPeak=peak>0&&val===peak;
+   return `<div class="ai-chart-col${isPeak?' is-peak':''}${val?'':' is-empty'}">
+    <div class="ai-chart-track"><i style="--bar-h:${h}%"></i></div>
+    <span>${escapeText(d.label||'')}</span>
+   </div>`;
+  }).join('')}</div>`:'';
+
+ features.innerHTML=`<div class="ai-feature-chip"><span><i class="fa-regular fa-image" aria-hidden="true"></i> 视觉识别</span><b>${formatTokens(vision.tokens)}</b><small>${vision.requests} 次</small></div>
+  <div class="ai-feature-chip"><span><i class="fa-solid fa-comments" aria-hidden="true"></i> 账本助手</span><b>${formatTokens(assistant.tokens)}</b><small>${assistant.requests} 次</small></div>`;
+
+ if(typeof LedgerFeatures!=='undefined')LedgerFeatures.renderTokenExtras(u);
+ if(last.total>0&&last.at>0){
+  const featName=last.feature==='assistant'?'账本助手':'视觉识别';
+  const timeText=localTime(last.at).replace('T',' ').slice(5,16);
+  const estTag=last.estimated?'（估算）':'';
+  const modelsText=(u.models||[]).slice(0,2).map(m=>`${escapeText(m.model)} ${formatTokens(m.total)}`).join(' · ');
+  foot.innerHTML=`最近调用：${timeText} · ${featName} · <b>+${formatTokens(last.total)}</b> tokens${estTag}${modelsText?`<br>常用模型：${modelsText}`:''}${u.hasEstimated?'<br>注：未返回 usage 的接口按字符数本地估算。':''}`;
+ }else{
+  foot.textContent='暂无调用记录，启用 AI 视觉识别或使用账本助手后会自动统计。';
+ }
+}
 function drawVisionAi(){
  const vision=visionAi||{},providers=vision.providers||[],providerSelect=$('vision-ai-provider');
  providerSelect.innerHTML=providers.map(p=>`<option value="${escapeText(p.id)}">${escapeText(p.label)}</option>`).join('');
  providerSelect.value=providers.some(p=>p.id===vision.provider)?vision.provider:(providers[0]?.id||'custom');
  $('vision-ai-toggle').setAttribute('aria-checked',String(!!vision.enabled));
- // 总开关控制 AI 是否可用，能力开关只控制视觉识别；旧数据默认开启。
+ // 总开关控制 AI 是否可用，能力开关分别控制视觉识别与账本助手。
  const visionEnabled=vision.visionEnabled!==false;
+ const assistantEnabled=vision.assistantEnabled!==false&&!!vision.enabled;
  $('vision-ai-capability').setAttribute('aria-checked',String(visionEnabled));
+ const assistantSwitch=$('vision-ai-assistant-capability');
+ if(assistantSwitch)assistantSwitch.setAttribute('aria-checked',String(vision.enabled?assistantEnabled:(vision.assistantEnabled!==false)));
  $('vision-ai-retries').innerHTML=[0,1,2,3].map(n=>`<option value="${n}">${n} 次</option>`).join('');
  $('vision-ai-retries').value=String(vision.retries??1);
  $('vision-ai-consent').checked=!!vision.consent;
@@ -268,8 +338,16 @@ function drawVisionAi(){
  const keyBroken=!!vision.keyBroken;
  $('vision-ai-api-key').placeholder=keyBroken?'Key 已失效，请重新填写':(vision.hasApiKey?'已保存，留空表示不修改':'请填写 API Key');
  $('vision-ai-note').textContent=vision.testing?'正在测试连接…':(vision.testResult||(keyBroken?'保存的 Key 已无法读取，请重新填写并保存':''));
+ const statusPill=$('vision-ai-status-pill');
+ if(statusPill){
+  const active=!!vision.enabled&&!keyBroken;
+  statusPill.classList.toggle('is-active',active);
+  statusPill.textContent=keyBroken?'Key 已失效':(active?(vision.model?`已启用 · ${vision.model}`:'已启用'):'未开启');
+ }
+ drawTokenDashboard(vision.tokenUsage);
  // 设置页入口复用同一份状态，避免进入子页才能看到是否已开启。
- $('vision-ai-entry-state').textContent=keyBroken?'需重新填写 Key':(vision.enabled&&visionEnabled?'已开启':'未开启');
+ const todayTokens=Number(vision.tokenUsage?.today?.tokens||0);
+ $('vision-ai-entry-state').textContent=keyBroken?'需重新填写 Key':(vision.enabled?(todayTokens>0?`已开启 · 今日 ${formatTokens(todayTokens)}`:'已开启'):'未开启');
 }
 function unnamedMerchantLabels(profiles){
  const groups=new Map(),labels=new Map();
@@ -289,42 +367,99 @@ function unnamedMerchantLabels(profiles){
  }
  return labels;
 }
-function merchantRow(p,labels){
+let merchantSearchQuery='',merchantFilter='all',merchantExpandedId='',merchantControlsBound=false;
+function merchantProfileId(p){return `${p.direction}:${p.key}`}
+function merchantModeKind(p){return p.mode==='FORGET'?'forget':p.source==='BRAND'?'brand':p.mode==='SET'?'set':'auto'}
+function merchantRow(p,labels,expanded){
  const type=p.direction==='INCOME'?'income':'expense';
+ const modeKind=merchantModeKind(p);
  const mode=p.mode==='FORGET'?'已忘记':p.source==='BRAND'?'品牌 · '+escapeText(p.brandName):p.mode==='SET'?'手选':'自动';
  const current=p.path||p.category;
+ const currentText=current?categoryLabel(current,p.direction):'';
  const name=p.keyOnly?labels.get(p.key):p.name;
- const head=`<div class="merchant-profile${p.keyOnly?' merchant-key-only':''}" data-profile-key="${escapeText(p.key)}" data-profile-direction="${escapeText(p.direction)}">
-  <div class="merchant-profile-copy"><b>${escapeText(name)}</b><span>${type==='income'?'收入':'支出'} · ${current?escapeText(categoryLabel(current,p.direction))+' · ':''}${mode}</span></div>`;
- const end='<div class="merchant-detail" aria-live="polite"></div></div>';
- if(p.keyOnly)return `${head}<div class="merchant-tools"><button data-action="FORGET">忘记</button></div>${end}`;
- const relation=p.brandKey?`<button data-action="UNLINK">解除关联 · ${escapeText(p.brandName)}</button>`:
-  `<button data-action="LINK" ${p.mode==='FORGET'?'disabled':''}>关联品牌</button>`;
+ const id=merchantProfileId(p);
+ const head=`<article class="merchant-profile${p.keyOnly?' merchant-key-only':''}${expanded?' is-open':''}" data-profile-key="${escapeText(p.key)}" data-profile-direction="${escapeText(p.direction)}" data-profile-id="${escapeText(id)}">
+  <button type="button" class="mp-summary" aria-expanded="${expanded}">
+   <span class="mp-dir is-${type}" aria-hidden="true">${type==='income'?'收':'支'}</span>
+   <div class="merchant-profile-copy">
+    <b>${escapeText(name)}</b>
+    <span class="mp-meta-line">
+     <span class="sr-only">${type==='income'?'收入':'支出'} · </span>
+     ${currentText?`<em class="mp-cat-pill">${escapeText(currentText)}</em>`:'<em class="mp-cat-pill is-empty">未设默认分类</em>'}
+     <em class="mp-mode-pill is-${modeKind}">${mode}</em>
+    </span>
+   </div>
+   <i class="fa-solid fa-chevron-down mp-chevron" aria-hidden="true"></i>
+  </button>`;
+ const end='<div class="merchant-detail" aria-live="polite"></div></div></article>';
+ if(p.keyOnly){
+  return `${head}<div class="mp-panel">
+   <p class="mp-panel-hint">此记录仅保留了匿名商户键，可直接清除该偏好。</p>
+   <div class="merchant-tools mp-action-grid"><button type="button" data-action="FORGET"><i class="fa-regular fa-trash-can" aria-hidden="true"></i> 忘记</button></div>${end}`;
+ }
+ const relation=p.brandKey
+  ?`<button type="button" data-action="UNLINK"><i class="fa-solid fa-link-slash" aria-hidden="true"></i> 解除 · ${escapeText(p.brandName)}</button>`
+  :`<button type="button" data-action="LINK" ${p.mode==='FORGET'?'disabled':''}><i class="fa-solid fa-link" aria-hidden="true"></i> 关联品牌</button>`;
  const paths=categoryGroups(type).flatMap(group=>[group.name,...group.children.map(child=>categoryValue(group.name,child))]);
  const options=paths.map(path=>`<option value="${escapeText(path)}" ${current===path?'selected':''}>${escapeText(categoryLabel(path,p.direction))}</option>`).join('');
  return `${head}
-  <div class="merchant-tools"><select aria-label="默认分类"><option value="">选择分类</option>${options}</select><button data-action="SET">设为默认</button></div>
-  <div class="merchant-tools"><button data-action="AUTO" ${p.mode==='FORGET'?'disabled':''}>恢复自动</button><button data-action="RECORDS">关联账单</button><button data-action="FORGET">忘记</button></div>
-  <div class="merchant-tools">${relation}</div>${end}`;
+  <div class="mp-panel">
+   <div class="mp-section-label">默认分类（${type==='income'?'收入':'支出'}）</div>
+   <div class="merchant-tools mp-cat-row"><select aria-label="默认分类"><option value="">选择分类</option>${options}</select><button type="button" class="mp-save-btn" data-action="SET">设为默认</button></div>
+   <div class="merchant-tools mp-action-grid">
+    <button type="button" data-action="RECORDS"><i class="fa-solid fa-receipt" aria-hidden="true"></i> 关联账单</button>
+    ${relation}
+    <button type="button" data-action="AUTO" ${p.mode==='FORGET'?'disabled':''}><i class="fa-solid fa-rotate-left" aria-hidden="true"></i> 恢复自动</button>
+    <button type="button" data-action="FORGET"><i class="fa-regular fa-trash-can" aria-hidden="true"></i> 忘记</button>
+   </div>${end}`;
 }
 function showMerchantRecords(detail,data,loadMore){
  const sources={OCR:'截图识别',IMAGE:'图片识别',SMS:'短信',MANUAL:'手记',NOTIFICATION:'通知'};
  const kinds={CSV:'CSV 导入',ZIP:'ZIP 恢复',MERGE:'合并',MIGRATION:'迁账',LEGACY:'旧账',LOCAL:'本地'};
- detail.querySelector('button')?.remove();
+ detail.querySelector('.mp-load-more')?.remove();
+ let list=detail.querySelector('.mp-records-list');
+ if(!list){list=document.createElement('div');list.className='mp-records-list';detail.append(list)}
  for(const record of data.records){
-  const line=document.createElement('p');
-  const amount=record.amountCents==null?'金额待确认':'¥'+(Number(record.amountCents)/100).toFixed(2);
-  line.textContent=`${new Date(Number(record.occurredAt)).toLocaleDateString()} · ${record.category} · ${amount} · ${sources[record.originalSource]||record.originalSource} · ${kinds[record.writeKind]||record.writeKind}`;
-  detail.append(line);
+  const item=document.createElement('div');
+  item.className='mp-record-item';
+  const amount=record.amountCents==null?'待确认':'¥'+(Number(record.amountCents)/100).toFixed(2);
+  const dateText=new Date(Number(record.occurredAt)).toLocaleDateString();
+  const srcText=sources[record.originalSource]||record.originalSource;
+  const kindText=kinds[record.writeKind]||record.writeKind;
+  item.innerHTML=`<div class="mp-record-main"><b>${escapeText(record.category||'未分类')}</b><small>${escapeText(dateText)} · ${escapeText(srcText)} · ${escapeText(kindText)}</small></div><strong class="mp-record-amount">${escapeText(amount)}</strong>`;
+  list.append(item);
  }
- if(!detail.children.length)detail.textContent='暂无关联账单';
+ if(!list.children.length){detail.textContent='暂无关联账单';return}
  if(data.nextCursor){
-  const more=document.createElement('button');more.textContent='加载更多';
+  const more=document.createElement('button');
+  more.type='button';more.className='mp-load-more';more.textContent='加载更多账单';
   more.onclick=()=>loadMore(data.nextCursor);detail.append(more);
  }
 }
 function manageMerchant(row,p){
  const detail=row.querySelector('.merchant-detail');
+ const summaryBtn=row.querySelector('.mp-summary');
+ const id=merchantProfileId(p);
+ const setExpanded=open=>{
+  row.classList.toggle('is-open',open);
+  if(summaryBtn)summaryBtn.setAttribute('aria-expanded',String(open));
+  if(open)merchantExpandedId=id;
+  else if(merchantExpandedId===id)merchantExpandedId='';
+ };
+ if(summaryBtn){
+  summaryBtn.onclick=()=>{
+   const next=!row.classList.contains('is-open');
+   if(next){
+    row.parentElement?.querySelectorAll('.merchant-profile.is-open').forEach(other=>{
+     if(other!==row){
+      other.classList.remove('is-open');
+      other.querySelector('.mp-summary')?.setAttribute('aria-expanded','false');
+     }
+    });
+   }
+   setExpanded(next);
+  };
+ }
  const expectedRev=merchantRev;
  let pending;
  function submit(action,extra={}){
@@ -341,11 +476,13 @@ function manageMerchant(row,p){
   }catch(_){notify('操作失败，请重试')}
  }
  function confirmChange(message,label,apply){
-  detail.innerHTML=`<p>${escapeText(message)}</p><button>取消</button> <button>${label}</button>`;
+  setExpanded(true);
+  detail.innerHTML=`<p class="mp-confirm-msg">${escapeText(message)}</p><div class="mp-confirm-actions"><button type="button" class="mp-confirm-cancel">取消</button><button type="button" class="mp-confirm-ok">${label}</button></div>`;
   const [cancel,confirm]=detail.querySelectorAll('button');
   cancel.onclick=()=>detail.replaceChildren();confirm.onclick=apply;
  }
  row.querySelectorAll('[data-action]').forEach(button=>button.onclick=()=>{
+  setExpanded(true);
   const action=button.dataset.action;
   detail.replaceChildren();
   const side=p.direction==='INCOME'?'收入':'支出';
@@ -354,7 +491,7 @@ function manageMerchant(row,p){
    if(!candidates.length){detail.textContent='请先为同方向的品牌设置默认分类';return}
    const select=document.createElement('select');
    select.setAttribute('aria-label','选择品牌');
-   select.add(new Option('选择品牌',''));
+   select.add(new Option('选择要关联的品牌',''));
    for(const b of candidates)select.add(new Option(`${b.name} · ${b.path}`,b.key));
    detail.append(select);
    select.onchange=()=>{
@@ -378,13 +515,74 @@ function manageMerchant(row,p){
   submit(action);
  });
 }
+function bindMerchantControls(){
+ if(merchantControlsBound)return;
+ merchantControlsBound=true;
+ const search=$('merchant-profiles-search'),clear=$('merchant-profiles-search-clear'),filters=$('merchant-profiles-filters');
+ if(search){
+  search.oninput=()=>{
+   merchantSearchQuery=search.value.trim();
+   if(clear)clear.hidden=!merchantSearchQuery;
+   drawMerchantProfiles();
+  };
+ }
+ if(clear){
+  clear.onclick=()=>{
+   merchantSearchQuery='';
+   if(search){search.value='';search.focus()}
+   clear.hidden=true;
+   drawMerchantProfiles();
+  };
+ }
+ if(filters){
+  filters.querySelectorAll('[data-mp-filter]').forEach(btn=>{
+   btn.onclick=()=>{
+    const next=btn.dataset.mpFilter||'all';
+    if(next===merchantFilter)return;
+    merchantFilter=next;
+    drawMerchantProfiles();
+   };
+  });
+ }
+}
 function drawMerchantProfiles(){
+ bindMerchantControls();
  const list=$('merchant-profiles-list');
  const labels=unnamedMerchantLabels(merchantProfiles);
- list.innerHTML=merchantProfiles.length?merchantProfiles.map(p=>merchantRow(p,labels)).join(''):'<p class="merchant-profiles-empty">还没有商户档案。</p>';
- $('merchant-profiles-entry-state').textContent=merchantProfiles.length?merchantProfiles.length+' 个':'';
+ const total=merchantProfiles.length;
+ const setCount=merchantProfiles.filter(p=>merchantModeKind(p)==='set').length;
+ const brandCount=merchantProfiles.filter(p=>merchantModeKind(p)==='brand').length;
+ const autoCount=merchantProfiles.filter(p=>merchantModeKind(p)==='auto').length;
+ const statsEl=$('merchant-profiles-stats');
+ if(statsEl){
+  const pills=[`<span class="mp-stat-pill is-total">共 ${total} 个商户</span>`];
+  if(setCount)pills.push(`<span class="mp-stat-pill">手选 ${setCount}</span>`);
+  if(brandCount)pills.push(`<span class="mp-stat-pill">品牌 ${brandCount}</span>`);
+  if(autoCount)pills.push(`<span class="mp-stat-pill">自动 ${autoCount}</span>`);
+  statsEl.innerHTML=pills.join('');
+ }
+ const filters=$('merchant-profiles-filters');
+ if(filters){
+  filters.querySelectorAll('[data-mp-filter]').forEach(btn=>btn.setAttribute('aria-pressed',String(btn.dataset.mpFilter===merchantFilter)));
+ }
+ const query=merchantSearchQuery.toLowerCase();
+ const filtered=merchantProfiles.filter(p=>{
+  const modeKind=merchantModeKind(p);
+  if(merchantFilter==='expense'&&p.direction!=='EXPENSE')return false;
+  if(merchantFilter==='income'&&p.direction!=='INCOME')return false;
+  if(['set','auto','brand','forget'].includes(merchantFilter)&&modeKind!==merchantFilter)return false;
+  if(!query)return true;
+  const name=(p.keyOnly?labels.get(p.key):p.name)||'';
+  const cat=p.path||p.category||'';
+  const catLabel=cat?categoryLabel(cat,p.direction):'';
+  const brand=p.brandName||'';
+  return `${name} ${cat} ${catLabel} ${brand}`.toLowerCase().includes(query);
+ });
+ const emptyMsg=!total?'还没有商户档案。':(query||merchantFilter!=='all'?'没有符合筛选条件的商户档案。':'还没有商户档案。');
+ list.innerHTML=filtered.length?filtered.map(p=>merchantRow(p,labels,merchantProfileId(p)===merchantExpandedId)).join(''):`<p class="merchant-profiles-empty">${emptyMsg}</p>`;
+ $('merchant-profiles-entry-state').textContent=total?total+' 个':'';
  $('merchant-profiles-note').textContent='';
- list.querySelectorAll('.merchant-profile').forEach((row,index)=>manageMerchant(row,merchantProfiles[index]));
+ list.querySelectorAll('.merchant-profile').forEach((row,index)=>manageMerchant(row,filtered[index]));
  // 知识库丢失或不完整时，按已有账单重新补齐：只补没有档案的商户，已有档案不动。
  $('merchant-profiles-rebuild').onclick=()=>{
   if(!native?.rebuildMerchantProfiles){notify('请在 Android 应用中重建');return}
@@ -575,6 +773,7 @@ function refresh(){
   recognitionTasks=result.recognitionTasks||[];channels=result.channels;accounts=result.accounts||[];bankOptions=result.bankOptions||[];customCategories=result.customCategories||{expense:[],income:[]};categoryTree=result.categoryTree||{expense:[],income:[]};categoryDisabled={expense:new Set((result.categoryDisabled||{}).expense||[]),income:new Set((result.categoryDisabled||{}).income||[])};categoryNames=result.categoryNames||{expense:{},income:{}};if(result.categoryMigration&&!categoryMigrationNotified){categoryMigrationNotified=true;notify(`分类已升级，共调整 ${result.categoryMigration.changed} 笔账单`)};automationRunning=!!result.automationRunning;automatic=result.automatic||{enabled:false,applications:[]};visionAi=result.visionAi||{};cloudBackup=result.cloudBackup||{};merchantProfiles=result.merchantProfiles||[];merchantRev=String(result.merchantRev||'');screenshotStorage=result.screenshotStorage||{};captureHealth=result.captureHealth||{enabled:false,ready:false};
   categoryIcons=result.categoryIcons||{expense:{},income:{}};categoryIconChoices=result.categoryIconChoices||[];
   MonthlyBudget.update(result.monthlyBudgetCents);
+  if(typeof LedgerFeatures!=='undefined')LedgerFeatures.sync(result);
   showUndo(result.pendingDeletion);render();syncTaskEditor();syncRecordHistory();return true;
  }catch(_){notify('账本读取失败，请重试');return false}
 }
@@ -1136,10 +1335,10 @@ function submitDraft(confirmDuplicate=false){if(recordPanelClosing||!draft||read
  const result=JSON.parse(native.save(body));if(result.duplicateRequired){showSheet('疑似重复，仍然保存？','<p class="sheet-copy">这笔账单可能已从其他渠道记录，请核对后再确认。</p><div class="sheet-actions"><button onclick="closeSheet()">返回核对</button><button class="primary" id="confirm-duplicate">仍然保存</button></div>');$('confirm-duplicate').onclick=()=>submitDraft(true);return}if(!result.ok){notify(result.error||'保存失败，请重试');return}const edited=draft?.state==='POSTED';if(!manualReview)filter=values.direction==='INCOME'?'income':'expense';refresh();cancelEditor(true);notify(edited?'修改已保存':'记账成功')}
 function restoreState(state){if(!state)return;month=/^\d{4}-\d{2}$/.test(state.month)?state.month:month;filter=state.filter==='income'?'income':'expense';draft=state.draft||null;editorBaseline=typeof state.editorBaseline==='string'?state.editorBaseline:null;if(draft)updateEditor();previewUrl=state.previewUrl||'';if(state.manual){manualType=state.manual.type==='income'?'income':'expense';manualCategory=state.manual.category||'餐饮';manualOperation=state.manual.operation||{};
  manualOperations={...state.manual.operations};manualCategories={...state.manual.categories};
- $('manual-amount').value=state.manual.amount||'';$('manual-note').value=state.manual.note||'';$('manual-note-count').textContent=$('manual-note').value.length+'/500'}statsReimbursement=['','required','notRequired'].includes(state.statsReimbursement)?state.statsReimbursement:'';assetsHidden=!!state.assetsHidden;go(['ledger','import','settings','manual','stats','assets','account-detail','vision-ai','merchant-profiles'].includes(state.page)?state.page:'ledger');shareImport=state.shareImport||null;
+ $('manual-amount').value=state.manual.amount||'';$('manual-note').value=state.manual.note||'';$('manual-note-count').textContent=$('manual-note').value.length+'/500'}statsReimbursement=['','required','notRequired'].includes(state.statsReimbursement)?state.statsReimbursement:'';assetsHidden=!!state.assetsHidden;go(['ledger','import','settings','manual','stats','assets','account-detail','vision-ai','merchant-profiles','panel-library'].includes(state.page)?state.page:'ledger');shareImport=state.shareImport||null;
  if(shareImport&&!shareImport.interrupted&&!shareImport.finished&&draft?.shareTaskId===shareImport.taskId){working=true;importAi=!!shareImport.ai}
  manualImport=state.manualImport||null;manualReview=!!state.manualReview;refresh();if(draft){updateEditor();if(state.recordPanel)showRecordPanel(null)}if(state.manualPanel)beginManual(false);RecordExperience.restore(state.manualSelection);AccountExperience.restore(state.accountDetail);BillReportUI.restore(state.billReport);remember()}
-window.LedgerUI={getState,back(){if(BillReportUI.back())return true;if($('stats-reimbursement').open){$('stats-reimbursement').open=false;$('stats-reimbursement').querySelector('summary').focus();return true}if(window.LedgerSetup?.isOpen()){window.LedgerSetup.close();return true}if($('sheet').open){backFromSheet();return true}if(manualOpen||manualClosing){if(!manualClosing)backManual();return true}if(recordPanelOpen||recordPanelClosing){if(!recordPanelClosing)cancelEditor();return true}if(searching){setSearchOpen(false);return true}if(page==='account-detail'){go('assets');return true}if(page==='vision-ai'){go('settings');return true}if(page==='merchant-profiles'){go('settings');return true}if(page!=='ledger'){go('ledger');return true}return false},event(type,data){switch(type){case'csvExportPreview':LedgerExport.result(data);break;case'csvExportError':exportError(data);break;case'csvExportCancelled':showBillExport(typeof data==='string'?JSON.parse(data):data);break;case'billReport':BillReportUI.result(data);break;case'reportExport':BillReportUI.exportResult(data);break;case'backupMigrationOpened':case'backupDiscovery':case'backupRestorePreview':handleBackupEvent(type,data);break;case'backupMigrationReceipt':showBackupMigrationReceipt(data);break;case'fileOperation':if(data){showSheet('文件处理中',`<div class="export-progress" role="status"><span class="recognition-spinner" aria-hidden="true"></span><p>${escapeText(data)}…</p></div>`);$('sheet').dataset.fileOperation='true'}else if($('sheet').dataset.fileOperation){closeSheet();delete $('sheet').dataset.fileOperation}break;case'permissionSetup':window.LedgerSetup?.render(data);break;case'fontScale':document.body.classList.toggle('large-text',data>=1.4);document.body.style.setProperty('--scaled-fab-font',`${35/Math.max(1,data)}px`);break;case'refresh':{const listChanged=refresh();if(page==='stats')StatisticsDisplay.refresh(listChanged);if(listChanged){if(page==='assets')drawAssets();if(page==='account-detail')AccountExperience.renderDetail();if(page==='manual'||manualOpen)drawCategories()}break;}case'navigate':go(data);break;case'message':notify(data);break;case'restoreState':restoreState(data);break;case'openRecord':case'preview':case'importStatus':case'importError':handleImportEvent(type,data);break}}};
+window.LedgerUI={getState,back(){if(BillReportUI.back())return true;if($('stats-reimbursement').open){$('stats-reimbursement').open=false;$('stats-reimbursement').querySelector('summary').focus();return true}if(window.LedgerSetup?.isOpen()){window.LedgerSetup.close();return true}if($('sheet').open){backFromSheet();return true}if(manualOpen||manualClosing){if(!manualClosing)backManual();return true}if(recordPanelOpen||recordPanelClosing){if(!recordPanelClosing)cancelEditor();return true}if(searching){setSearchOpen(false);return true}if(page==='account-detail'){go('assets');return true}if(page==='vision-ai'){go('settings');return true}if(page==='merchant-profiles'){go('settings');return true}if(page==='panel-library'){go('settings');return true}if(page!=='ledger'){go('ledger');return true}return false},event(type,data){switch(type){case'csvExportPreview':LedgerExport.result(data);break;case'csvExportError':exportError(data);break;case'csvExportCancelled':showBillExport(typeof data==='string'?JSON.parse(data):data);break;case'billReport':BillReportUI.result(data);break;case'reportExport':BillReportUI.exportResult(data);break;case'backupMigrationOpened':case'backupDiscovery':case'backupRestorePreview':handleBackupEvent(type,data);break;case'backupMigrationReceipt':showBackupMigrationReceipt(data);break;case'fileOperation':if(data){showSheet('文件处理中',`<div class="export-progress" role="status"><span class="recognition-spinner" aria-hidden="true"></span><p>${escapeText(data)}…</p></div>`);$('sheet').dataset.fileOperation='true'}else if($('sheet').dataset.fileOperation){closeSheet();delete $('sheet').dataset.fileOperation}break;case'permissionSetup':window.LedgerSetup?.render(data);break;case'fontScale':document.body.classList.toggle('large-text',data>=1.4);document.body.style.setProperty('--scaled-fab-font',`${35/Math.max(1,data)}px`);break;case'refresh':{const listChanged=refresh();if(page==='stats')StatisticsDisplay.refresh(listChanged);if(listChanged){if(page==='assets')drawAssets();if(page==='account-detail')AccountExperience.renderDetail();if(page==='manual'||manualOpen)drawCategories()}break;}case'navigate':go(data);break;case'message':notify(data);break;case'restoreState':restoreState(data);break;case'openRecord':case'preview':case'importStatus':case'importError':handleImportEvent(type,data);break;case'quickEntryParsed':if(typeof LedgerFeatures!=='undefined')LedgerFeatures.onQuickEntryParsed(data);break}}};
 document.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{filter=b.dataset.filter;viewLimit=200;refresh();remember()});
 document.querySelectorAll('[data-channel]').forEach(s=>s.onclick=()=>setChannel(s.dataset.channel,s.getAttribute('aria-checked')!=='true'));
 $('month').onclick=()=>{showSheet('选择账本月份',`<input id="month-picker" class="month-input" type="month" value="${month}" min="2000-01" max="2100-12"/><div class="sheet-actions"><button id="month-prev">上个月</button><button id="month-next">下个月</button><button class="primary" id="month-apply">确定</button></div>`);$('sheet').classList.add('native-picker-sheet');const move=delta=>{const [y,m]=$('month-picker').value.split('-').map(Number),d=new Date(y,m-1+delta,1);const value=localTime(d.getTime()).slice(0,7);if(value>='2000-01'&&value<='2100-12')$('month-picker').value=value};$('month-prev').onclick=()=>move(-1);$('month-next').onclick=()=>move(1);$('month-apply').onclick=()=>{const value=$('month-picker').value;if(value&&$('month-picker').checkValidity()){month=value;viewLimit=200;refresh();closeSheet();remember()}}};
@@ -1650,12 +1849,14 @@ function showCloudBackup(type){
   <div id="cloud-fields">${fields}</div>
   <p class="sheet-copy" id="cloud-status" role="status">${escapeText(status)}</p>
   <div class="sheet-actions"><button type="button" id="cloud-test">测试连接</button><button type="button" class="primary" id="cloud-save">保存</button><button type="button" id="cloud-run">立即备份</button><button type="button" id="cloud-list">刷新列表</button></div>
+  ${typeof LedgerFeatures!=='undefined'?LedgerFeatures.renderCloudScheduleHtml(cb):''}
   <div id="cloud-files">${cloudFilesHtml(cb.files||[])}</div>`);
  document.querySelectorAll('input[name="cloud-type"]').forEach(input=>input.onchange=()=>showCloudBackup(input.value));
  $('cloud-save').onclick=()=>saveCloud(false);
  $('cloud-test').onclick=()=>saveCloud(true);
  $('cloud-run').onclick=()=>cloudAction('backup','');
  $('cloud-list').onclick=()=>cloudAction('list','');
+ if(typeof LedgerFeatures!=='undefined')LedgerFeatures.bindCloudSchedule();
  bindCloudFileActions();
 }
 function cloudFormPayload(){
@@ -1720,15 +1921,27 @@ document.querySelectorAll('[data-payment-default-category]').forEach(select=>sel
  try{const result=JSON.parse(native.setPaymentDefaultCategory(select.dataset.paymentDefaultCategory,select.value));if(!result.ok)throw Error(result.error);refresh()}catch(e){notify(e.message||'无法保存默认类别');drawSettings()}
 });
 document.querySelectorAll('[data-payment-app]').forEach(button=>button.onclick=()=>{if(!native?.setPaymentApplication){notify('请在 Android 应用中设置支付自动识别');return}const enabling=button.getAttribute('aria-checked')!=='true';markPending(button.dataset.paymentApp,enabling?'正在开启…':'正在关闭…');native.setPaymentApplication(button.dataset.paymentApp,enabling);refreshSoon()});
-$('vision-ai-entry').onclick=()=>openSettingsPanel('vision-ai','AI','可选视觉识别：失败时回退本机识别，自动记账截图永不上传');
+$('vision-ai-entry').onclick=()=>{drawVisionAi();openSettingsPanel('vision-ai','AI 中心','统一管理模型服务、能力开关与 Token 消耗')};
 $('vision-ai-back').onclick=()=>go('settings');
 $('merchant-profiles-entry').onclick=openMerchantProfiles;
 $('merchant-migration-entry').onclick=openMigratedMerchants;
 $('merchant-profiles-back').onclick=()=>go('settings');
+if(typeof PanelLibrary!=='undefined')PanelLibrary.init();
+if(typeof LedgerFeatures!=='undefined')LedgerFeatures.init();
 $('vision-ai-provider').onchange=()=>{const provider=(visionAi?.providers||[]).find(p=>p.id===$('vision-ai-provider').value);if(provider){$('vision-ai-base-url').value=provider.baseUrl;$('vision-ai-model').value=provider.model}};
-$('vision-ai-toggle').onclick=()=>{const next=$('vision-ai-toggle').getAttribute('aria-checked')!=='true';if(next&&!$('vision-ai-consent').checked){notify('请先勾选截图上传说明');return}$('vision-ai-toggle').setAttribute('aria-checked',String(next))};
+$('vision-ai-toggle').onclick=()=>{const next=$('vision-ai-toggle').getAttribute('aria-checked')!=='true';if(next&&!$('vision-ai-consent').checked){notify('请先勾选数据发送说明');return}$('vision-ai-toggle').setAttribute('aria-checked',String(next))};
 $('vision-ai-capability').onclick=()=>{const next=$('vision-ai-capability').getAttribute('aria-checked')!=='true';$('vision-ai-capability').setAttribute('aria-checked',String(next))};
-$('vision-ai-save').onclick=()=>{if(!native?.saveVisionAi){notify('请在 Android 应用中设置');return}try{const result=JSON.parse(native.saveVisionAi(JSON.stringify({enabled:$('vision-ai-toggle').getAttribute('aria-checked')==='true',consent:$('vision-ai-consent').checked,provider:$('vision-ai-provider').value,baseUrl:$('vision-ai-base-url').value,model:$('vision-ai-model').value,retries:Number($('vision-ai-retries').value),apiKey:$('vision-ai-api-key').value,visionEnabled:$('vision-ai-capability').getAttribute('aria-checked')==='true'})));notify(result.ok?'已保存':(result.error||'保存失败'));if(result.ok){visionFormLoaded=false;viewKey='';refresh()}}catch(_){notify('保存失败，请重试')}};
+if($('vision-ai-assistant-capability'))$('vision-ai-assistant-capability').onclick=()=>{const next=$('vision-ai-assistant-capability').getAttribute('aria-checked')!=='true';$('vision-ai-assistant-capability').setAttribute('aria-checked',String(next))};
+if($('vision-ai-key-eye'))$('vision-ai-key-eye').onclick=()=>{const input=$('vision-ai-api-key'),shown=input.type==='text';input.type=shown?'password':'text';$('vision-ai-key-eye').innerHTML=`<i class="fa-regular fa-eye${shown?'':'-slash'}" aria-hidden="true"></i>`};
+if($('ai-token-reset'))$('ai-token-reset').onclick=()=>{
+ if(!native?.resetAiTokenUsage){notify('请在 Android 应用中重置');return}
+ try{
+  const result=JSON.parse(native.resetAiTokenUsage());
+  notify(result?.ok?'已清空 Token 统计':(result?.error||'重置失败'));
+  if(result?.ok){viewKey='';refresh();drawVisionAi()}
+ }catch(_){notify('重置失败，请重试')}
+};
+$('vision-ai-save').onclick=()=>{if(!native?.saveVisionAi){notify('请在 Android 应用中设置');return}try{const assistantSwitch=$('vision-ai-assistant-capability');const result=JSON.parse(native.saveVisionAi(JSON.stringify({enabled:$('vision-ai-toggle').getAttribute('aria-checked')==='true',consent:$('vision-ai-consent').checked,provider:$('vision-ai-provider').value,baseUrl:$('vision-ai-base-url').value,model:$('vision-ai-model').value,retries:Number($('vision-ai-retries').value),apiKey:$('vision-ai-api-key').value,visionEnabled:$('vision-ai-capability').getAttribute('aria-checked')==='true',assistantEnabled:assistantSwitch?assistantSwitch.getAttribute('aria-checked')==='true':true})));notify(result.ok?'已保存，视觉识别与账本助手已同步':(result.error||'保存失败'));if(result.ok){visionFormLoaded=false;viewKey='';refresh();drawVisionAi()}}catch(_){notify('保存失败，请重试')}};
 $('vision-ai-test').onclick=()=>{if(!native?.testVisionAi){notify('请在 Android 应用中测试');return}native.testVisionAi();notify('正在测试连接…')};
 document.querySelectorAll('[data-channel-info]').forEach(b=>b.onclick=()=>{const key=b.dataset.channelInfo,state=channels[key]||{};if(key==='ocr'&&state.enabled&&captureHealth.enabled&&!captureHealth.ready&&native?.repairCapture){native.repairCapture();return}if(key==='ocr'&&state.enabled&&native?.shakeStatus){native.shakeStatus();return}if(!state.enabled&&state.permitted)revokeChannel(key);else setChannel(key,!state.enabled)});
 document.querySelector('.scanner').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();viewOrPickImage()}};
@@ -1803,7 +2016,7 @@ function beginManual(reset=true){
  if(reset){manualOperation={};manualOperations={};manualCategories={};expandedCategory='';manualType='expense';manualCategory='餐饮';$('manual-form').reset();$('manual-note-count').textContent='0/500'}
  if(reset)manualReturnControl=lastControl;manualAnchor=clickOrigin()||capsuleBounds();manualHome=document.createComment('manual-home');$('manual').before(manualHome);$('manual-panel').querySelector('.manual-panel-content').append($('manual'));
  RecordExperience.manualFields(reset);manualOpen=true;$('manual-panel').hidden=false;$('manual-shade').hidden=false;
- drawCategories();setManualKeyboard(false);document.querySelector('#manual .manual-scroll').scrollTop=0;$('category-grid').scrollTop=0;
+ drawCategories();if(typeof LedgerFeatures!=='undefined')LedgerFeatures.renderManualTemplates();setManualKeyboard(false);document.querySelector('#manual .manual-scroll').scrollTop=0;$('category-grid').scrollTop=0;
  PanelFocus.activate($('manual-panel'),manualReturnControl);
  FluidMotion.run($('manual-panel'),manualAnchor,false,()=>{$('manual-panel').focus({preventScroll:true})},$('manual-shade'));remember();
 }

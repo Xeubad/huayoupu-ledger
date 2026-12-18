@@ -22,6 +22,9 @@
   <link href="account-experience.css" rel="stylesheet"/>
   <link href="record-experience.css" rel="stylesheet"/>
   <link href="shizhang.css" rel="stylesheet"/>
+  <link href="panel-themes.css" rel="stylesheet"/>
+  <link href="ledger-features.css" rel="stylesheet"/>
+  <script>(function(){try{var t=localStorage.getItem('shizhang.ui.theme');document.documentElement.dataset.uiTheme=/^(shizhang|native|cobalt|pine|obsidian)$/.test(t)?t:'shizhang';}catch(_){document.documentElement.dataset.uiTheme='shizhang';}})();</script>
  </head>
  <body class="native-app">
   <main class="workspace">
@@ -36,6 +39,10 @@
       </div>
      </div>
      <div class="header-actions">
+      <button aria-label="批量多选账单" aria-pressed="false" class="icon-btn" id="batch-select-toggle" type="button">
+       <i aria-hidden="true" class="fa-solid fa-list-check">
+       </i>
+      </button>
       <button aria-label="搜索账单" aria-expanded="false" aria-controls="ledger-search-form" class="icon-btn" id="search-toggle" type="button">
        <i aria-hidden="true" class="fa-solid fa-magnifying-glass">
        </i>
@@ -107,8 +114,23 @@
     </div>
     <div class="totals" hidden="">
     </div>
+    <div id="ledger-quick-tools" class="lf-quick-tools" aria-label="快捷财务工具"></div>
+    <div id="ledger-alerts" class="lf-alerts" aria-live="polite"></div>
+    <div id="ledger-batch-bar" class="lf-batch-bar" hidden>
+     <span id="lf-batch-count">点击下方账单进行多选</span>
+     <div class="lf-batch-bar-actions">
+      <button type="button" id="lf-batch-all">全选</button>
+      <button type="button" id="lf-batch-cancel">完成</button>
+     </div>
+    </div>
 
     <div id="entries">
+    </div>
+    <div id="ledger-batch-dock" class="lf-batch-dock" hidden role="toolbar" aria-label="批量账单操作">
+     <button type="button" data-batch-action="category"><i class="fa-solid fa-tags" aria-hidden="true"></i>改分类</button>
+     <button type="button" data-batch-action="account"><i class="fa-solid fa-wallet" aria-hidden="true"></i>补账户</button>
+     <button type="button" data-batch-action="reimbursement"><i class="fa-solid fa-file-invoice" aria-hidden="true"></i>标报销</button>
+     <button type="button" data-batch-action="delete" class="is-danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>删除</button>
     </div>
     <nav aria-label="主导航" class="bottom-nav">
      <button aria-current="page" aria-label="首页" class="nav-item active" onclick="go('ledger')">
@@ -126,7 +148,7 @@
       </span>
      </button>
      <button aria-label="添加记账" class="nav-item" onclick="beginManual()">
-      <span class="round-add nav-add" aria-hidden="true">＋记账</span>
+      <span class="round-add nav-add" aria-hidden="true"><i aria-hidden="true" class="fa-solid fa-plus nav-add-icon"></i><span class="nav-add-text">＋记账</span></span>
      </button>
      <button aria-label="资产" class="nav-item" onclick="go('assets')">
       <i aria-hidden="true" class="fa-solid fa-wallet">
@@ -337,7 +359,9 @@
     </section>
     <section class="card popup-preferences" aria-labelledby="personalization-title">
      <h2 id="personalization-title">个性化</h2>
-     <button id="popup-editor-entry" type="button"><i aria-hidden="true" class="fa-solid fa-sliders"></i>自动记账弹窗<span aria-hidden="true" class="chevron">›</span></button>
+     <button id="panel-library-entry" type="button"><i aria-hidden="true" class="fa-solid fa-palette"></i><span>面板库</span><span id="panel-library-entry-state" class="entry-state">暖纸拾账</span><span aria-hidden="true" class="chevron">›</span></button>
+     <button id="popup-editor-entry" type="button"><i aria-hidden="true" class="fa-solid fa-sliders"></i><span>自动记账弹窗</span><span aria-hidden="true" class="chevron">›</span></button>
+     <button id="privacy-lock-entry" type="button"><i aria-hidden="true" class="fa-solid fa-lock"></i><span>应用隐私锁</span><span id="privacy-lock-entry-state" class="entry-state">未开启</span><span aria-hidden="true" class="chevron">›</span></button>
     </section>
     <section class="card account-preferences" aria-label="账户与偏好">
      <button id="bill-report-entry" type="button" onclick="BillReportUI.open()"><i aria-hidden="true" class="fa-solid fa-receipt"></i><b>账单汇总</b><span class="chevron">›</span></button>
@@ -366,7 +390,7 @@
       </span>
      </button>
      <button aria-label="添加记账" class="nav-item" onclick="beginManual()">
-      <span class="round-add nav-add" aria-hidden="true">＋记账</span>
+      <span class="round-add nav-add" aria-hidden="true"><i aria-hidden="true" class="fa-solid fa-plus nav-add-icon"></i><span class="nav-add-text">＋记账</span></span>
      </button>
      <button aria-label="资产" class="nav-item" onclick="go('assets')">
       <i aria-hidden="true" class="fa-solid fa-wallet">
@@ -387,29 +411,77 @@
    <section aria-label="AI 设置" class="screen app screen-vision-ai" id="vision-ai">
     <header class="vision-ai-header">
      <button id="vision-ai-back" type="button" aria-label="返回我的"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i><span>我的</span></button>
-     <h1>AI 设置</h1>
+     <h1>AI 中心</h1>
     </header>
     <section class="card vision-ai-settings">
-     <h2>启用 AI <button aria-checked="false" aria-label="启用 AI" class="switch" id="vision-ai-toggle" role="switch"></button></h2>
-     <p>配置你自己的模型服务。手动导入或分享的截图会交给它处理；自动记账在本地没有该商户的分类记录时，也会上传截图补充分类。</p>
-     <div class="vision-ai-fields">
-      <label>服务商<select id="vision-ai-provider"></select></label>
-      <label>API 地址<input autocomplete="off" id="vision-ai-base-url" inputmode="url" placeholder="https://api.openai.com/v1" type="url"/></label>
-      <label>模型<input autocomplete="off" id="vision-ai-model" placeholder="gpt-4o" type="text"/></label>
-      <label>API Key<input autocomplete="off" id="vision-ai-api-key" placeholder="请填写 API Key" type="password"/></label>
-      <label>重试次数<select id="vision-ai-retries"></select></label>
+     <div class="ai-hero-box">
+      <div class="ai-hero-top">
+       <div class="ai-hero-title">
+        <span class="ai-hero-icon" aria-hidden="true"><i class="fa-solid fa-wand-magic-sparkles"></i></span>
+        <div>
+         <h2>启用 AI 服务</h2>
+         <span class="ai-status-pill" id="vision-ai-status-pill">未开启</span>
+        </div>
+       </div>
+       <button aria-checked="false" aria-label="启用 AI" class="switch" id="vision-ai-toggle" role="switch"></button>
+      </div>
+      <p class="ai-hero-desc">配置一次模型服务，即可同时驱动「截图视觉识别」与统计页「账本助手」，无需重复填写。</p>
      </div>
-     <label class="vision-ai-consent"><input id="vision-ai-consent" type="checkbox"/> 我了解启用后截图会上传到我配置的服务商</label>
-     <div class="vision-ai-capabilities">
-      <div class="vision-ai-capability">
-       <div class="vision-ai-capability-copy"><b>AI 视觉识别</b><span>识别截图中的金额、商户和时间</span></div>
-       <button aria-checked="true" aria-label="AI 视觉识别" class="switch" id="vision-ai-capability" role="switch"></button>
+
+     <section class="ai-token-card" id="ai-token-dashboard" aria-label="Token 消耗面板">
+      <div class="ai-token-head">
+       <div class="ai-token-title">
+        <i class="fa-solid fa-microchip" aria-hidden="true"></i>
+        <h3>Token 消耗面板</h3>
+       </div>
+       <button id="ai-token-reset" type="button" class="ai-token-reset">清空统计</button>
+      </div>
+      <div class="ai-token-kpis" id="ai-token-kpis"></div>
+      <div class="ai-cap-banner" id="ai-token-cap-banner" hidden></div>
+      <div class="ai-token-split" id="ai-token-split"></div>
+      <div class="ai-token-chart" id="ai-token-chart" aria-label="近 7 天 Token 消耗趋势"></div>
+      <div class="ai-token-features" id="ai-token-features"></div>
+      <div id="ai-token-pricing-box"></div>
+      <p class="ai-token-foot" id="ai-token-foot"></p>
+     </section>
+
+     <div class="ai-section-block">
+      <h3 class="ai-block-title">模型服务配置</h3>
+      <div class="vision-ai-fields">
+       <div class="ai-field-row">
+        <label>服务商<select id="vision-ai-provider"></select></label>
+        <label>重试次数<select id="vision-ai-retries"></select></label>
+       </div>
+       <label>API 地址<input autocomplete="off" id="vision-ai-base-url" inputmode="url" placeholder="https://api.openai.com/v1" type="url"/></label>
+       <label>模型名称<input autocomplete="off" id="vision-ai-model" placeholder="例如 gpt-4o / qwen-vl-plus" type="text"/></label>
+       <label>API Key
+        <div class="ai-key-wrap">
+         <input autocomplete="off" id="vision-ai-api-key" placeholder="请填写 API Key" type="password"/>
+         <button id="vision-ai-key-eye" type="button" aria-label="显示或隐藏 API Key"><i class="fa-regular fa-eye" aria-hidden="true"></i></button>
+        </div>
+       </label>
+      </div>
+      <label class="vision-ai-consent"><input id="vision-ai-consent" type="checkbox"/><span>我了解启用后截图或统计摘要会发送至我配置的模型服务商</span></label>
+     </div>
+
+     <div class="ai-section-block">
+      <h3 class="ai-block-title">能力开关（共用上方模型）</h3>
+      <div class="vision-ai-capabilities">
+       <div class="vision-ai-capability">
+        <div class="vision-ai-capability-copy"><b>AI 视觉识别</b><span>识别手动导入/分享截图中的金额、商户与时间</span></div>
+        <button aria-checked="true" aria-label="AI 视觉识别" class="switch" id="vision-ai-capability" role="switch"></button>
+       </div>
+       <div class="vision-ai-capability">
+        <div class="vision-ai-capability-copy"><b>账本助手与统计解读</b><span>统计页自然语言查账、趋势解读直接复用当前模型</span></div>
+        <button aria-checked="true" aria-label="账本助手与统计解读" class="switch" id="vision-ai-assistant-capability" role="switch"></button>
+       </div>
       </div>
      </div>
+
      <p class="vision-ai-note" id="vision-ai-note" role="status"></p>
      <div class="vision-ai-actions">
       <button id="vision-ai-test" type="button">测试连接</button>
-      <button id="vision-ai-save" type="button">保存</button>
+      <button id="vision-ai-save" type="button">保存配置</button>
      </div>
     </section>
    </section>
@@ -419,13 +491,49 @@
      <h1>商户知识库</h1>
     </header>
     <section class="card merchant-profiles-card">
-     <p>手选默认分类后，同一商户同一收支方向优先沿用。恢复自动后按历史等信息判断。这里的操作只影响今后的识别。</p>
-     <button class="sheet-row" id="merchant-migration-entry" type="button">从迁入旧账恢复商户分类<i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>
+     <div class="mp-overview">
+      <div class="mp-stats" id="merchant-profiles-stats"></div>
+      <p class="mp-intro">手选默认分类后，同商户同方向优先沿用；恢复自动则按历史判断，仅影响今后识别。</p>
+     </div>
+     <div class="mp-controls">
+      <div class="mp-search-wrap">
+       <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+       <input id="merchant-profiles-search" type="search" placeholder="搜索商户名称、分类或品牌" autocomplete="off" aria-label="搜索商户档案"/>
+       <button id="merchant-profiles-search-clear" type="button" aria-label="清空搜索" hidden><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+      </div>
+      <div class="mp-filters" id="merchant-profiles-filters" role="group" aria-label="筛选商户档案">
+       <button type="button" data-mp-filter="all" aria-pressed="true">全部</button>
+       <button type="button" data-mp-filter="expense" aria-pressed="false">支出</button>
+       <button type="button" data-mp-filter="income" aria-pressed="false">收入</button>
+       <button type="button" data-mp-filter="set" aria-pressed="false">手选</button>
+       <button type="button" data-mp-filter="auto" aria-pressed="false">自动</button>
+       <button type="button" data-mp-filter="brand" aria-pressed="false">品牌</button>
+       <button type="button" data-mp-filter="forget" aria-pressed="false">已忘记</button>
+      </div>
+     </div>
+     <button class="sheet-row mp-migration-banner" id="merchant-migration-entry" type="button">
+      <span class="mp-migration-copy"><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i><span>从迁入旧账恢复商户分类</span></span>
+      <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+     </button>
      <div class="merchant-profiles-list" id="merchant-profiles-list"></div>
      <p class="vision-ai-note" id="merchant-profiles-note" role="status"></p>
      <div class="merchant-profiles-actions">
-      <button id="merchant-profiles-rebuild" type="button">重新分析历史账单</button>
+      <button id="merchant-profiles-rebuild" type="button"><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i> 重新分析历史账单</button>
      </div>
+    </section>
+   </section>
+   <section aria-label="面板库" class="screen app screen-panel-library" id="panel-library">
+    <header class="vision-ai-header">
+     <button id="panel-library-back" type="button" aria-label="返回我的"><i aria-hidden="true" class="fa-solid fa-chevron-left"></i><span>我的</span></button>
+     <h1>面板库</h1>
+    </header>
+    <section class="card panel-library-card">
+     <div class="panel-library-intro">
+      <p>选择整套界面视觉风格，立即切换并自动保存。</p>
+      <span class="panel-library-badge"><i aria-hidden="true" class="fa-solid fa-swatchbook"></i><span id="panel-library-active-name">暖纸拾账</span></span>
+     </div>
+     <div class="panel-theme-grid" id="panel-theme-list" role="group" aria-label="界面风格列表"></div>
+     <p class="panel-library-note">后续调整程序样式与新增视觉方案，均会集中收纳在面板库中。</p>
     </section>
    </section>
    <section aria-label="手动记账" class="screen app screen-manual" id="manual">
@@ -449,6 +557,7 @@
     </div>
     <form class="manual-body" id="manual-form">
      <div class="manual-scroll">
+     <div id="manual-quick-bar" class="lf-manual-bar" aria-label="常用记账模板与快记"></div>
      <section class="entry-amount manual-amount">
       <div class="entry-number">
        <span>
@@ -661,7 +770,7 @@
       </span>
      </button>
      <button aria-label="添加记账" class="nav-item" onclick="beginManual()">
-      <span class="round-add nav-add" aria-hidden="true">＋记账</span>
+      <span class="round-add nav-add" aria-hidden="true"><i aria-hidden="true" class="fa-solid fa-plus nav-add-icon"></i><span class="nav-add-text">＋记账</span></span>
      </button>
      <button aria-label="资产" class="nav-item" onclick="go('assets')">
       <i aria-hidden="true" class="fa-solid fa-wallet">
@@ -775,7 +884,7 @@
       </span>
      </button>
      <button aria-label="添加记账" class="nav-item" onclick="beginManual()">
-      <span class="round-add nav-add" aria-hidden="true">＋记账</span>
+      <span class="round-add nav-add" aria-hidden="true"><i aria-hidden="true" class="fa-solid fa-plus nav-add-icon"></i><span class="nav-add-text">＋记账</span></span>
      </button>
      <button aria-current="page" aria-label="资产" class="nav-item active" onclick="go('assets')">
       <i aria-hidden="true" class="fa-solid fa-wallet">
@@ -835,6 +944,8 @@
    <script src="statistics.js"></script>
    <script src="assistant.js"></script>
    <script src="category-manager.js"></script>
+   <script src="panel-library.js"></script>
+   <script src="ledger-features.js"></script>
    <script src="app.js">
   </script>
   <script src="permission.js"></script>

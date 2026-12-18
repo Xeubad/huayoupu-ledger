@@ -30,7 +30,9 @@ window.MonthlyBudget=(()=>{
  function stop(){if(animation){animation.cancel();animation=null}animationKey=''}
  function open(){if(latest)render(latest.expense,latest.income,latest.scope)}
  function edit(){
-  showSheet('每月支出限额',`<form id="budget-form"><p class="sheet-copy" id="budget-help">设置一次，每月沿用。按所选月份的已入账支出计算，退款按账单实付金额计入。</p><label class="budget-field" for="budget-amount">月限额（元）<input id="budget-amount" type="text" inputmode="decimal" autocomplete="off" maxlength="13" placeholder="输入每月限额" value="${cents?String(cents/100):''}" aria-describedby="budget-help budget-error"/></label><p id="budget-error" class="budget-error" role="alert" hidden></p><div class="sheet-actions"><button type="button" id="budget-clear" ${cents?'':'hidden'}>移除限额</button><button class="primary" type="submit">保存限额</button></div></form>`);
+  const extraBudgets=typeof LedgerFeatures!=='undefined'?LedgerFeatures.renderCategoryBudgetsHtml():'';
+  showSheet('每月支出限额',`<form id="budget-form"><p class="sheet-copy" id="budget-help">设置一次，每月沿用。按所选月份的已入账支出计算，退款按账单实付金额计入。</p><label class="budget-field" for="budget-amount">月限额（元）<input id="budget-amount" type="text" inputmode="decimal" autocomplete="off" maxlength="13" placeholder="输入每月限额" value="${cents?String(cents/100):''}" aria-describedby="budget-help budget-error"/></label><p id="budget-error" class="budget-error" role="alert" hidden></p><div class="sheet-actions"><button type="button" id="budget-clear" ${cents?'':'hidden'}>移除限额</button><button class="primary" type="submit">保存限额</button></div></form>${extraBudgets}`);
+  if(typeof LedgerFeatures!=='undefined')LedgerFeatures.bindCategoryBudgets();
   function save(amount){
    const error=document.getElementById('budget-error'),input=document.getElementById('budget-amount');
    try{

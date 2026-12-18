@@ -109,6 +109,10 @@ class MainActivity : Activity() {
         JSON.stringify([s.page,s.manualPanel,s.recordPanel,s.draft,s.manual]))(window.LedgerUI.getState())"""
     private var pendingCaptureRepair=false
     private var pendingRecordId:Long?=null
+    private var pendingOpenManual=false
+    private var lockOverlay: View? = null
+    private var lockUnlockedAt = 0L
+    private var backgroundedAt = 0L
     private var pendingChannel: ChannelSettings.Channel? = null
     internal val permissionSetup by lazy { PermissionSetupController(this) }
     internal val billReports by lazy { BillReportController(this) }
@@ -149,6 +153,7 @@ class MainActivity : Activity() {
         shareRecordUid = savedInstanceState?.getString("shareRecordUid")
         shareFlow = shareTaskId != null
         pendingCaptureRepair=intent.action==net.ankio.ledger.capture.CaptureHealth.REPAIR
+        pendingOpenManual = savedInstanceState == null && intent.action == OPEN_MANUAL
         pendingRecordId=savedInstanceState?.getLong("pendingRecordId",0)?.takeIf { it>0 }
             ?:intent.takeIf { it.action==OPEN_RECORD }?.getLongExtra("recordId",0)?.takeIf { it>0 }
         // 分享进来的图片要在 URI 授权失效前立即开始识别，因此放在 onCreate 早期。
@@ -160,10 +165,13 @@ class MainActivity : Activity() {
         pendingChannel = savedInstanceState?.getString("pendingChannel")?.let { key -> ChannelSettings.Channel.entries.firstOrNull { it.key == key } }
         savedInstanceState?.getString("permissionSetup")?.let { json -> runCatching { permissionSetup.restoreState(JSONObject(json)) } }
         previewBytes = ledger.importer.previewBytes
-        val outer = FrameLayout(this).apply { setBackgroundColor(Color.rgb(248,250,252)) }
+        val themePrefs = getSharedPreferences("panel_theme_prefs", MODE_PRIVATE)
+        val initialBg = themePrefs.getInt("bgColor", Color.rgb(251, 247, 240))
+        val initialDark = themePrefs.getBoolean("isDark", false)
+        val outer = FrameLayout(this).apply { setBackgroundColor(initialBg) }
         pageHost = outer
         webView = WebView(this).apply {
-            setBackgroundColor(Color.rgb(248,250,252))
+            setBackgroundColor(initialBg)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
@@ -230,6 +238,7 @@ class MainActivity : Activity() {
                     permissionSetup.resume()
                     resumeCaptureRepair()
                     openPendingRecord()
+                    openPendingManual()
                 }
             }
         }
@@ -244,9 +253,9 @@ class MainActivity : Activity() {
             insets
         }
         setContentView(outer)
-        window.insetsController?.setSystemBarsAppearance(
-            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
-            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
+        applySystemBarTone(initialDark)
+        applyPrivacyWindowFlags()
+        if (ledger.privacyLock.enabled()) showPrivacyLock()
         outer.requestApplyInsets()
         if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { handleBack() }
         requestFeedbackPermission()
@@ -254,6 +263,26 @@ class MainActivity : Activity() {
         uiScope.launch { ledger.revision.collect { refresh() } }
         uiScope.launch {
             ledger.importer.state.collect { state -> renderImportState(state) }
+        }
+    }
+
+    private fun applySystemBarTone(isDark: Boolean) {
+        val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.insetsController?.setSystemBarsAppearance(if (isDark) 0 else mask, mask)
+    }
+
+    internal fun updatePanelThemeChrome(bgHex: String, isDark: Boolean) {
+        val color = runCatching { Color.parseColor(bgHex) }.getOrNull() ?: return
+        getSharedPreferences("panel_theme_prefs", MODE_PRIVATE)
+            .edit()
+            .putInt("bgColor", color)
+            .putBoolean("isDark", isDark)
+            .apply()
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            pageHost.setBackgroundColor(color)
+            webView.setBackgroundColor(color)
+            applySystemBarTone(isDark)
         }
     }
 
@@ -455,12 +484,16 @@ class MainActivity : Activity() {
         if (::webView.isInitialized) { webView.onResume(); refresh();permissionSetup.resume();resumeCaptureRepair() }
         if (imageTaskId != null) renderImportState(ledger.importer.state.value)
         forkUpdate.resume()
+        if (ledger.privacyLock.enabled() && lockOverlay == null && backgroundedAt > 0L && System.currentTimeMillis() - backgroundedAt >= 15_000L) {
+            showPrivacyLock()
+        }
     }
     override fun onNewIntent(intent:Intent) {
         super.onNewIntent(intent);setIntent(intent)
         if (!ledger.ledgerReady) return
         if(intent.action==net.ankio.ledger.capture.CaptureHealth.REPAIR) { pendingCaptureRepair=true;resumeCaptureRepair() }
         if(intent.action==OPEN_RECORD) { pendingRecordId=intent.getLongExtra("recordId",0).takeIf { it>0 };openPendingRecord() }
+        if(intent.action==OPEN_MANUAL) { pendingOpenManual=true;openPendingManual() }
         consumeSharedImage(intent)
     }
 
@@ -532,6 +565,102 @@ class MainActivity : Activity() {
         intent.removeExtra("recordId")
         refresh();dispatch("openRecord",id.toString())
     }
+    private fun openPendingManual() {
+        if(!ready || !pendingOpenManual) return
+        pendingOpenManual = false
+        dispatch("navigate", JSONObject.quote("manual"))
+    }
+    internal fun applyPrivacyWindowFlags() {
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            if (ledger.privacyLock.hideInRecents()) {
+                window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            } else {
+                window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
+    private fun showPrivacyLock() {
+        if (lockOverlay != null || !::pageHost.isInitialized) return
+        val lock = ledger.privacyLock
+        val dp = resources.displayMetrics.density
+        val overlay = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER
+            setBackgroundColor(Color.rgb(251, 247, 240))
+            setPadding((28 * dp).toInt(), (36 * dp).toInt(), (28 * dp).toInt(), (36 * dp).toInt())
+            isClickable = true
+            isFocusable = true
+        }
+        val title = android.widget.TextView(this).apply {
+            text = "拾账已锁定"
+            textSize = 22f
+            setTextColor(Color.rgb(60, 48, 40))
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            gravity = android.view.Gravity.CENTER
+        }
+        val subtitle = android.widget.TextView(this).apply {
+            text = "验证身份后查看账本与资产"
+            textSize = 13.5f
+            setTextColor(Color.rgb(112, 91, 77))
+            gravity = android.view.Gravity.CENTER
+            setPadding(0, (6 * dp).toInt(), 0, (22 * dp).toInt())
+        }
+        val pinInput = android.widget.EditText(this).apply {
+            hint = "输入 4~6 位数字 PIN 码"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            gravity = android.view.Gravity.CENTER
+            setTextColor(Color.rgb(60, 48, 40))
+            setHintTextColor(Color.rgb(140, 120, 105))
+            filters = arrayOf(android.text.InputFilter.LengthFilter(6))
+            visibility = if (lock.hasPin()) View.VISIBLE else View.GONE
+        }
+        val status = android.widget.TextView(this).apply {
+            textSize = 12.5f
+            setTextColor(Color.rgb(161, 50, 36))
+            gravity = android.view.Gravity.CENTER
+            setPadding(0, (8 * dp).toInt(), 0, (12 * dp).toInt())
+        }
+        val unlock: () -> Unit = {
+            runOnUiThread {
+                lockOverlay?.let { pageHost.removeView(it) }
+                lockOverlay = null
+                lockUnlockedAt = System.currentTimeMillis()
+                backgroundedAt = 0L
+            }
+        }
+        val pinBtn = android.widget.Button(this).apply {
+            text = "使用 PIN 码解锁"
+            visibility = if (lock.hasPin()) View.VISIBLE else View.GONE
+            setOnClickListener {
+                if (lock.verifyPin(pinInput.text?.toString().orEmpty())) unlock()
+                else { status.text = "PIN 码不正确，请重试"; pinInput.setText("") }
+            }
+        }
+        val bioBtn = android.widget.Button(this).apply {
+            text = "生物识别 / 系统凭据解锁"
+            visibility = if (lock.useBiometric() && lock.biometricAvailable()) View.VISIBLE else View.GONE
+            setOnClickListener {
+                status.text = ""
+                lock.promptBiometric(this@MainActivity, onSuccess = unlock, onFallbackPin = {
+                    runOnUiThread {
+                        if (!lock.hasPin()) status.text = "请点击上方按钮完成系统验证"
+                    }
+                })
+            }
+        }
+        overlay.addView(title)
+        overlay.addView(subtitle)
+        overlay.addView(pinInput, android.widget.LinearLayout.LayoutParams((220 * dp).toInt(), android.widget.LinearLayout.LayoutParams.WRAP_CONTENT))
+        overlay.addView(status)
+        overlay.addView(pinBtn)
+        overlay.addView(bioBtn)
+        pageHost.addView(overlay, FrameLayout.LayoutParams(-1, -1))
+        lockOverlay = overlay
+        if (lock.useBiometric() && lock.biometricAvailable()) {
+            overlay.post { lock.promptBiometric(this, onSuccess = unlock, onFallbackPin = {}) }
+        }
+    }
     private fun resumeCaptureRepair() {
         if(!ready || !pendingCaptureRepair)return
         pendingCaptureRepair=false;repairCapture()
@@ -559,6 +688,7 @@ class MainActivity : Activity() {
         super.onPause()
     }
     override fun onStop() {
+        backgroundedAt = System.currentTimeMillis()
         popupPreview?.dismiss()
         super.onStop()
     }
@@ -1415,5 +1545,5 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode,permissions,grantResults); refresh()
         if(permissionSetup.active)permissionSetup.resume()
     }
-    companion object { const val OPEN_RECORD="net.ankio.ledger.OPEN_RECORD";const val IMAGE_REQUEST=10; const val EXPORT_REQUEST=11; const val RESTORE_REQUEST=12; const val DIAGNOSTICS_REQUEST=13;const val CSV_GENERAL_REQUEST=14;const val CSV_QIANJI_REQUEST=15;const val CSV_IMPORT_REQUEST=16;const val CSV_PREPARED_REQUEST=18 }
+    companion object { const val OPEN_RECORD="net.ankio.ledger.OPEN_RECORD"; const val OPEN_MANUAL="asia.xeu.shizhang.OPEN_MANUAL"; const val IMAGE_REQUEST=10; const val EXPORT_REQUEST=11; const val RESTORE_REQUEST=12; const val DIAGNOSTICS_REQUEST=13;const val CSV_GENERAL_REQUEST=14;const val CSV_QIANJI_REQUEST=15;const val CSV_IMPORT_REQUEST=16;const val CSV_PREPARED_REQUEST=18 }
 }

@@ -70,6 +70,7 @@ class LedgerApp : Application() {
                 tasks.reassignRecord(from,to,if(cents==null)"已记账" else "已记账 ¥${net.ankio.ledger.core.Money.display(cents)}")
             }
             screenshots.cleanup();changed();captureQueue.resume()
+            runCatching { net.ankio.ledger.backup.AutoBackupScheduler.sync(this@LedgerApp, cloudBackupSettings.config()) }
         }
     }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -79,6 +80,16 @@ class LedgerApp : Application() {
     val tasks by lazy { RecognitionTasks(this) }
     val screenshots by lazy { ScreenshotStore.get(this) }
     val monthlyBudget by lazy { MonthlyBudget(this) }
+    val reimbursements by lazy { ReimbursementTracker(this) }
+    val recurringBills by lazy { RecurringBillsStore(this) }
+    val quickTemplates by lazy { QuickTemplatesStore(this) }
+    val privacyLock by lazy { net.ankio.ledger.ui.PrivacyLockManager(this) }
+    val quickAiParser by lazy {
+        net.ankio.ledger.ocr.QuickAiParser(onUsage = { model, usage ->
+            tokenUsage.record(net.ankio.ledger.ocr.AiTokenUsageStore.FEATURE_ASSISTANT, model, usage)
+            changed()
+        })
+    }
     val captureQueue by lazy { net.ankio.ledger.capture.PaymentRecognitionQueue(this) }
     val executionLog by lazy { ExecutionLog(this) }
     val channels by lazy { ChannelSettings(this) }
@@ -86,8 +97,14 @@ class LedgerApp : Application() {
     val captureHealth by lazy { net.ankio.ledger.capture.CaptureHealth(this) }
     val recognitionSession by lazy { RecognitionSession(this) }
     val visionSettings by lazy { VisionAiSettings(this) }
+    val tokenUsage by lazy { net.ankio.ledger.ocr.AiTokenUsageStore(this) }
     val assistant by lazy { net.ankio.ledger.assistant.AssistantController(this) }
-    val visionClient by lazy { VisionAiClient() }
+    val visionClient by lazy {
+        VisionAiClient(onUsage = { model, usage ->
+            tokenUsage.record(net.ankio.ledger.ocr.AiTokenUsageStore.FEATURE_VISION, model, usage)
+            changed()
+        })
+    }
     // 云备份：配置、服务与设置页状态；文件列表和测试结果只保留在内存。
     val cloudBackupSettings by lazy { net.ankio.ledger.backup.CloudBackupSettings(this) }
     val cloudBackup by lazy {
@@ -128,7 +145,10 @@ class LedgerApp : Application() {
     }
     val importer by lazy { ImageImporter(this) }
     val coordinator by lazy { CaptureCoordinator(this) }
-    fun changed() { revision.value = System.nanoTime() }
+    fun changed() {
+        revision.value = System.nanoTime()
+        net.ankio.ledger.ui.ShizhangWidgetProvider.refreshAll(this)
+    }
 }
 
 val Context.ledger: LedgerApp get() = applicationContext as LedgerApp
