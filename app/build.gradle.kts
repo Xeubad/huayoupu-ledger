@@ -14,8 +14,8 @@ val deviceSandbox = providers.gradleProperty("ledgerDeviceSandbox").orNull == "t
 val migrationWritesRequested = providers.gradleProperty("ledgerMigrationWrites").orNull == "true"
 
 // 拾账独立维护 SemVer 与 Android 版本码；后续发版必须单调递增版本码。
-val appVersion = "2.2.0"
-val versionCodeValue = 20_200_000
+val appVersion = "2.3.0"
+val versionCodeValue = 20_300_000
 val signedUpdateChannel = forkRelease && !deviceSandbox
 
 val ledgerAbi = providers.gradleProperty("ledgerAbi").getOrElse("arm64-v8a")
@@ -122,7 +122,7 @@ android {
         release {
             if (signedUpdateChannel) {
                 buildConfigField("boolean", "ONLINE_UPDATE", "true")
-                buildConfigField("String", "UPDATE_REPOSITORY", "\"Xeubad/huayoupu-ledger\"")
+                buildConfigField("String", "UPDATE_REPOSITORY", "\"Xeubad/shizhang\"")
             }
             isDebuggable = false
             isJniDebuggable = false
