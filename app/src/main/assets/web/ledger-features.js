@@ -762,8 +762,15 @@ const LedgerFeatures = (() => {
             <label>输出单价(元/百万)<input id="ai-price-out" type="number" step="0.01" min="0" value="${pricing.outputPer1M || ''}" placeholder="如 8.0"/></label>
             <label class="is-full">月度 Token 提醒阈值（0 表示不限）<input id="ai-monthly-cap" type="number" min="0" step="10000" value="${cap || ''}" placeholder="例如 500000"/></label>
             <button type="button" class="ai-pricing-save" id="ai-pricing-save">保存单价与提醒阈值</button>
+            <button type="button" class="ai-pricing-save" id="ai-pricing-sync-modelsdev" style="background:var(--soft);color:var(--accent);border:1px solid var(--line)">从 models.dev 同步当前模型单价</button>
           </div>
         </details>`;
+      el('ai-pricing-sync-modelsdev').onclick = () => {
+        if (!bridge()?.syncModelsDevPricing) return toast('请在 Android 应用中同步');
+        const res = JSON.parse(bridge().syncModelsDevPricing());
+        if (!res.ok) return toast(res.error || '同步失败');
+        toast('正在从 models.dev 同步当前模型单价…');
+      };
       el('ai-pricing-save').onclick = () => {
         if (!bridge()?.saveAiTokenBudget) return toast('请在 Android 应用中保存');
         const res = JSON.parse(bridge().saveAiTokenBudget(JSON.stringify({

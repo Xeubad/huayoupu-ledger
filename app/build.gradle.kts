@@ -14,8 +14,8 @@ val deviceSandbox = providers.gradleProperty("ledgerDeviceSandbox").orNull == "t
 val migrationWritesRequested = providers.gradleProperty("ledgerMigrationWrites").orNull == "true"
 
 // 拾账独立维护 SemVer 与 Android 版本码；后续发版必须单调递增版本码。
-val appVersion = "2.4.0"
-val versionCodeValue = 20_400_000
+val appVersion = "2.4.5"
+val versionCodeValue = 20_405_000
 val signedUpdateChannel = forkRelease && !deviceSandbox
 
 val ledgerAbi = providers.gradleProperty("ledgerAbi").getOrElse("arm64-v8a")

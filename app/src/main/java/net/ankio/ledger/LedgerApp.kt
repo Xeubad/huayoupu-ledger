@@ -102,6 +102,7 @@ class LedgerApp : Application() {
     val recognitionSession by lazy { RecognitionSession(this) }
     val visionSettings by lazy { VisionAiSettings(this) }
     val tokenUsage by lazy { net.ankio.ledger.ocr.AiTokenUsageStore(this) }
+    val modelsDevPricing by lazy { net.ankio.ledger.ocr.ModelsDevPricing(this) }
     val assistant by lazy { net.ankio.ledger.assistant.AssistantController(this) }
     val visionClient by lazy {
         VisionAiClient(onUsage = { model, usage ->

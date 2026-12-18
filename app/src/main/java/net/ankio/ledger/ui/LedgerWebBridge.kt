@@ -179,10 +179,33 @@ class LedgerWebBridge(private val activity: MainActivity) {
         if (input.has("visionEnabled")) {
             app.visionSettings.setVisionCapabilityEnabled(input.optBoolean("visionEnabled", true))
         }
+        // 只在保存配置且确认模型名称后，按需从 models.dev 同步该模型单价（7天缓存 + ETag）。
+        if (enabled && consent && model.isNotBlank()) {
+            app.scope.launch {
+                runCatching { app.modelsDevPricing.syncOnSaveIfNeeded(provider, model, app.tokenUsage) }
+                    .onSuccess { if (it.updated) app.changed() }
+            }
+        }
         app.changed()
         JSONObject().put("ok", true).toString()
     } catch (error: Exception) {
         failure(error.message ?: "AI 视觉识别保存失败").toString()
+    }
+
+    @JavascriptInterface
+    fun syncModelsDevPricing(): String = try {
+        val config = app.visionSettings.config()
+        checkInput(config.model.isNotBlank(), "请先保存或填写模型名称")
+        app.scope.launch {
+            val message = runCatching {
+                app.modelsDevPricing.syncOnSaveIfNeeded(config.provider, config.model, app.tokenUsage, force = true).message
+            }.getOrElse { it.message ?: "同步 models.dev 价格失败" }
+            app.visionTestResult = message
+            app.changed()
+        }
+        JSONObject().put("ok", true).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "同步 models.dev 价格失败").toString()
     }
 
     @JavascriptInterface
