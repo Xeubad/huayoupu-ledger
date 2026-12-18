@@ -357,9 +357,9 @@ jobs:
 
           now = datetime.datetime.now(datetime.timezone.utc)
           expiry = (now + datetime.timedelta(days=365)).strftime('%Y-%m-%dT%H:%M:%SZ')
-          tools = m.AndroidTools(
-              build_tools=Path(os.environ['ANDROID_HOME']) / 'build-tools/35.0.0',
-              java=Path(subprocess.check_output(['which', 'java'], text=True).strip()),
+          tools = m.AndroidTools.from_paths(
+              Path(os.environ['ANDROID_HOME']) / 'build-tools/35.0.0',
+              Path(subprocess.check_output(['which', 'java'], text=True).strip()),
           )
           raw = m.prepare_release(
               apk_path, version, version_code, os.environ['EXPECTED_CERT_SHA256'], sha256,
