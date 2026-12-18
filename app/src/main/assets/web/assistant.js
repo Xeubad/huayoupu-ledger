@@ -82,7 +82,7 @@ const AssistantScreen = (() => {
           <h2>本地统计分析</h2>
           <div class="sa-tags">
             <span class="sa-tag">${periodName} · ${metricName}</span>
-            <span class="sa-tag">报销：${statisticsReimbursements[reimbursement]}</span>
+            <span class="sa-tag">报销：${statisticsReimbursements[reimbursement]} · 账本版本 ${escapeHtml(revision)}</span>
           </div>
         </div>
         <button type="button" id="stats-analysis-close" class="sa-close" aria-label="收起本地分析"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
