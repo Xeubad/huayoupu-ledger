@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withTimeout
 import net.ankio.ledger.core.Money
 import net.ankio.ledger.core.isTrustedMerchant
+import net.ankio.ledger.ocr.AiTokenSample
+import net.ankio.ledger.ocr.extractAiTokenUsage
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
@@ -56,6 +58,7 @@ data class AssistantResult(
 class AssistantRuntime(
     private val queryService: AssistantQueryService,
     private val transport: AssistantTransport,
+    private val onUsage: ((model: String, usage: AiTokenSample) -> Unit)? = null,
 ) {
     /** 预算使用完整所选月，变化只看统计页实际参与比较的两段。 */
     fun localSuggestions(input: JSONObject, budgetCents: Long): JSONObject {
@@ -89,6 +92,11 @@ class AssistantRuntime(
         withTimeout(TIMEOUT_MS) {
             val body = AssistantOutbound.analysisBody(model, input)
             val response = transport.complete(baseUrl.trimEnd('/') + "/chat/completions", apiKey, body)
+            onUsage?.let { cb ->
+                val textLen = response.optJSONArray("choices")?.optJSONObject(0)
+                    ?.optJSONObject("message")?.optString("content")?.length ?: 0
+                extractAiTokenUsage(response, body.toString().length, textLen)?.let { cb(model, it) }
+            }
             require(!response.has("error"))
             val message = response.getJSONArray("choices").getJSONObject(0).getJSONObject("message")
             val text = message.getString("content")
@@ -142,7 +150,7 @@ class AssistantRuntime(
         }
         val agent = LlmAgent.builder()
             .name(AGENT_NAME)
-            .model(AssistantModel(transport, baseUrl, apiKey, model, tools.map { it.declaration() }))
+            .model(AssistantModel(transport, baseUrl, apiKey, model, tools.map { it.declaration() }, onUsage))
             .instruction(AssistantPrompt.INSTRUCTION)
             .tools(tools)
             .build()

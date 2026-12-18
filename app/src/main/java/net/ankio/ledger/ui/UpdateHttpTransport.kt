@@ -56,9 +56,9 @@ internal class UpdateHttpTransport(
         var openCall: Call? = null
         var openResponse: Response? = null
         try {
-            // 从初始 URL 一直计时到实际收到第一个内容字节，计入可能的一次跳转。
+            // 从初始 URL 一直计时到实际收到第一个内容字节，计入可能的两跳规范重定向。
             val response = withTimeoutOrNull(UPDATE_FIRST_BYTE_MS) {
-                repeat(2) {
+                repeat(3) {
                     currentCoroutineContext().ensureActive()
                     val call = build(request, uri)
                     register(request, call)

@@ -18,8 +18,20 @@ data class CloudBackupConfig(
     /** 最近一次成功备份的时间与文件名，用于设置页回显。 */
     val lastBackupAt: Long = 0L,
     val lastBackupName: String = "",
+    /** 自动定时备份配置与久未备份提醒。 */
+    val autoSchedule: String = AUTO_OFF,
+    val wifiOnly: Boolean = true,
+    val remindDays: Int = 7,
+    val lastAutoAt: Long = 0L,
+    val lastAutoResult: String = "",
 ) {
     enum class Type { NONE, WEBDAV, S3 }
+
+    companion object {
+        const val AUTO_OFF = "OFF"
+        const val AUTO_DAILY = "DAILY"
+        const val AUTO_WEEKLY = "WEEKLY"
+    }
 
     data class WebDav(
         val url: String = "",
@@ -74,6 +86,11 @@ class CloudBackupSettings(context: Context) {
             ),
             lastBackupAt = preferences.getLong("lastBackupAt", 0L),
             lastBackupName = preferences.getString("lastBackupName", "") ?: "",
+            autoSchedule = preferences.getString("autoSchedule", CloudBackupConfig.AUTO_OFF) ?: CloudBackupConfig.AUTO_OFF,
+            wifiOnly = preferences.getBoolean("autoWifiOnly", true),
+            remindDays = preferences.getInt("remindDays", 7).coerceIn(0, 90),
+            lastAutoAt = preferences.getLong("lastAutoAt", 0L),
+            lastAutoResult = preferences.getString("lastAutoResult", "") ?: "",
         )
     }
 
@@ -129,6 +146,25 @@ class CloudBackupSettings(context: Context) {
     @Synchronized
     fun recordBackup(name: String, at: Long = System.currentTimeMillis()) {
         preferences.edit().putLong("lastBackupAt", at).putString("lastBackupName", name).commit()
+    }
+
+    @Synchronized
+    fun saveSchedule(schedule: String, wifiOnly: Boolean, remindDays: Int) {
+        val normalized = when (schedule.uppercase()) {
+            CloudBackupConfig.AUTO_DAILY -> CloudBackupConfig.AUTO_DAILY
+            CloudBackupConfig.AUTO_WEEKLY -> CloudBackupConfig.AUTO_WEEKLY
+            else -> CloudBackupConfig.AUTO_OFF
+        }
+        preferences.edit()
+            .putString("autoSchedule", normalized)
+            .putBoolean("autoWifiOnly", wifiOnly)
+            .putInt("remindDays", remindDays.coerceIn(0, 90))
+            .commit()
+    }
+
+    @Synchronized
+    fun recordAutoResult(result: String, at: Long = System.currentTimeMillis()) {
+        preferences.edit().putLong("lastAutoAt", at).putString("lastAutoResult", result.take(120)).commit()
     }
 
     @Synchronized

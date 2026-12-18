@@ -35,7 +35,10 @@ import kotlin.coroutines.resume
 internal class ForkUpdate(private val activity: MainActivity) {
     private val prefs = activity.getSharedPreferences("fork_update", Context.MODE_PRIVATE)
     private val verifier by lazy { UpdateManifestVerifier(channel, loadPublicKey()) }
-    private val channel by lazy { UpdateChannel(BuildConfig.UPDATE_REPOSITORY) }
+    private val channel by lazy {
+        val repo = BuildConfig.UPDATE_REPOSITORY
+        UpdateChannel(repo, aliases = if (repo == "Xeubad/shizhang") setOf("Xeubad/huayoupu-ledger") else emptySet())
+    }
     private val sources = UpdateSources(::preference, SystemClock::elapsedRealtime, Instant::now)
     private val transport by lazy { UpdateHttpTransport(UpdateRoutePolicy(channel), sources, SystemClock::elapsedRealtime) }
     private val checks by lazy {
@@ -663,7 +666,7 @@ internal class ForkUpdate(private val activity: MainActivity) {
         private const val KEY_AUTO_CHECK = "auto_check"
         private const val KEY_ROUTE = "route_preference_v1"
         private const val KEY_PENDING_INSTALL = "shizhang_pending_install"
-        private const val OFFICIAL_RELEASES_URL = "https://github.com/Xeubad/huayoupu-ledger/releases"
+        private const val OFFICIAL_RELEASES_URL = "https://github.com/Xeubad/shizhang/releases"
         private const val ACCELERATION_DISCLOSURE = "加速服务能看到你请求的公开发行资源和客户端网络地址。"
         private val CHECKPOINT_LOCK = Any()
         private var nextAutoCheckAt = 0L

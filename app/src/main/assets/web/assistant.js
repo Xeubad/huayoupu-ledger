@@ -71,21 +71,51 @@ const AssistantScreen = (() => {
     const metricName = statisticsMetricNames[metric];
     const periodName = {week: '周', month: '月', year: '年', custom: '自定义'}[period];
     const sources = [['range', '本期', range]];
-    if (current.through !== range.through) sources.push(['current', '本期参与比较', current]);
+    if (current.through !== range.through) sources.push(['current', '可比期', current]);
     sources.push(['previous', '上期', previous]);
-    card.innerHTML = `<h2>本地分析 · ${periodName} · ${metricName}</h2>
-      <p>报销：${statisticsReimbursements[reimbursement]} · 账本版本 ${escapeHtml(revision)}</p>
-      <strong>${escapeHtml(change)}</strong>
-      ${sources.map(([key, title, source]) => `
-        <button type="button" data-statistics-source="${key}">
-          <span>${title} · ${source.count} 笔</span><b>${money(source.amountCents)}</b>
-          <small>${StatisticsPeriod.label(source)}</small><span>查看明细 ›</span>
-        </button>`).join('')}
-      <p>${escapeHtml(definition)}</p><div id="stats-suggestions"></div>
-      <div id="stats-assistant" aria-live="polite"></div>`;
+    const delta = current.amountCents - previous.amountCents;
+    const tone = !previous.count || delta === 0 ? 'neutral' : delta > 0 ? 'up' : 'down';
+    const toneIcon = tone === 'up' ? 'fa-arrow-trend-up' : tone === 'down' ? 'fa-arrow-trend-down' : 'fa-scale-balanced';
+    card.innerHTML = `
+      <div class="sa-head">
+        <div class="sa-title-wrap">
+          <h2>本地统计分析</h2>
+          <div class="sa-tags">
+            <span class="sa-tag">${periodName} · ${metricName}</span>
+            <span class="sa-tag">报销：${statisticsReimbursements[reimbursement]} · 账本版本 ${escapeHtml(revision)}</span>
+          </div>
+        </div>
+        <button type="button" id="stats-analysis-close" class="sa-close" aria-label="收起本地分析"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+      </div>
+      <div class="sa-verdict is-${tone}">
+        <i class="fa-solid ${toneIcon}" aria-hidden="true"></i>
+        <strong>${escapeHtml(change)}</strong>
+      </div>
+      <div class="sa-periods${sources.length === 3 ? ' is-triple' : ''}">
+        ${sources.map(([key, title, source]) => `
+          <button type="button" class="sa-period-card${key === 'range' ? ' is-primary' : ''}" data-statistics-source="${key}">
+            <div class="sa-period-top"><span class="sa-period-label">${title}</span><span class="sa-period-count">${source.count} 笔</span></div>
+            <b class="sa-period-amount">${money(source.amountCents)}</b>
+            <div class="sa-period-foot"><small>${StatisticsPeriod.label(source)}</small><span class="sa-period-link">明细 ›</span></div>
+          </button>`).join('')}
+      </div>
+      <div id="stats-suggestions" class="sa-suggestions"></div>
+      <div id="stats-assistant" class="sa-assistant" aria-live="polite"></div>
+      <details class="sa-meta-details">
+        <summary>统计口径与账本版本</summary>
+        <p>${escapeHtml(definition)}</p>
+        <p>账本版本 ${escapeHtml(revision)}</p>
+      </details>`;
     analysisReady();
     card.hidden = false;
     el('stats-analyze').setAttribute('aria-expanded', 'true');
+    const closeBtn = el('stats-analysis-close');
+    if (closeBtn) {
+      closeBtn.onclick = () => {
+        clearStatistics();
+        el('stats-analyze')?.focus({preventScroll: true});
+      };
+    }
     const direction = metric === 'balance' ? '' : metric.toUpperCase();
     for (const [key, title, source] of sources) {
       card.querySelector(`[data-statistics-source="${key}"]`).onclick = () => {
@@ -122,9 +152,17 @@ const AssistantScreen = (() => {
       if (statistics !== context) return;
       if (Number.isSafeInteger(budget?.amountCents) && Number.isSafeInteger(budget.count) && budget.count >= 0) {
         const left = limit - Math.max(0, budget.amountCents);
-        panel.innerHTML = `<button type="button" data-suggestion="budget">
-          <span>${left < 0 ? '超出预算' : '预算剩余'}</span><b>${money(Math.abs(left))}</b>
-          <small>月限额 ${money(limit)} · ${StatisticsPeriod.label(budget)}</small><span>查看支出明细 ›</span></button>`;
+        const over = left < 0;
+        panel.innerHTML = `<button type="button" class="sa-budget-card${over ? ' is-over' : ''}" data-suggestion="budget">
+          <div class="sa-budget-main">
+            <span class="sa-budget-label">${over ? '超出预算' : '预算剩余'}</span>
+            <small>月限额 ${money(limit)} · ${StatisticsPeriod.label(budget)}</small>
+          </div>
+          <div class="sa-budget-value">
+            <b>${money(Math.abs(left))}</b>
+            <span>查看明细 ›</span>
+          </div>
+        </button>`;
         panel.firstElementChild.onclick = () => {
           refreshStatistics();
           if (statistics !== context) return;
@@ -146,18 +184,27 @@ const AssistantScreen = (() => {
       })) continue;
       const delta = item.current.amount - item.previous.amount;
       if (!Number.isSafeInteger(delta) || delta === 0) continue;
-      const title = `${grouped ? '建议复核分类' : '商户'} · ${item.name}`;
-      const heading = document.createElement('strong');
-      heading.textContent = `${title} · ${delta > 0 ? '增加' : '减少'} ${money(Math.abs(delta))}`;
-      panel.append(heading);
+      const title = `${grouped ? '建议复核分类' : '变动商户'} · ${item.name}`;
+      const group = document.createElement('div');
+      group.className = 'sa-focus-group';
+      group.innerHTML = `
+        <div class="sa-focus-head">
+          <strong class="sa-focus-title"><i class="fa-solid ${grouped ? 'fa-tag' : 'fa-store'}" aria-hidden="true"></i>${escapeHtml(title)}</strong>
+          <span class="sa-delta-pill ${delta > 0 ? 'is-up' : 'is-down'}">${delta > 0 ? '增加' : '减少'} ${money(Math.abs(delta))}</span>
+        </div>
+        <div class="sa-focus-grid"></div>`;
+      const grid = group.querySelector('.sa-focus-grid');
       for (const [side, label, source] of sides) {
         const row = item[side];
         const button = document.createElement('button');
         button.type = 'button';
+        button.className = 'sa-focus-cell';
         button.dataset.suggestion = kind;
         button.dataset.side = side;
-        button.innerHTML = `<span>${label} · ${row.count} 笔</span><b>${money(row.amount)}</b>
-          <small>${StatisticsPeriod.label(source)}</small><span>查看明细 ›</span>`;
+        button.innerHTML = `
+          <div class="sa-period-top"><span class="sa-period-label">${label}</span><span class="sa-period-count">${row.count} 笔</span></div>
+          <b>${money(row.amount)}</b>
+          <div class="sa-period-foot"><small>${StatisticsPeriod.label(source)}</small><span class="sa-period-link">明细 ›</span></div>`;
         button.onclick = () => {
           refreshStatistics();
           if (statistics !== context) return;
@@ -165,14 +212,19 @@ const AssistantScreen = (() => {
             row.count, row.amount, (at, id) => bridge.assistantReportRecords(JSON.stringify(row.detail),
               grouped, grouped ? item.name : '', at, id), context);
         };
-        panel.append(button);
+        grid.append(button);
       }
+      panel.append(group);
     }
   }
 
   function analysisReady(message = '') {
     const panel = el('stats-assistant');
-    panel.innerHTML = `${message ? `<p>${escapeHtml(message)}</p>` : ''}<button type="button" id="stats-interpret">助手解读</button>`;
+    panel.innerHTML = `${message ? `<div class="sa-assistant-msg">${escapeHtml(message)}</div>` : ''}
+      <div class="sa-assistant-bar">
+        <span class="sa-assistant-hint"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i><span>仅发送两期汇总数字，由 AI 解读变化</span></span>
+        <button type="button" id="stats-interpret" class="sa-interpret-btn">助手解读</button>
+      </div>`;
     el('stats-interpret').onclick = previewAnalysis;
   }
 
@@ -191,12 +243,20 @@ const AssistantScreen = (() => {
         !Number.isSafeInteger(current.amountCents - previous.amountCents)) return analysisReady(localOnly);
     const describe = slice => `${StatisticsPeriod.label(slice)} · ${money(slice.amountCents)} · ${slice.count} 笔`;
     el('stats-assistant').innerHTML = `
-      <strong>请解读本期与上期的变化，建议优先复核什么？</strong>
-      <p>发送至 ${escapeHtml(baseUrl)} · ${escapeHtml(model)}</p>
-      <p>问句与两期${statisticsMetricNames[metric]}汇总 · 历史 0 条</p>
-      <p>本期 ${describe(current)}<br>上期 ${describe(previous)}</p>
-      <button type="button" id="stats-confirm">同意并发送</button>
-      <button type="button" id="stats-decline">仅看本地分析</button>`;
+      <div class="sa-consent-card">
+        <strong class="sa-consent-title">确认发送给助手解读</strong>
+        <p class="sa-consent-q">「请解读本期与上期的变化，建议优先复核什么？」</p>
+        <div class="sa-consent-meta">
+          <span>目标模型：${escapeHtml(model)} · ${escapeHtml(baseUrl)}</span>
+          <span>发送范围：问句与两期${statisticsMetricNames[metric]}汇总（历史 0 条）</span>
+          <span>本期：${describe(current)}</span>
+          <span>上期：${describe(previous)}</span>
+        </div>
+        <div class="sa-consent-actions">
+          <button type="button" id="stats-decline" class="sa-btn-secondary">仅看本地分析</button>
+          <button type="button" id="stats-confirm" class="sa-btn-primary">同意并发送</button>
+        </div>
+      </div>`;
     el('stats-decline').onclick = () => analysisReady();
     const confirm = el('stats-confirm');
     confirm.onclick = () => {
@@ -206,7 +266,7 @@ const AssistantScreen = (() => {
         const result = JSON.parse(bridge.assistantAnalyze(JSON.stringify(input)));
         if (!result.ok || !result.id) return analysisReady(localOnly);
         analysisId = result.id;
-        el('stats-assistant').innerHTML = '<button type="button" id="stats-stop">停止解读</button>';
+        el('stats-assistant').innerHTML = `<div class="sa-assistant-bar"><span class="sa-assistant-hint"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i><span>正在核对并解读两期数据…</span></span><button type="button" id="stats-stop" class="sa-btn-secondary">停止解读</button></div>`;
         el('stats-stop').onclick = () => {
           cancelAnalysis();
           analysisReady('已停止解读。');
@@ -767,14 +827,31 @@ const AssistantScreen = (() => {
     const input = el('asst-question');
     const sendButton = el('asst-send');
     const stopButton = el('asst-stop');
+    const sub = document.querySelector('#assistant .v21-header .subtitle');
+    if (sub) {
+      sub.textContent = allowed && snapshot?.model
+        ? `复用我的 AI · ${snapshot.model}`
+        : '用一句话查账，结果在本地展示';
+    }
     if (!input) return;
     input.disabled = setupOpen || busy;
     sendButton.hidden = busy;
     stopButton.hidden = !busy;
     sendButton.disabled = setupOpen || busy;
-    input.placeholder = allowed ? '问一句…' : '请先在助手设置中确认发送范围';
+    input.placeholder = allowed ? '问一句…' : '请先在「我的 → AI」配置并启用模型';
     // 展开设置时整页可滚动，避免长地址或说明被裁掉。
     el('assistant').classList.toggle('setup-open', setupOpen);
+  }
+
+  function openSharedAiSettings() {
+    setupRequested = false;
+    if (typeof go === 'function') go('settings');
+    if (typeof openSettingsPanel === 'function') {
+      if (typeof drawVisionAi === 'function') drawVisionAi();
+      openSettingsPanel('vision-ai', 'AI', '统一管理模型服务、能力开关与 Token 消耗');
+    } else if (typeof go === 'function') {
+      go('vision-ai');
+    }
   }
 
   function drawSetup(addressChanged = false) {
@@ -802,36 +879,55 @@ const AssistantScreen = (() => {
     if (box.hidden) return;
 
     const baseUrl = config.baseUrl || '';
+    const model = config.model || '';
+    const hasService = Boolean(baseUrl && model && config.hasApiKey && !config.apiKeyBroken);
+    const statusText = config.apiKeyBroken
+      ? 'API Key 已失效'
+      : hasService
+        ? (config.allowed ? '已就绪' : '已配置待授权')
+        : '未完成配置';
+
     box.innerHTML = `
-      <label class="asst-field"><input type="checkbox" id="asst-enabled" ${config.enabled ? 'checked' : ''}> 开启账本助手</label>
-      <p class="muted small asst-address" id="asst-service-address">服务地址：${escapeHtml(baseUrl || '未配置，请先在 AI 设置中填写')}</p>
-      <p class="asst-warn" id="asst-disclosure"><strong>会发送</strong>：你主动发送的问题、近期问句、查询状态，以及账单统计数字（如金额、笔数）、统计日期、收支方向和匿名分组。<br><strong>账本中不会发送</strong>：商户、分类名、备注、账户、标签、截图和逐笔记录。</p>
-      <label class="asst-field"><input type="checkbox" id="asst-consent" ${!addressChanged && config.chatConsent ? 'checked' : ''}> 我同意向此地址发送对话</label>
-      <label class="asst-field"><input type="checkbox" id="asst-summary-consent" ${!addressChanged && config.summaryConsent ? 'checked' : ''}> 我同意向此地址发送账单统计摘要</label>
-      <label class="asst-field">助手文本模型<input id="asst-model" value="${escapeHtml(config.model || '')}" placeholder="例如 gpt-4o-mini"></label>
-      <div class="asst-actions">
-        <button type="button" id="asst-save">保存</button>
-        <button type="button" id="asst-test">测试连接</button>
-        <button type="button" id="asst-probe">测试工具能力</button>
-        <button type="button" id="asst-open-ai">打开 AI 设置</button>
+      <div class="asst-shared-card">
+        <div class="asst-shared-head">
+          <span class="asst-shared-badge"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> 复用「我的 → AI」配置</span>
+          <span class="asst-shared-state${hasService ? ' is-ready' : ''}">${statusText}</span>
+        </div>
+        <div class="asst-shared-meta">
+          <div><span>当前模型</span><b>${escapeHtml(model || '未填写模型')}</b></div>
+          <div><span>服务地址</span><small class="asst-address" id="asst-service-address">${escapeHtml(baseUrl || '未配置服务地址')}</small></div>
+        </div>
+        <button type="button" id="asst-open-ai" class="${hasService ? 'asst-link-btn' : 'asst-primary-btn'}">
+          <i class="fa-solid fa-sliders" aria-hidden="true"></i> ${hasService ? '前往「我的 → AI」调整模型或查看 Token' : '前往「我的 → AI」配置模型服务'}
+        </button>
       </div>
-      <p class="muted small" id="asst-test-result" role="status">${escapeHtml(config.testResult || '')}</p>`;
-    // 轮询可能更新 snapshot，授权提交仍须使用眼前这份表单显示的地址。
-    el('asst-save').onclick = () => saveSetup(baseUrl);
-    el('asst-test').onclick = () => test(false);
-    el('asst-probe').onclick = () => test(true);
-    el('asst-open-ai').onclick = () => { setupRequested = false; go('vision-ai'); };
+      ${hasService ? `
+        <p class="asst-warn" id="asst-disclosure"><strong>会发送</strong>：你主动发送的问题、近期问句、查询状态，以及账单统计数字（金额、笔数）、日期、收支方向和匿名分组。<br><strong>不发送</strong>：商户、分类名、备注、账户、标签、截图和逐笔记录。</p>
+        <label class="asst-field"><input type="checkbox" id="asst-enabled" ${config.enabled ? 'checked' : ''}> 开启账本助手</label>
+        <label class="asst-field"><input type="checkbox" id="asst-consent" ${!addressChanged && config.chatConsent && config.summaryConsent ? 'checked' : ''}> 我同意向当前 AI 服务发送对话与账单统计摘要</label>
+        <div class="asst-actions">
+          <button type="button" id="asst-save">保存并启用</button>
+          <button type="button" id="asst-test">测试连接</button>
+          <button type="button" id="asst-probe">测试工具能力</button>
+        </div>
+        <p class="muted small" id="asst-test-result" role="status">${escapeHtml(config.testResult || '')}</p>` : ''}`;
+    el('asst-open-ai').onclick = openSharedAiSettings;
+    if (hasService) {
+      el('asst-save').onclick = () => saveSetup(baseUrl, model);
+      el('asst-test').onclick = () => test(false);
+      el('asst-probe').onclick = () => test(true);
+    }
   }
 
   /* ---------- 交互 ---------- */
 
-  function saveSetup(baseUrl) {
-    const model = el('asst-model').value.trim();
+  function saveSetup(baseUrl, model) {
+    const agreed = !!el('asst-consent')?.checked;
     const result = JSON.parse(bridge.saveAssistant(JSON.stringify({
-      enabled: el('asst-enabled').checked,
-      chatConsent: el('asst-consent').checked,
-      summaryConsent: el('asst-summary-consent').checked,
-      model,
+      enabled: !!el('asst-enabled')?.checked,
+      chatConsent: agreed,
+      summaryConsent: agreed,
+      model: model || snapshot?.model || '',
       baseUrl,
     })));
     if (result.ok === false) {
@@ -840,9 +936,8 @@ const AssistantScreen = (() => {
         setupRequested = true;
         drawComposer();
         drawSetup(true);
-        el('asst-model').value = model;
       }
-      el('asst-test-result').textContent = result.error || '保存失败';
+      if (el('asst-test-result')) el('asst-test-result').textContent = result.error || '保存失败';
       return;
     }
     setupRequested = false;

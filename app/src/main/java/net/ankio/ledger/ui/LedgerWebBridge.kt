@@ -53,6 +53,12 @@ class LedgerWebBridge(private val activity: MainActivity) {
     fun snapshot(): String = buildSnapshot().toString()
 
     @JavascriptInterface
+    fun setPanelThemeChrome(themeId: String, bgHex: String, isDark: Boolean) {
+        if (!Regex("^#[0-9a-fA-F]{6}$").matches(bgHex)) return
+        activity.updatePanelThemeChrome(bgHex, isDark)
+    }
+
+    @JavascriptInterface
     fun setMonthlyBudget(amount: String): String = try {
         val cents = if (amount.isEmpty()) 0L else Money.parseCents(amount)
             ?.takeIf { it > 0 } ?: throw IllegalArgumentException("请输入大于零、最多两位小数的月限额")
@@ -66,6 +72,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
     /** 视觉 AI 设置只暴露给打包页面；apiKey 永不回传，只给掩码状态。 */
     private fun visionAiSnapshot(): JSONObject {
         val config = app.visionSettings.config()
+        val assistantConfig = app.assistant.settings.resolvedConfig(config)
         return JSONObject()
             .put("enabled", config.enabled)
             .put("consent", config.consent)
@@ -76,6 +83,8 @@ class LedgerWebBridge(private val activity: MainActivity) {
             .put("hasApiKey", config.hasApiKey)
             .put("keyBroken", app.visionSettings.apiKeyBroken())
             .put("visionEnabled", app.visionSettings.visionCapabilityEnabled())
+            .put("assistantEnabled", assistantConfig.enabled)
+            .put("tokenUsage", app.tokenUsage.snapshot())
             .put("testing", app.visionTesting)
             .put("testResult", app.visionTestResult)
             .put("providers", JSONArray().apply {
@@ -140,8 +149,28 @@ class LedgerWebBridge(private val activity: MainActivity) {
         synchronized(settings) {
             val previousBaseUrl = settings.config().baseUrl
             settings.save(enabled, consent, provider, baseUrl, model, retries, input.optString("apiKey"))
-            // 和助手设置保存共用同一把锁，避免换地址与授权提交交错。
-            if (previousBaseUrl != baseUrl) app.assistant.settings.clearConsent()
+            // 账本助手直接复用「我的 → AI」的服务地址、Key 与模型，不再重复配置。
+            val hasAssistantToggle = input.has("assistantEnabled")
+            val assistantOn = if (hasAssistantToggle) input.optBoolean("assistantEnabled", true) else enabled
+            if (enabled && consent && baseUrl.isNotBlank() && model.isNotBlank()) {
+                app.assistant.settings.save(
+                    enabled = assistantOn,
+                    chatConsent = assistantOn,
+                    model = model,
+                    baseUrl = baseUrl,
+                    summaryConsent = assistantOn,
+                )
+            } else if (!enabled) {
+                app.assistant.settings.save(
+                    enabled = false,
+                    chatConsent = false,
+                    model = model,
+                    baseUrl = baseUrl,
+                    summaryConsent = false,
+                )
+            } else if (previousBaseUrl != baseUrl) {
+                app.assistant.settings.clearConsent()
+            }
         }
         // 能力开关单独保存，旧版本页面不带该字段时保持原值。
         if (input.has("visionEnabled")) {
@@ -151,6 +180,15 @@ class LedgerWebBridge(private val activity: MainActivity) {
         JSONObject().put("ok", true).toString()
     } catch (error: Exception) {
         failure(error.message ?: "AI 视觉识别保存失败").toString()
+    }
+
+    @JavascriptInterface
+    fun resetAiTokenUsage(): String = try {
+        app.tokenUsage.reset()
+        app.changed()
+        JSONObject().put("ok", true).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "统计重置失败").toString()
     }
 
     @JavascriptInterface
@@ -435,6 +473,11 @@ class LedgerWebBridge(private val activity: MainActivity) {
             .put("automatic",JSONObject().put("enabled",app.channels.automaticEnabled()).put("applications",applications))
             .put("screenshotStorage",app.screenshots.stats())
             .put("monthlyBudgetCents",app.monthlyBudget.cents())
+            .put("categoryBudgets", app.monthlyBudget.snapshot())
+            .put("reimbursementSettlements", app.reimbursements.settledMap())
+            .put("recurringBills", app.recurringBills.snapshot())
+            .put("quickTemplates", app.quickTemplates.list())
+            .put("privacyLock", app.privacyLock.snapshot())
             .put("visionAi", visionAiSnapshot())
             .put("cloudBackup", cloudBackupSnapshot())
             .apply {
@@ -1160,6 +1203,14 @@ class LedgerWebBridge(private val activity: MainActivity) {
             .put("ready", config.ready())
             .put("lastBackupAt", config.lastBackupAt)
             .put("lastBackupName", config.lastBackupName)
+            .put("autoSchedule", config.autoSchedule)
+            .put("wifiOnly", config.wifiOnly)
+            .put("remindDays", config.remindDays)
+            .put("lastAutoAt", config.lastAutoAt)
+            .put("lastAutoResult", config.lastAutoResult)
+            .put("staleBackup", config.remindDays > 0 && (config.lastBackupAt == 0L ||
+                System.currentTimeMillis() - config.lastBackupAt >= config.remindDays * 86_400_000L))
+            .put("daysSinceBackup", if (config.lastBackupAt > 0L) ((System.currentTimeMillis() - config.lastBackupAt) / 86_400_000L).coerceAtLeast(0L) else -1L)
             .put("busy", app.cloudBackupBusy)
             .put("message", app.cloudBackupMessage)
             .put("testing", app.cloudBackupTesting)
@@ -1196,6 +1247,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
             }
             else -> throw InvalidInput("请选择备份类型")
         }
+        net.ankio.ledger.backup.AutoBackupScheduler.sync(activity, app.cloudBackupSettings.config())
         app.changed()
         JSONObject().put("ok", true).toString()
     } catch (error: Exception) {
@@ -1348,7 +1400,8 @@ class LedgerWebBridge(private val activity: MainActivity) {
     fun assistantSnapshot(): String = JSONObject().apply {
         val shared = app.visionSettings
         val (config, service, apiKey) = synchronized(shared) {
-            Triple(app.assistant.settings.config(), shared.config(), shared.apiKey())
+            val svc = shared.config()
+            Triple(app.assistant.settings.resolvedConfig(svc), svc, shared.apiKey())
         }
         val sameAddress = service.baseUrl.isNotBlank() && config.consentBaseUrl == service.baseUrl
         put("enabled", config.enabled)
@@ -1358,6 +1411,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
         put("consentBaseUrl", config.consentBaseUrl)
         put("baseUrl", service.baseUrl)
         put("provider", service.provider)
+        put("aiEnabled", service.enabled)
         put("hasApiKey", service.hasApiKey)
         put("apiKeyBroken", service.hasApiKey && apiKey == null)
         put("allowed", app.assistant.settings.allows(config, service.baseUrl, apiKey))
@@ -1513,7 +1567,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
         failure(error.message ?: "清空失败").toString()
     }
 
-    /** 助手授权与模型单独保存，服务地址和 Key 仍由视觉设置管理。 */
+    /** 助手授权单独保存，服务地址、模型与 Key 统一复用「我的 → AI」。 */
     @JavascriptInterface
     fun saveAssistant(json: String): String = try {
         checkInput(json.length <= 4096, "配置过大")
@@ -1521,18 +1575,19 @@ class LedgerWebBridge(private val activity: MainActivity) {
         val enabled = input.optBoolean("enabled", false)
         val consent = input.opt("chatConsent") == true
         val summaryConsent = input.opt("summaryConsent") == true
-        val model = input.optString("model", "").trim()
         val shared = app.visionSettings
         val saved = synchronized(shared) {
-            val baseUrl = shared.config().baseUrl
+            val service = shared.config()
+            val baseUrl = service.baseUrl
+            val model = service.model.trim().ifBlank { input.optString("model", "").trim() }
             // 页面只提交渲染时看到的地址；服务变动后不能把旧勾选写到新地址。
             if (input.opt("baseUrl") != baseUrl) return@synchronized false
             if (enabled) {
-                checkInput(baseUrl.isNotBlank(), "请先在 AI 设置中填写服务地址")
+                checkInput(baseUrl.isNotBlank(), "请先在「我的 → AI」中填写服务地址")
                 checkInput(consent, "请先同意发送对话")
                 checkInput(summaryConsent, "请先同意发送账单统计摘要")
-                checkInput(shared.apiKey() != null, "请先在 AI 设置中填写 API Key")
-                checkInput(model.isNotBlank(), "请填写助手使用的文本模型")
+                checkInput(shared.apiKey() != null, "请先在「我的 → AI」中填写 API Key")
+                checkInput(model.isNotBlank(), "请先在「我的 → AI」中填写模型名称")
             }
             app.assistant.settings.save(enabled, consent, model, baseUrl, summaryConsent = summaryConsent)
             true
@@ -1552,11 +1607,11 @@ class LedgerWebBridge(private val activity: MainActivity) {
     @JavascriptInterface
     fun testAssistant(withTools: Boolean) = onMain {
         if (app.assistantTesting) return@onMain
-        val config = app.assistant.settings.config()
         val service = app.visionSettings.config()
+        val config = app.assistant.settings.resolvedConfig(service)
         val apiKey = app.visionSettings.apiKey()
         if (apiKey == null || service.baseUrl.isBlank() || config.model.isBlank()) {
-            app.assistantTestResult = "请先填写服务地址、助手模型和 API Key"
+            app.assistantTestResult = "请先在「我的 → AI」填写服务地址、模型和 API Key"
             app.changed(); return@onMain
         }
         app.assistantTesting = true; app.assistantTestResult = ""; app.changed()
@@ -1570,7 +1625,10 @@ class LedgerWebBridge(private val activity: MainActivity) {
                 }))
             }
             app.assistantTestResult = runCatching {
-                app.assistant.transport.complete(service.baseUrl.trimEnd('/') + "/chat/completions", apiKey, body)
+                val raw = app.assistant.transport.complete(service.baseUrl.trimEnd('/') + "/chat/completions", apiKey, body)
+                net.ankio.ledger.ocr.extractAiTokenUsage(raw, body.toString().length, raw.toString().length)?.let { usage ->
+                    app.tokenUsage.record(net.ankio.ledger.ocr.AiTokenUsageStore.FEATURE_ASSISTANT, config.model, usage)
+                }
             }.fold(
                 { if (withTools) "模型支持工具调用" else "连接成功" },
                 { it.message ?: "测试失败" },
@@ -1578,6 +1636,209 @@ class LedgerWebBridge(private val activity: MainActivity) {
             app.assistantTesting = false
             app.changed()
         }
+    }
+
+    @JavascriptInterface
+    fun setCategoryBudget(category: String, amount: String): String = try {
+        val cents = if (amount.isBlank()) 0L else Money.parseCents(amount)
+            ?.takeIf { it > 0 } ?: throw IllegalArgumentException("请输入大于零、最多两位小数的金额")
+        app.store.guardedWrite { app.monthlyBudget.setCategoryLimit(category, cents) }
+        app.changed()
+        JSONObject().put("ok", true).put("categoryBudgets", app.monthlyBudget.snapshot()).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "分类预算保存失败").toString()
+    }
+
+    @JavascriptInterface
+    fun setBudgetAlertThreshold(percent: Int): String = try {
+        app.store.guardedWrite { app.monthlyBudget.setAlertThreshold(percent) }
+        app.changed()
+        JSONObject().put("ok", true).put("alertThreshold", app.monthlyBudget.alertThreshold()).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "预警阈值保存失败").toString()
+    }
+
+    @JavascriptInterface
+    fun settleReimbursements(json: String): String = try {
+        checkInput(json.length <= 16_384, "请求过大")
+        val input = JSONObject(json)
+        val settle = input.optBoolean("settled", true)
+        val arr = input.optJSONArray("uids") ?: JSONArray()
+        val uids = (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
+        checkInput(uids.isNotEmpty(), "请先选择要处理的报销账单")
+        val count = app.store.guardedWrite {
+            if (settle) app.reimbursements.settle(uids, input.optString("note", ""), input.optString("linkedIncomeUid", ""))
+            else app.reimbursements.unsettle(uids)
+        }
+        app.changed()
+        JSONObject().put("ok", true).put("count", count).put("reimbursementSettlements", app.reimbursements.settledMap()).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "报销状态更新失败").toString()
+    }
+
+    @JavascriptInterface
+    fun batchUpdateRecords(json: String): String = try {
+        checkInput(json.length <= 16_384, "批量操作过大")
+        val input = JSONObject(json)
+        val action = input.optString("action")
+        val idsArr = input.optJSONArray("ids") ?: JSONArray()
+        val ids = (0 until idsArr.length()).mapNotNull { idsArr.optLong(it, 0L).takeIf { id -> id > 0L } }.distinct()
+        checkInput(ids.isNotEmpty(), "请先选择账单")
+        var updated = 0
+        app.store.guardedWrite {
+            for (id in ids) {
+                val record = app.store.get(id) ?: continue
+                when (action) {
+                    "delete" -> {
+                        app.store.delete(id)
+                        updated++
+                    }
+                    "category" -> {
+                        val category = input.optString("category").trim()
+                        checkInput(category.isNotEmpty(), "请选择目标分类")
+                        val targetDir = input.optString("direction").takeIf { it in setOf("EXPENSE", "INCOME") }
+                        if (targetDir != null && record.bill.direction?.name != targetDir) continue
+                        app.store.saveEdited(record.copy(bill = record.bill.copy(category = category)))
+                        updated++
+                    }
+                    "account" -> {
+                        val accountUid = input.optString("accountUid").trim().ifBlank { null }
+                        app.store.saveEdited(record, selectedAccountUid = accountUid, accountSelectionSpecified = true)
+                        updated++
+                    }
+                    "reimbursement" -> {
+                        val required = input.optBoolean("requiresReimbursement", true)
+                        app.store.saveEdited(record.copy(requiresReimbursement = required))
+                        updated++
+                    }
+                    else -> throw InvalidInput("不支持的批量操作")
+                }
+            }
+        }
+        app.changed()
+        JSONObject().put("ok", true).put("updated", updated).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "批量操作失败").toString()
+    }
+
+    @JavascriptInterface
+    fun saveRecurringBill(json: String): String = try {
+        checkInput(json.length <= 4096, "规则数据过大")
+        val rule = app.store.guardedWrite { app.recurringBills.save(JSONObject(json)) }
+        app.changed()
+        JSONObject().put("ok", true).put("id", rule.id).put("recurringBills", app.recurringBills.snapshot()).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "周期账单保存失败").toString()
+    }
+
+    @JavascriptInterface
+    fun deleteRecurringBill(id: String): String = try {
+        app.store.guardedWrite { app.recurringBills.delete(id) }
+        app.changed()
+        JSONObject().put("ok", true).put("recurringBills", app.recurringBills.snapshot()).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "周期账单删除失败").toString()
+    }
+
+    @JavascriptInterface
+    fun postRecurringBill(id: String): String = try {
+        val saved = app.store.guardedWrite { app.recurringBills.postNow(id, app.store) }
+        app.changed()
+        JSONObject().put("ok", true).put("recordId", saved.id).put("recurringBills", app.recurringBills.snapshot()).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "周期账单入账失败").toString()
+    }
+
+    @JavascriptInterface
+    fun saveQuickTemplate(json: String): String = try {
+        checkInput(json.length <= 2048, "模板过大")
+        app.store.guardedWrite { app.quickTemplates.save(JSONObject(json)) }
+        app.changed()
+        JSONObject().put("ok", true).put("quickTemplates", app.quickTemplates.list()).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "模板保存失败").toString()
+    }
+
+    @JavascriptInterface
+    fun deleteQuickTemplate(id: String): String = try {
+        app.store.guardedWrite { app.quickTemplates.delete(id) }
+        app.changed()
+        JSONObject().put("ok", true).put("quickTemplates", app.quickTemplates.list()).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "模板删除失败").toString()
+    }
+
+    @JavascriptInterface
+    fun saveCloudBackupSchedule(json: String): String = try {
+        checkInput(json.length <= 1024, "配置过大")
+        val input = JSONObject(json)
+        app.cloudBackupSettings.saveSchedule(
+            schedule = input.optString("autoSchedule", "OFF"),
+            wifiOnly = input.optBoolean("wifiOnly", true),
+            remindDays = input.optInt("remindDays", 7),
+        )
+        net.ankio.ledger.backup.AutoBackupScheduler.sync(activity, app.cloudBackupSettings.config())
+        app.changed()
+        JSONObject().put("ok", true).put("cloudBackup", cloudBackupSnapshot()).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "定时备份保存失败").toString()
+    }
+
+    @JavascriptInterface
+    fun savePrivacyLock(json: String): String = try {
+        checkInput(json.length <= 1024, "配置过大")
+        val input = JSONObject(json)
+        app.privacyLock.configure(
+            enabled = input.optBoolean("enabled", false),
+            useBiometric = input.optBoolean("useBiometric", true),
+            hideInRecents = input.optBoolean("hideInRecents", false),
+            newPin = input.optString("pin", ""),
+        )
+        activity.applyPrivacyWindowFlags()
+        app.changed()
+        JSONObject().put("ok", true).put("privacyLock", app.privacyLock.snapshot()).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "隐私锁设置失败").toString()
+    }
+
+    @JavascriptInterface
+    fun saveAiTokenBudget(json: String): String = try {
+        checkInput(json.length <= 1024, "配置过大")
+        val input = JSONObject(json)
+        app.tokenUsage.savePricingAndCap(
+            inputPricePer1M = input.optDouble("inputPer1M", 0.0),
+            outputPricePer1M = input.optDouble("outputPer1M", 0.0),
+            monthlyTokenCap = input.optLong("monthlyCap", 0L),
+        )
+        app.changed()
+        JSONObject().put("ok", true).put("tokenUsage", app.tokenUsage.snapshot()).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "Token 预算设置失败").toString()
+    }
+
+    @JavascriptInterface
+    fun parseQuickEntry(sentence: String): String = try {
+        val text = sentence.trim()
+        checkInput(text.isNotEmpty() && text.length <= 300, "请输入要记账的一句话")
+        val service = app.visionSettings.config()
+        val apiKey = app.visionSettings.apiKey()
+        val expenseCats = app.store.catalogPaths(Direction.EXPENSE)
+        val incomeCats = app.store.catalogPaths(Direction.INCOME)
+        val accountNames = app.store.accounts().map { it.name }
+        app.scope.launch {
+            val payload = runCatching {
+                val draft = app.quickAiParser.parse(text, service, apiKey, expenseCats, incomeCats, accountNames)
+                JSONObject().put("ok", true).put("draft", draft.toJson())
+            }.getOrElse { error ->
+                failure(error.message ?: "解析失败，请重试")
+            }
+            activity.runOnUiThread {
+                activity.dispatch("quickEntryParsed", payload.toString())
+            }
+        }
+        JSONObject().put("ok", true).put("pending", true).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "解析失败").toString()
     }
 
     private fun checkInput(valid: Boolean, message: String) {

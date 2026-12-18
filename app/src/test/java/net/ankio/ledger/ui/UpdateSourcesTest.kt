@@ -44,6 +44,34 @@ class UpdateSourcesTest {
         assertThrows(UpdateTrustFailure::class.java) { policy.redirect(UpdateSource.MIRROR_3W, asset, mirror, cdn) }
     }
 
+    @Test fun renamedRepositoryAllowsCanonicalManifestAndLegacySignedAssetRedirect() {
+        val renamed = UpdateChannel("Xeubad/shizhang", setOf("Xeubad/huayoupu-ledger"))
+        val policy = UpdateRoutePolicy(renamed)
+        val manifestStart = policy.start(UpdateSource.GITHUB, UpdateResource.Manifest)
+        val manifestRef = URI(renamed.manifestRefUrl)
+        val manifestRaw = "https://raw.githubusercontent.com${renamed.rawManifestRefPath}"
+        assertEquals(manifestRef, policy.redirect(UpdateSource.GITHUB, UpdateResource.Manifest, manifestStart, manifestRef.toASCIIString()))
+        assertEquals(URI(manifestRaw), policy.redirect(UpdateSource.GITHUB, UpdateResource.Manifest, manifestRef, manifestRaw))
+        assertThrows(UpdateTrustFailure::class.java) {
+            policy.redirect(UpdateSource.GITHUB, UpdateResource.Manifest, manifestStart,
+                "https://raw.githubusercontent.com/Xeubad/huayoupu-ledger/refs/heads/shizhang-stable/update.json")
+        }
+
+        val legacyAsset = UpdateResource.Apk(
+            "https://github.com/Xeubad/huayoupu-ledger/releases/download/v2.1.0/Shizhang-v2.1.0-arm64-v8a.apk",
+            "/github-production-release-asset/1478947824/920c0519-42ec-43a7-8344-786337316a21"
+        )
+        val legacyStart = policy.start(UpdateSource.GITHUB, legacyAsset)
+        val canonicalAsset = URI("https://github.com/Xeubad/shizhang/releases/download/v2.1.0/Shizhang-v2.1.0-arm64-v8a.apk")
+        val cdn = "https://release-assets.githubusercontent.com${legacyAsset.assetPath}?token=ok"
+        assertEquals(canonicalAsset, policy.redirect(UpdateSource.GITHUB, legacyAsset, legacyStart, canonicalAsset.toASCIIString()))
+        assertEquals(URI(cdn), policy.redirect(UpdateSource.GITHUB, legacyAsset, canonicalAsset, cdn))
+        assertThrows(UpdateTrustFailure::class.java) {
+            policy.redirect(UpdateSource.GITHUB, legacyAsset, legacyStart,
+                "https://github.com/OtherUser/shizhang/releases/download/v2.1.0/Shizhang-v2.1.0-arm64-v8a.apk")
+        }
+    }
+
     @Test fun preferenceAndPhaseFailureGateAllAcceleratorTraffic() = runBlocking {
         var preference = UpdatePreference.UNDECIDED
         val sources = UpdateSources({ preference }, { 1 }, { now })

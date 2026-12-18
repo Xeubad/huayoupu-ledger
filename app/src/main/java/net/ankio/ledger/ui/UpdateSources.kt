@@ -31,7 +31,7 @@ internal class UpdateRoutePolicy(private val channel: UpdateChannel) {
         UpdateResource.Manifest -> channel.manifestUrl
         is UpdateResource.Apk -> resource.url.also { url ->
             require(isUpdateAssetPath(resource.assetPath))
-            val tag = url.removePrefix(channel.assetPrefix).substringBefore('/')
+            val tag = channel.assetTag(url)
             require(Regex("v[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?").matches(tag))
             channel.assetFilename(url, tag)
         }
@@ -47,12 +47,22 @@ internal class UpdateRoutePolicy(private val channel: UpdateChannel) {
             val to = from.resolve(URI(location))
             require(to.scheme == "https" && to.userInfo == null && to.fragment == null && to.port == -1)
             require(to.rawAuthority == to.host && to.host != null)
-            require(from == start(source, resource))
             require(source == UpdateSource.GITHUB)
+            val initial = start(source, resource)
             when (resource) {
-                UpdateResource.Manifest -> require(to.host == "raw.githubusercontent.com" && to.rawQuery == null &&
-                    to.rawPath in setOf(channel.rawManifestPath, channel.rawManifestRefPath))
-                is UpdateResource.Apk -> require(to.host in APK_HOSTS && to.rawPath == resource.assetPath)
+                UpdateResource.Manifest -> {
+                    val refUri = URI(channel.manifestRefUrl)
+                    if (from == initial && to == refUri) return to
+                    require(from == initial || from == refUri)
+                    require(to.host == "raw.githubusercontent.com" && to.rawQuery == null &&
+                        to.rawPath in setOf(channel.rawManifestPath, channel.rawManifestRefPath))
+                }
+                is UpdateResource.Apk -> {
+                    val canonical = URI(channel.canonicalAssetUrl(resource.url))
+                    if (from == initial && canonical != initial && to == canonical) return to
+                    require(from == initial || from == canonical)
+                    require(to.host in APK_HOSTS && to.rawPath == resource.assetPath)
+                }
             }
             return to
         } catch (failure: Exception) {

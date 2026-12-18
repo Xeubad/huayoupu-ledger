@@ -8,6 +8,8 @@
     <!-- 识别启用期间用特殊用途前台服务抬高进程优先级，降低无障碍被系统回收后解绑的概率。 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- 可选的应用隐私锁使用系统生物识别 / 锁屏凭据。 -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <queries>
         <package android:name="com.tencent.mm" />
         <package android:name="com.eg.android.AlipayGphone" />
@@ -48,6 +50,15 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="page recognition keep-alive" />
         </service>
+        <service android:name=".backup.AutoBackupJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <receiver android:name=".ui.ShizhangWidgetProvider" android:exported="true" android:label="拾账 · 收支概览">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/shizhang_widget_info" />
+        </receiver>
         <!-- 更新包交给系统安装器前：把 cache/updates 下的 APK 临时授权出去。
              缺这个声明时 FileProvider.getUriForFile 会直接抛异常，界面只看到「无法打开系统安装器」。 -->
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.updates"

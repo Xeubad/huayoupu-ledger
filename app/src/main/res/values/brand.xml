@@ -11,4 +11,5 @@
     <color name="shizhang_selection">#F6E0CC</color>
     <color name="shizhang_line">#DCCABD</color>
     <bool name="shizhang_light_bars">true</bool>
+    <string name="widget_shizhang_description">展示本月支出、今日支出与月预算余额，并支持一键记账</string>
 </resources>

@@ -763,13 +763,35 @@ function renderStatisticsDimension(summary,key,direction,scope){
  const available=Array.isArray(summary[key])&&(!native||typeof native.statisticsDimensionRecords==='function');
  // 同组按净额绝对值比较，符号仍由金额文字和条形样式共同表达。
  const compareAmounts=['hours','weekdays','amountBands'].includes(key);
- const peak=compareAmounts?rows.reduce((max,row)=>Math.max(max,Math.abs(row.amount)),0):0;
- const bar=row=>`<span class="stats-dimension-bar" aria-hidden="true" data-sign="${row.amount<0?'negative':row.amount>0?'positive':'zero'}" style="--bar-width:${peak?Math.abs(row.amount)/peak*100:0}%"></span>`;
+ const peak=rows.reduce((max,row)=>Math.max(max,Math.abs(row.amount)),0);
+ const totalPositive=rows.every(row=>row.amount>=0)?rows.reduce((sum,row)=>sum+row.amount,0):0;
+ const totalCount=rows.reduce((sum,row)=>sum+row.count,0);
  const label=row=>key==='accounts'&&(row.drill?.key??row.key)==='unknown'?statisticsUnlinkedAccount:row.label;
- const rowText=row=>`<span>${escapeText(label(row))}<small>${row.count} 笔</small>${compareAmounts?bar(row):''}</span><strong>${statisticsMoney(row.amount)}</strong>`;
- root.innerHTML=`<h2>${title}</h2>`+(rows.length?`<div class="stats-dimension-list">${rows.map(row=>available&&row.drill?
-  `<button type="button" class="stats-dimension-row" data-stats-drill="${escapeText(JSON.stringify([key,row.drill.type,row.drill.key]))}">${rowText(row)}<i aria-hidden="true">›</i></button>`:
-  `<div class="stats-dimension-row">${rowText(row)}</div>`).join('')}</div>`:
+ const topRow=rows[0];
+ const headerBadge=rows.length?`<span class="stats-dim-badge">${totalCount} 笔 · 最高 ${escapeText(label(topRow))}</span>`:'';
+ let weekVisual='';
+ if(key==='weekdays'&&rows.length){
+  const weekOrder=['周一','周二','周三','周四','周五','周六','周日'];
+  const byLabel=new Map(rows.map(row=>[label(row),row]));
+  const ordered=weekOrder.map(name=>({name,row:byLabel.get(name)||null}));
+  if(ordered.some(item=>item.row)){
+   weekVisual=`<div class="stats-week-bars" aria-hidden="true">${ordered.map(({name,row})=>{
+    const amount=row?row.amount:0;
+    const height=peak?Math.max(row?10:0,Math.round(Math.abs(amount)/peak*100)):0;
+    const isPeak=row&&Math.abs(amount)===peak&&peak>0;
+    return `<div class="stats-week-col${isPeak?' is-peak':''}${row?'':' is-empty'}">
+      <div class="stats-week-track"><i style="--col-h:${height}%" class="${amount<0?'is-negative':''}"></i></div>
+      <span>${name.replace('周','')}</span>
+    </div>`;
+   }).join('')}</div>`;
+  }
+ }
+ const bar=(row,isPeak)=>`<span class="stats-dimension-bar${isPeak?' is-peak':''}" aria-hidden="true" data-sign="${row.amount<0?'negative':row.amount>0?'positive':'zero'}" style="--bar-width:${peak?Math.max(row.amount?4:0,Math.abs(row.amount)/peak*100):0}%"></span>`;
+ const share=row=>totalPositive>0&&row.amount>0?`<em class="stats-dim-share">${Math.max(1,Math.round(row.amount/totalPositive*100))}%</em>`:'';
+ const rowText=(row,index)=>`<span class="stats-dim-main"><span class="stats-dim-title-line"><b class="stats-dim-name">${escapeText(label(row))}</b>${share(row)}<small>${row.count} 笔</small></span>${compareAmounts||rows.length>1?bar(row,index===0):''}</span><strong>${statisticsMoney(row.amount)}</strong>`;
+ root.innerHTML=`<div class="stats-dim-head"><h2>${title}</h2>${headerBadge}</div>`+weekVisual+(rows.length?`<div class="stats-dimension-list">${rows.map((row,index)=>available&&row.drill?
+  `<button type="button" class="stats-dimension-row${index===0?' is-peak':''}" data-stats-drill="${escapeText(JSON.stringify([key,row.drill.type,row.drill.key]))}">${rowText(row,index)}<i class="stats-dim-chevron" aria-hidden="true">›</i></button>`:
+  `<div class="stats-dimension-row${index===0?' is-peak':''}">${rowText(row,index)}</div>`).join('')}</div>`:
   `<p class="empty-state">${Array.isArray(summary[key])?'本期暂无这类账单':'当前版本暂无此维度数据'}</p>`);
  root.querySelectorAll('.stats-dimension-row').forEach((button,index)=>{
   if(button.tagName!=='BUTTON')return;
@@ -784,7 +806,7 @@ function renderStatisticsInsights(summary,scope,comparison){
  const basis=`${StatisticsPeriod.label(range)} · ${statisticsReimbursements[scope.reimbursement]} · ${totals.expenseCount} 笔支出`;
  const weekday={days:0,count:0,amount:0,active:0}, weekends={days:0,count:0,amount:0,active:0};
  const daily=summary.dailyBuckets||(range.monthly?null:summary.buckets);
- let contrast='当前版本暂无按日数据';
+ let compareHtml=`<p class="si-empty-note">当前版本暂无按日数据</p>`;
  if(daily){
   for(const day of statisticsBuckets(daily,{...range,monthly:false})){
    const index=new Date(`${day.key}T00:00:00Z`).getUTCDay();
@@ -793,18 +815,33 @@ function renderStatisticsInsights(summary,scope,comparison){
    if(day.expenseCount)group.active++;
   }
   const mean=group=>group.days?Math.round(group.amount/group.days):null;
-  const describe=(name,group)=>`${name} ${group.days} 天、${group.count} 笔、${group.active} 个有效日${group.days?`，日均 ${statisticsMoney(mean(group))}`:''}`;
-  contrast=`${describe('周一至周五',weekday)}。${describe('周末',weekends)}。`;
+  let winner='none', verdict='样本不足，暂不判断哪组日均较高。';
   if([weekday,weekends].every(statisticsSufficientSample)){
    const left=weekday.amount*weekends.days,right=weekends.amount*weekday.days;
    const percent=statisticsChangePercent(Math.abs(left-right),Math.min(left,right));
-   contrast+=left===right?'两侧日均持平。':`${left>right?'周一至周五':'周末'}日均较高${Number.isSafeInteger(percent)?`，高 ${percent}%`:''}。`;
-  }else contrast+='样本不足，暂不判断哪组日均较高。';
+   if(left===right){verdict='工作日与周末日均持平。'}
+   else{
+    winner=left>right?'weekday':'weekends';
+    verdict=`${winner==='weekday'?'周一至周五':'周末'}日均较高${Number.isSafeInteger(percent)?`，高出 ${percent}%`:''}`;
+   }
+  }
+  const tile=(name,group,isHigher)=>`<div class="si-compare-tile${isHigher?' is-higher':''}">
+    <div class="si-tile-top"><span>${name}</span>${isHigher?'<em class="si-tile-tag">较高</em>':''}</div>
+    <b>${group.days?statisticsMoney(mean(group)):'—'}</b>
+    <small>日均 · ${group.count} 笔 · ${group.active}/${group.days} 有效日</small>
+  </div>`;
+  compareHtml=`<div class="si-compare-grid">${tile('周一至周五',weekday,winner==='weekday')}${tile('周末',weekends,winner==='weekends')}</div>
+   <div class="si-verdict"><i class="fa-solid fa-chart-pie" aria-hidden="true"></i><span>${verdict}</span></div>`;
  }
  const hours=(summary.hours||[]).filter(row=>row.direction==='EXPENSE'&&row.count>0).slice().sort((a,b)=>b.count-a.count);
  const busiest=hours.filter(row=>row.count===hours[0]?.count);
- const time=busiest.length?`笔数最多的时段为 ${busiest.map(row=>escapeText(row.label)).join('、')}，各 ${busiest[0].count} 笔。`:'';
- let change='';
+ const highlights=[];
+ if(busiest.length){
+  highlights.push(`<div class="si-highlight-row">
+   <span class="si-highlight-icon" aria-hidden="true"><i class="fa-regular fa-clock"></i></span>
+   <div class="si-highlight-copy"><b>高频消费时段</b><p>笔数最多为 ${busiest.map(row=>escapeText(row.label)).join('、')}，共 ${busiest[0].count} 笔</p></div>
+  </div>`);
+ }
  if(comparison){
   const {current,currentSummary,previous,priorSummary}=comparison;
   const sample=(result,range,allowDailyFallback)=>{
@@ -821,10 +858,15 @@ function renderStatisticsInsights(summary,scope,comparison){
    const changeText=`${delta>0?'增加':'减少'} ${statisticsMoney(Math.abs(delta))}${Number.isSafeInteger(percent)?`（${Math.abs(percent)}%）`:''}`;
    statement=`支出较上一比较期${delta===0?'持平':changeText}。`;
   }
-  change=`<p>${statement}<small>${describe(current,now)} 对比 ${describe(previous,prior)}</small></p>`;
+  highlights.push(`<div class="si-highlight-row">
+   <span class="si-highlight-icon" aria-hidden="true"><i class="fa-solid fa-arrows-left-right"></i></span>
+   <div class="si-highlight-copy"><b>期际变化</b><p>${statement}</p><small>${describe(current,now)} 对比 ${describe(previous,prior)}</small></div>
+  </div>`);
  }
- root.innerHTML=`<h2>消费洞察</h2><p class="muted">${basis}</p><p>${contrast}</p>${time?`<p>${time}</p>`:''}${change}
-  <p class="muted">按本地日期统计。周末仅含周六和周日，日均按区间内实际天数计算。每侧至少 5 笔及 3 个有账单的有效日才判断差异。</p>`;
+ root.innerHTML=`<div class="si-head"><h2>消费洞察</h2><span class="si-scope">${basis}</span></div>
+  ${compareHtml}
+  ${highlights.length?`<div class="si-highlights">${highlights.join('')}</div>`:''}
+  <p class="si-footnote">按本地日期统计；周末含周六和周日，日均按区间实际天数计算；每侧至少 5 笔且 3 个有效日才判断差异。</p>`;
 }
 function statisticsSufficientSample(group){return group.count>=5&&group.active>=3}
 function openStatisticsBucket(scope,bucket,metric){

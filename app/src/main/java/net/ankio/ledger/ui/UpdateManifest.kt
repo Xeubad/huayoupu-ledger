@@ -28,16 +28,33 @@ private val UPDATE_ASSET_PATH = Regex("/github-production-release-asset(?:-[0-9a
 internal fun isUpdateAssetPath(path: String): Boolean =
     UPDATE_ASSET_PATH.matches(path) && path.substringAfterLast('/') !in setOf(".", "..")
 
-internal class UpdateChannel(val repository: String) {
-    init { require(Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+").matches(repository)) }
+internal class UpdateChannel(val repository: String, val aliases: Set<String> = emptySet()) {
+    init {
+        val slug = Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+        require(slug.matches(repository))
+        require(aliases.all(slug::matches))
+    }
     val manifestUrl = "https://github.com/$repository/raw/$UPDATE_CHANNEL/update.json"
+    val manifestRefUrl = "https://github.com/$repository/raw/refs/heads/$UPDATE_CHANNEL/update.json"
     val rawManifestPath = "/$repository/$UPDATE_CHANNEL/update.json"
     val rawManifestRefPath = "/$repository/refs/heads/$UPDATE_CHANNEL/update.json"
     val assetPrefix = "https://github.com/$repository/releases/download/"
+    private val assetPrefixes = (listOf(repository) + aliases).distinct().map { "https://github.com/$it/releases/download/" }
+
+    fun assetTag(url: String): String {
+        val prefix = assetPrefixes.firstOrNull(url::startsWith)
+            ?: throw IllegalArgumentException("asset url outside trusted repository")
+        return url.removePrefix(prefix).substringBefore('/')
+    }
+
+    fun canonicalAssetUrl(url: String): String {
+        val prefix = assetPrefixes.firstOrNull(url::startsWith) ?: return url
+        return if (prefix == assetPrefix) url else assetPrefix + url.removePrefix(prefix)
+    }
 
     fun assetFilename(url: String, tag: String): String {
-        val prefix = "$assetPrefix$tag/"
-        require(url.startsWith(prefix))
+        val prefix = assetPrefixes.map { "$it$tag/" }.firstOrNull(url::startsWith)
+            ?: throw IllegalArgumentException("asset url outside trusted tag")
         val name = url.removePrefix(prefix)
         require(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.apk").matches(name))
         require(URI(url).toASCIIString() == url)

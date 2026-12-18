@@ -1,0 +1,676 @@
+/* 拾账 · 进阶功能模块样式（全语义令牌驱动，自动适配面板库 5 套主题与深浅模式） */
+
+/* 首页快捷功能条与智能提醒条 */
+.lf-quick-tools {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0 4px;
+}
+.lf-tool-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 6px 6px;
+  border-radius: 13px;
+  border: 1px solid var(--line, #e2e8f0);
+  background: var(--surface, #fff);
+  color: var(--ink, #101421);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  overflow-wrap: anywhere;
+  position: relative;
+}
+.large-text .lf-quick-tools {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.lf-tool-btn i {
+  color: var(--accent, #16866c);
+  font-size: 13px;
+  flex: none;
+}
+.lf-tool-btn:active {
+  background: var(--soft, #f1f5f9);
+}
+.lf-tool-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--action, #21a38a);
+  color: var(--on-action, #fff);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.lf-alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0 2px;
+}
+.lf-alerts:empty {
+  display: none;
+}
+.lf-alert-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line, #e2e8f0);
+  background: var(--soft, #f4f7f9);
+  color: var(--ink, #101421);
+  font-size: 12.5px;
+  text-align: left;
+}
+.lf-alert-pill.is-warn {
+  border-color: var(--accent, #c87842);
+  background: var(--selected, #ffe9cf);
+  color: var(--accent, #853f18);
+  font-weight: 600;
+}
+.lf-alert-pill.is-danger {
+  border-color: var(--danger, #c6433a);
+  color: var(--danger, #c6433a);
+  font-weight: 600;
+}
+.lf-alert-pill span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+/* 首页批量多选模式 */
+.lf-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 9px 12px;
+  border-radius: 14px;
+  background: var(--selected, #ddf3ec);
+  border: 1px solid var(--accent, #16866c);
+  color: var(--accent, #16866c);
+  font-size: 13px;
+  font-weight: 600;
+}
+.lf-batch-bar[hidden],
+.lf-batch-dock[hidden] {
+  display: none;
+}
+.lf-batch-bar-actions {
+  display: flex;
+  gap: 6px;
+}
+.lf-batch-bar-actions button {
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--surface, #fff);
+  color: var(--ink, #101421);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+#ledger.is-batch-mode #entries [data-record] {
+  position: relative;
+  padding-left: 34px !important;
+}
+#ledger.is-batch-mode #entries [data-record]::before {
+  content: '';
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid var(--muted, #94a3b8);
+  background: var(--surface, #fff);
+  box-sizing: border-box;
+}
+#ledger.is-batch-mode #entries [data-record].is-batch-selected {
+  background: var(--selected, #ddf3ec) !important;
+  border-radius: 12px;
+}
+#ledger.is-batch-mode #entries [data-record].is-batch-selected::before {
+  border-color: var(--action, #16866c);
+  background: var(--action, #16866c);
+  box-shadow: inset 0 0 0 4px var(--surface, #fff);
+}
+
+.lf-batch-dock {
+  position: fixed;
+  left: 50%;
+  bottom: 88px;
+  transform: translateX(-50%);
+  width: min(calc(100% - 24px), 530px);
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  padding: 8px;
+  border-radius: 18px;
+  background: var(--surface, #fff);
+  border: 1.5px solid var(--accent, #16866c);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+  z-index: 25;
+}
+.lf-batch-dock button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 46px;
+  padding: 6px 4px;
+  border-radius: 12px;
+  background: var(--soft, #f4f7f9);
+  color: var(--ink, #101421);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.lf-batch-dock button i {
+  font-size: 14px;
+  color: var(--accent, #16866c);
+}
+.lf-batch-dock button.is-danger,
+.lf-batch-dock button.is-danger i {
+  color: var(--danger, #c6433a);
+}
+
+/* 分类预算区块（嵌在月预算弹窗内） */
+.lf-cat-budgets {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line, #e2e8f0);
+}
+.lf-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.lf-subhead h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--ink, #101421);
+}
+.lf-threshold-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--soft, #f4f7f9);
+  font-size: 12.5px;
+  color: var(--muted, #64748b);
+}
+.lf-threshold-pills {
+  display: flex;
+  gap: 5px;
+}
+.lf-threshold-pills button {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line, #dbe5eb);
+  background: var(--surface, #fff);
+  color: var(--ink, #101421);
+  font-size: 12px;
+  font-weight: 600;
+}
+.lf-threshold-pills button.is-active {
+  background: var(--action, #16866c);
+  border-color: var(--action, #16866c);
+  color: var(--on-action, #fff);
+}
+.lf-cb-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line, #e2e8f0);
+  background: var(--surface, #fff);
+}
+.lf-cb-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.lf-cb-top b {
+  color: var(--ink, #101421);
+}
+.lf-cb-top span {
+  font-size: 12px;
+  color: var(--muted, #64748b);
+  font-variant-numeric: tabular-nums;
+}
+.lf-cb-top span.is-warn {
+  color: var(--accent, #853f18);
+  font-weight: 700;
+}
+.lf-cb-top span.is-over {
+  color: var(--danger, #c6433a);
+  font-weight: 700;
+}
+.lf-cb-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--soft, #edf2f7);
+  overflow: hidden;
+}
+.lf-cb-track i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--action, #21a38a);
+}
+.lf-cb-track i.is-over {
+  background: var(--danger, #c6433a);
+}
+.lf-cb-del {
+  align-self: flex-end;
+  font-size: 11.5px;
+  color: var(--danger, #c6433a);
+  padding: 2px 6px;
+}
+.lf-inline-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: stretch;
+}
+.lf-inline-form select,
+.lf-inline-form input {
+  min-height: 40px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--line, #dbe5eb);
+  background: var(--soft, #f7fafc);
+  color: var(--ink, #101421);
+  font-size: 13px;
+  margin: 0 !important;
+}
+.lf-inline-form button {
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: var(--action, #21a38a);
+  color: var(--on-action, #fff);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* 通用面板卡片（报销台账、周期账单、隐私锁、一句话快记、模板管理） */
+.lf-sheet-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.lf-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.lf-kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--soft, #f4f7f9);
+  border: 1px solid var(--line, #e2e8f0);
+  font-variant-numeric: tabular-nums;
+}
+.lf-kpi-card.is-highlight {
+  background: var(--selected, #ddf3ec);
+  border-color: var(--accent, #16866c);
+}
+.lf-kpi-card span {
+  font-size: 11.5px;
+  color: var(--muted, #64748b);
+}
+.lf-kpi-card b {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink, #101421);
+}
+.lf-kpi-card small {
+  font-size: 11px;
+  color: var(--muted, #718096);
+}
+
+.lf-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--soft, #edf2f7);
+}
+.lf-tabs button {
+  min-height: 38px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted, #64748b);
+}
+.lf-tabs button.is-active {
+  background: var(--surface, #fff);
+  color: var(--accent, #16866c);
+}
+
+.lf-row-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line, #e2e8f0);
+  background: var(--surface, #fff);
+}
+.lf-row-card.is-due {
+  border-color: var(--accent, #16866c);
+  background: var(--soft, #f0f9f6);
+}
+.lf-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.lf-row-main {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+.lf-row-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.lf-row-copy b {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink, #101421);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lf-row-copy small {
+  font-size: 11.5px;
+  color: var(--muted, #64748b);
+}
+.lf-row-amt {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink, #101421);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.lf-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.lf-row-actions button {
+  min-height: 34px;
+  padding: 4px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line, #dbe5eb);
+  background: var(--soft, #f4f7f9);
+  color: var(--ink, #101421);
+  font-size: 12px;
+  font-weight: 600;
+}
+.lf-row-actions button.is-primary {
+  background: var(--action, #21a38a);
+  border-color: var(--action, #21a38a);
+  color: var(--on-action, #fff);
+}
+.lf-row-actions button.is-danger {
+  color: var(--danger, #c6433a);
+}
+
+.lf-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.lf-form-grid .is-full {
+  grid-column: 1 / -1;
+}
+.lf-form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted, #64748b);
+  margin: 0 !important;
+}
+.lf-form-grid input,
+.lf-form-grid select {
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line, #dbe5eb);
+  background: var(--soft, #f7fafc);
+  color: var(--ink, #101421);
+  font-size: 13px;
+  margin: 0 !important;
+}
+
+/* 手记页常用模板与一句话快记栏 */
+.lf-manual-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  margin: 0 0 10px;
+  padding-bottom: 2px;
+}
+.lf-manual-bar::-webkit-scrollbar {
+  display: none;
+}
+.lf-tpl-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line, #dbe5eb);
+  background: var(--surface, #fff);
+  color: var(--ink, #101421);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.lf-tpl-chip.is-ai {
+  background: var(--selected, #ddf3ec);
+  border-color: var(--accent, #16866c);
+  color: var(--accent, #16866c);
+  font-weight: 700;
+}
+.lf-tpl-chip.is-manage {
+  background: var(--soft, #f4f7f9);
+  color: var(--muted, #64748b);
+}
+.lf-tpl-chip small {
+  color: var(--accent, #16866c);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 定时自动云备份卡片 */
+.lf-cloud-schedule {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line, #e2e8f0);
+  background: var(--soft, #f5f8fa);
+}
+.lf-cloud-schedule h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink, #101421);
+}
+.lf-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink, #101421);
+  margin: 0 !important;
+}
+.lf-check-row input {
+  width: 18px !important;
+  height: 18px !important;
+  margin: 0 !important;
+  accent-color: var(--action, #21a38a);
+}
+
+/* Token 费用估算与软上限提醒 */
+.ai-cap-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: var(--soft, #f4f7f9);
+  border: 1px solid var(--line, #e2e8f0);
+  font-size: 12px;
+}
+.ai-cap-banner.is-warn {
+  background: var(--selected, #ffe9cf);
+  border-color: var(--accent, #c87842);
+  color: var(--accent, #853f18);
+}
+.ai-cap-banner.is-exceeded {
+  border-color: var(--danger, #c6433a);
+  color: var(--danger, #c6433a);
+}
+.ai-cap-banner[hidden] {
+  display: none;
+}
+.ai-cap-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.ai-pricing-details {
+  border-top: 1px dashed var(--line, #e2e8f0);
+  padding-top: 8px;
+}
+.ai-pricing-details summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent, #16866c);
+  min-height: 28px;
+}
+.ai-pricing-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.ai-pricing-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--muted, #64748b);
+}
+.ai-pricing-form input {
+  min-height: 38px;
+  padding: 5px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--line, #dbe5eb);
+  background: var(--soft, #f7fafc);
+  color: var(--ink, #101421);
+  font-size: 13px;
+}
+.ai-pricing-form .is-full {
+  grid-column: 1 / -1;
+}
+.ai-pricing-save {
+  grid-column: 1 / -1;
+  min-height: 38px;
+  border-radius: 10px;
+  background: var(--action, #21a38a);
+  color: var(--on-action, #fff);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* 一句话快记输入框与示例芯片 */
+.lf-ai-input {
+  width: 100%;
+  min-height: 82px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1.5px solid var(--line, #dbe5eb);
+  background: var(--soft, #f7fafc);
+  color: var(--ink, #101421);
+  font: inherit;
+  font-size: 14.5px;
+  line-height: 1.55;
+  resize: vertical;
+}
+.lf-ai-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.lf-ai-examples button {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line, #dbe5eb);
+  background: var(--surface, #fff);
+  color: var(--muted, #64748b);
+  font-size: 12px;
+}
+.lf-settled-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--selected, #ddf3ec);
+  color: var(--accent, #16866c);
+  font-size: 10.5px;
+  font-weight: 600;
+  margin-left: 5px;
+}

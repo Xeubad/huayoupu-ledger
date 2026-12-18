@@ -41,7 +41,10 @@ fun interface VisionAiTransport {
  * OpenAI 兼容的多模态识别。提示词要求模型只返回一个 JSON 对象；
  * 解析做容错（Markdown 代码块、前后说明），但字段本身仍走严格校验。
  */
-class VisionAiClient(private val transport: VisionAiTransport = HttpVisionAiTransport()) {
+class VisionAiClient(
+    private val transport: VisionAiTransport = HttpVisionAiTransport(),
+    private val onUsage: ((model: String, usage: AiTokenSample) -> Unit)? = null,
+) {
     /** 返回 null 表示模型明确判定不是账单；网络或格式错误抛异常，由调用方回退本地识别。 */
     suspend fun recognize(
         image: ByteArray,
@@ -60,6 +63,7 @@ class VisionAiClient(private val transport: VisionAiTransport = HttpVisionAiTran
             try {
                 val response = transport.post(endpoint(config.baseUrl), apiKey, body)
                 if (!stillAllowed()) return null
+                recordUsage(config.model, response, prompt(categories, profiles).length, imageCount = 1)
                 return parse(response, receivedAt)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -76,7 +80,16 @@ class VisionAiClient(private val transport: VisionAiTransport = HttpVisionAiTran
         val body = JSONObject().put("model", config.model)
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "ping")))
             .toString()
-        transport.post(endpoint(config.baseUrl), apiKey, body)
+        val response = transport.post(endpoint(config.baseUrl), apiKey, body)
+        recordUsage(config.model, response, fallbackPromptChars = 4, imageCount = 0)
+    }
+
+    private fun recordUsage(model: String, rawResponse: String, fallbackPromptChars: Int, imageCount: Int) {
+        val callback = onUsage ?: return
+        val json = runCatching { JSONObject(rawResponse) }.getOrNull()
+        val contentLen = json?.optJSONArray("choices")?.optJSONObject(0)
+            ?.optJSONObject("message")?.optString("content")?.length ?: rawResponse.length
+        extractAiTokenUsage(json, fallbackPromptChars, contentLen, imageCount)?.let { callback(model, it) }
     }
 
     private fun endpoint(baseUrl: String) = baseUrl.trimEnd('/') + "/chat/completions"

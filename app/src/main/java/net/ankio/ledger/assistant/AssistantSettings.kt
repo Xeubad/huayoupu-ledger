@@ -30,8 +30,28 @@ class AssistantSettings(context: Context) {
         )
     }
 
+    fun hasExplicitSetting(): Boolean = preferences.contains("enabled")
+
+    /** 助手优先直接复用「我的 → AI」已配置的模型，不再要求用户重复填写模型名。 */
+    fun resolvedConfig(shared: net.ankio.ledger.ocr.VisionAiConfig): AssistantConfig {
+        val raw = config()
+        val effectiveModel = shared.model.trim().ifBlank { raw.model.trim() }
+        val baseUrl = shared.baseUrl.trim()
+        if (!hasExplicitSetting() && shared.enabled && shared.consent && baseUrl.isNotBlank() && effectiveModel.isNotBlank()) {
+            return AssistantConfig(
+                enabled = true,
+                chatConsent = true,
+                model = effectiveModel,
+                consentBaseUrl = baseUrl,
+                summaryConsent = true,
+            )
+        }
+        return raw.copy(model = effectiveModel)
+    }
+
     fun allows(shared: VisionAiSettings): Boolean = synchronized(shared) {
-        allows(config(), shared.config().baseUrl, shared.apiKey())
+        val service = shared.config()
+        allows(resolvedConfig(service), service.baseUrl, shared.apiKey())
     }
 
     /** 用实际要发送的配置快照验权，检查后不要重读目标地址或授权。 */
