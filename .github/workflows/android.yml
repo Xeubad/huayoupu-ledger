@@ -2,9 +2,33 @@ name: Android
 
 on:
   push:
-    branches: ['**']
+    branches: ['master']
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/screenshots/**'
+      - '.github/branding/**'
+      - '.github/PULL_REQUEST_TEMPLATE.md'
+      - '.github/FORK_RELEASE_NOTES.md'
+      - '.github/RELEASE_NOTES.md'
+      - '.github/REFERENCE.md'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/screenshots/**'
+      - '.github/branding/**'
+      - '.github/PULL_REQUEST_TEMPLATE.md'
+      - '.github/FORK_RELEASE_NOTES.md'
+      - '.github/RELEASE_NOTES.md'
+      - '.github/REFERENCE.md'
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
