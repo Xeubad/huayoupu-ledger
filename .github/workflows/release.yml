@@ -322,7 +322,11 @@ jobs:
           crypto = m.OpenSSL.from_path('/usr/bin/openssl')
           public = Path(m.PUBLIC_KEY).read_bytes()
           prev_path = Path(os.environ['RUNNER_TEMP']) / 'previous-update.json'
-          previous = m.verify(prev_path.read_bytes(), public, crypto, m.REPOSITORY, None)
+          prev_bytes = prev_path.read_bytes()
+          try:
+              previous = m.verify(prev_bytes, public, crypto, m.REPOSITORY, None)
+          except m.ManifestError:
+              previous = m.verify(prev_bytes, public, crypto, 'Xeubad/huayoupu-ledger', None)
           next_seq = previous.sequence + 1
 
           meta = json.loads(Path('release/build-info.json').read_text(encoding='utf-8'))
