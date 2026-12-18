@@ -233,7 +233,7 @@ jobs:
             alias_name=$(keytool -list -keystore "$keystore" -storepass "$ANDROID_KEYSTORE_PASSWORD" | awk -F',' '/PrivateKeyEntry/{print $1; exit}')
           fi
           test -n "$alias_name" || { echo '::warning::Could not detect keystore alias; keeping unsigned APK.'; exit 0; }
-          key_pass="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+          export key_pass="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
           unsigned=(ci-artifacts/*-unsigned.apk)
           version=$(python -c "import json; print(json.load(open('ci-artifacts/build-info.json'))['version'])")
           signed="ci-artifacts/Shizhang-v${version}-arm64-v8a.apk"

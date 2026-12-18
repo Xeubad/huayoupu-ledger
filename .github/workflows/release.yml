@@ -168,7 +168,7 @@ jobs:
             alias_name=$(keytool -list -keystore "$keystore" -storepass "$ANDROID_KEYSTORE_PASSWORD" | awk -F',' '/PrivateKeyEntry/{print $1; exit}')
           fi
           test -n "$alias_name" || { echo '::error::Could not detect keystore alias; set ANDROID_KEYSTORE_ALIAS secret.'; exit 1; }
-          key_pass="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+          export key_pass="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
           version="${RELEASE_TAG#v}"
           unsigned=(release/*-unsigned.apk)
           signed="release/Shizhang-v${version}-arm64-v8a.apk"
