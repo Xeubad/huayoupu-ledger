@@ -57,14 +57,17 @@ class AssistantController(private val app: LedgerApp) {
         if (isRunning || input.opt("consent") != true || input.opt("revision") != revision.toString()) return null
         val shared = app.visionSettings
         val (config, service, apiKey) = synchronized(shared) {
-            Triple(settings.config(), shared.config(), shared.apiKey())
+            val svc = shared.config()
+            Triple(settings.resolvedConfig(svc), svc, shared.apiKey())
         }
         if (apiKey == null || !settings.allows(config, service.baseUrl, apiKey)) return null
         if (input.opt("baseUrl") != service.baseUrl || input.opt("model") != config.model) return null
         val number = ++requestNumber
         analysisRevision = revision
         analysisAnswer = null
-        val runtime = AssistantRuntime(query, transport)
+        val runtime = AssistantRuntime(query, transport) { model, usage ->
+            app.tokenUsage.record(net.ankio.ledger.ocr.AiTokenUsageStore.FEATURE_ASSISTANT, model, usage)
+        }
         job = app.scope.launch(start = CoroutineStart.LAZY) {
             val answer = try {
                 if (app.revision.value == revision) runtime.analyze(service.baseUrl, apiKey, config.model, input) else null
@@ -107,7 +110,8 @@ class AssistantController(private val app: LedgerApp) {
         val shared = app.visionSettings
         // 校验和发送使用同一份目的地快照，设置页并发变更时不会把旧授权用于新地址。
         val (config, service, apiKey) = synchronized(shared) {
-            Triple(settings.config(), shared.config(), shared.apiKey())
+            val svc = shared.config()
+            Triple(settings.resolvedConfig(svc), svc, shared.apiKey())
         }
         if (!settings.allows(config, service.baseUrl, apiKey)) return "请先在设置中开启账本助手并同意发送对话与统计汇总"
         if (apiKey == null) return "API Key 无法读取，请重新填写"
@@ -156,7 +160,9 @@ class AssistantController(private val app: LedgerApp) {
         runningSession = sessionId
         job = app.scope.launch(start = CoroutineStart.LAZY) {
             val result = try {
-                AssistantRuntime(query, transport).run(
+                AssistantRuntime(query, transport) { model, usage ->
+                    app.tokenUsage.record(net.ankio.ledger.ocr.AiTokenUsageStore.FEATURE_ASSISTANT, model, usage)
+                }.run(
                     baseUrl = service.baseUrl,
                     apiKey = apiKey,
                     model = config.model,

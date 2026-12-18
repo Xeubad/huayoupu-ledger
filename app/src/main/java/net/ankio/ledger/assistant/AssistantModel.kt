@@ -12,6 +12,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import net.ankio.ledger.ocr.AiTokenSample
+import net.ankio.ledger.ocr.extractAiTokenUsage
 import org.json.JSONObject
 
 /**
@@ -24,6 +26,7 @@ class AssistantModel(
     private val apiKey: String,
     private val model: String,
     private val declarations: List<FunctionDeclaration>,
+    private val onUsage: ((model: String, usage: AiTokenSample) -> Unit)? = null,
 ) : Model {
     override val name: String get() = model
 
@@ -31,15 +34,20 @@ class AssistantModel(
         val url = baseUrl.trimEnd('/') + "/chat/completions"
         val body = AssistantOutbound.request(model, request, declarations, stream)
         AssistantOutbound.validate(body)
+        val promptChars = body.toString().length
         if (!stream) {
-            emit(AssistantOutbound.response(transport.complete(url, apiKey, body)))
+            val raw = transport.complete(url, apiKey, body)
+            reportUsage(raw, promptChars, raw.toString().length)
+            emit(AssistantOutbound.response(raw))
             return@flow
         }
         val text = StringBuilder()
         val calls = mutableMapOf<Int, AssistantOutbound.FunctionCallDraft>()
         var chunks = 0
+        var streamUsageChunk: JSONObject? = null
         transport.stream(url, apiKey, body).collect { chunk ->
             chunks++
+            if (chunk.optJSONObject("usage") != null) streamUsageChunk = chunk
             // 部分中转站在流里直接返回业务错误，不能当成空回答吞掉。
             chunk.optJSONObject("error")?.let {
                 throw AssistantServiceException(it.optString("message").ifBlank { "模型服务返回错误" })
@@ -53,10 +61,19 @@ class AssistantModel(
         if (chunks == 0 || (text.isBlank() && finalCalls.isEmpty())) {
             // 上游要么把流式请求当普通请求整段返回，要么流里没有可用内容；退回一次性读取兜底。
             currentCoroutineContext().ensureActive()
-            emit(AssistantOutbound.response(transport.complete(url, apiKey, body.put("stream", false))))
+            val raw = transport.complete(url, apiKey, body.put("stream", false))
+            reportUsage(raw, promptChars, raw.toString().length)
+            emit(AssistantOutbound.response(raw))
             return@flow
         }
+        val completionChars = text.length + finalCalls.sumOf { it.name.length + it.args.toString().length }
+        reportUsage(streamUsageChunk, promptChars, completionChars)
         emit(AssistantOutbound.response(text.toString(), finalCalls))
+    }
+
+    private fun reportUsage(raw: JSONObject?, promptChars: Int, completionChars: Int) {
+        val callback = onUsage ?: return
+        extractAiTokenUsage(raw, promptChars, completionChars)?.let { callback(model, it) }
     }
 }
 
@@ -186,7 +203,7 @@ object AssistantTools {
 /** 模型只解析查账意图，结论和明细由本机生成。 */
 object AssistantPrompt {
     const val INSTRUCTION = """
-        你是花有谱记账应用的查账助手，只能调用只读工具，不能新增、修改或删除账单。
+        你是拾账记账应用的查账助手，只能调用只读工具，不能新增、修改或删除账单。
         金额、笔数、结余用 ledger_summary，分类或商户排行用 ledger_breakdown，时期对比用 ledger_compare，走势用 ledger_trend。
         「这个月花多了吗」「本月支出分析」使用 ledger_compare，period=this_month、baseline=recent_three_months；明确要求和上月或指定日期比较时不要传 baseline。
         吃了什么、买了什么、最近几笔或逐笔明细用 ledger_list，明细由手机作答。问某个二级分类的金额时保留该分类（如「咖啡」传 餐饮/咖啡、「外卖」传 外卖），不能把父分类总额当成子分类金额。
