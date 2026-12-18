@@ -63,10 +63,20 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: tools/ui-checks/package-lock.json
+      - name: Cache Playwright Chromium
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('tools/ui-checks/package-lock.json') }}
       - name: Install locked browser checks
         run: |
           npm ci --prefix tools/ui-checks --ignore-scripts --no-audit --no-fund
-          tools/ui-checks/node_modules/.bin/playwright install --with-deps chromium
+          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" = "true" ]; then
+            tools/ui-checks/node_modules/.bin/playwright install-deps chromium
+          else
+            tools/ui-checks/node_modules/.bin/playwright install --with-deps chromium
+          fi
       - name: Check ledger navigation, layout and statistics
         env:
           PLAYWRIGHT_MODULE: ${{ github.workspace }}/tools/ui-checks/node_modules/playwright

@@ -73,8 +73,8 @@ jobs:
           print(f'Verified tag {tag} matches appVersion {actual}')
           PY
 
-      - name: Install Android SDK components
-        run: sdkmanager 'platforms;android-37.0' 'build-tools;35.0.0'
+      - name: Install Android build-tools
+        run: sdkmanager 'build-tools;35.0.0'
 
       - name: Reuse signed master artifact if available
         id: reuse
@@ -138,6 +138,7 @@ jobs:
             echo '::error::Missing ANDROID_KEYSTORE_BASE64 or ANDROID_KEYSTORE_PASSWORD in repository Secrets.'
             exit 1
           }
+          sdkmanager 'platforms;android-37.0'
           python scripts/prepare-ledger-build.py
           bash ./gradlew -PledgerFork="$LEDGER_FORK" -PledgerAbi=arm64-v8a :app:assembleRelease --stacktrace
           mkdir -p release
