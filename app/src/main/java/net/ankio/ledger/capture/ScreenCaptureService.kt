@@ -287,7 +287,7 @@ open class ScreenCaptureService:AccessibilityService() {
                     throw RecognitionException("页面已经切换，本次截图未发送，可打开详情摇一摇补录")
                 if(automatic)ledger.tasks.diagnose(task,"capture_context","payment_success_result:${System.currentTimeMillis()}")
                 ledger.tasks.diagnose(task,"timing","captured_age_ms=${SystemClock.elapsedRealtime()-trigger.eventAtMs}")
-                val image=withContext(Dispatchers.Default) { ledger.recognizer.prepareScreenshot(bitmap!!) }
+                val image=withContext(Dispatchers.Default) { ledger.recognizer.prepareScreenshot(bitmap!!, maxDimension = 1440) }
                 // Queueing and inference need only the prepared JPEG. Release the full display copy first.
                 bitmap?.recycle();bitmap=null
                 if(!allowed())throw CancellationException()
@@ -329,7 +329,10 @@ open class ScreenCaptureService:AccessibilityService() {
             override fun onSuccess(result:ScreenshotResult) {
                 val buffer=result.hardwareBuffer
                 val image=try { Bitmap.wrapHardwareBuffer(buffer,result.colorSpace)?.let { hardware ->
-                    try { hardware.copy(Bitmap.Config.ARGB_8888,false) } finally { hardware.recycle() }
+                    try {
+                        // 截图无需透明通道，优先拷贝为 RGB_565 使单帧软件内存减半。
+                        hardware.copy(Bitmap.Config.RGB_565,false) ?: hardware.copy(Bitmap.Config.ARGB_8888,false)
+                    } finally { hardware.recycle() }
                 } } catch(_:Exception) { null } finally { buffer.close() }
                 if(!continuation.isActive) { image?.recycle();return }
                 if(image==null)continuation.resumeWithException(RecognitionException("无法读取截图，请尝试导入截图"))

@@ -183,4 +183,19 @@ class VisionAiClientTest {
         assertNotNull(bill)
         assertEquals(2, calls)
     }
+
+    @Test
+    fun `fetchModels parses deduplicates and sorts OpenAI model list`() = runBlocking {
+        var requestedUrl = ""
+        val transport = object : VisionAiTransport {
+            override suspend fun post(url: String, apiKey: String, body: String): String = ""
+            override suspend fun get(url: String, apiKey: String): String {
+                requestedUrl = url
+                return """{"object":"list","data":[{"id":"gpt-4o"},{"id":"deepseek-chat"},{"id":"gpt-4o"},{"id":"  "}]}"""
+            }
+        }
+        val models = VisionAiClient(transport).fetchModels("https://api.example.com/v1/", "key")
+        assertEquals("https://api.example.com/v1/models", requestedUrl)
+        assertEquals(listOf("deepseek-chat", "gpt-4o"), models)
+    }
 }

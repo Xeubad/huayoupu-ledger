@@ -44,6 +44,20 @@ object AccountBanks {
         Bank("bank_boc", "中国银行", "banks/boc.png"),
         Bank("bank_ccb", "建设银行", "banks/ccb.png"),
         Bank("bank_bocom", "交通银行", "banks/bocom.png"),
+        Bank("bank_psbc", "邮政储蓄", ""),
+        Bank("bank_cmb", "招商银行", ""),
+        Bank("bank_spdb", "浦发银行", ""),
+        Bank("bank_citic", "中信银行", ""),
+        Bank("bank_ceb", "光大银行", ""),
+        Bank("bank_hxb", "华夏银行", ""),
+        Bank("bank_cmbc", "民生银行", ""),
+        Bank("bank_cib", "兴业银行", ""),
+        Bank("bank_cgb", "广发银行", ""),
+        Bank("bank_pab", "平安银行", ""),
+        Bank("bank_cbhb", "渤海银行", ""),
+        Bank("bank_egbank", "恒丰银行", ""),
+        Bank("bank_czbank", "浙商银行", ""),
+        Bank("bank_xmccb", "厦门银行", ""),
     )
 }
 

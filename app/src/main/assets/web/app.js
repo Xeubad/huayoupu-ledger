@@ -64,6 +64,7 @@ function listStamp(shown,attempts){
  let h=2166136261;
  const mix=text=>{const v=String(text);for(let i=0;i<v.length;i++){h^=v.charCodeAt(i);h=Math.imul(h,16777619)>>>0}};
  mix(shown.length);mix(attempts.length);mix(filter);mix(ledgerView?.hasMore);mix(String(month)+'|'+String(query)+'|'+new Date().toDateString());
+ mix(JSON.stringify(categoryIcons));mix(JSON.stringify(categoryNames));
  // 快照里的金额字段叫 amountCents（没有 amount），漏掉它会让「改金额」产生相同指纹，列表停在旧金额。
  for(const r of shown){mix(r.id);mix(r.amountCents);mix(r.statisticalAmountCents);mix(r.direction);mix(r.occurredAt);mix(r.reimbursementReceivedCents);mix(r.hasScreenshot);mix(r.tags?.length);mix(r.state);mix(r.merchant);mix(r.category);mix(r.note);mix(r.source)}
  for(const t of attempts){mix(t.id);mix(t.status);mix(t.message)}
@@ -337,7 +338,19 @@ function drawVisionAi(){
  $('vision-ai-api-key').value='';
  const keyBroken=!!vision.keyBroken;
  $('vision-ai-api-key').placeholder=keyBroken?'Key 已失效，请重新填写':(vision.hasApiKey?'已保存，留空表示不修改':'请填写 API Key');
- $('vision-ai-note').textContent=vision.testing?'正在测试连接…':(vision.testResult||(keyBroken?'保存的 Key 已无法读取，请重新填写并保存':''));
+ $('vision-ai-note').textContent=vision.testing?'正在测试连接…':(vision.modelsFetching?'正在获取模型列表…':(vision.testResult||vision.modelsError||(keyBroken?'保存的 Key 已无法读取，请重新填写并保存':'')));
+ const fetchBtn=$('vision-ai-fetch-models'),modelPicker=$('vision-ai-model-picker'),modelSelect=$('vision-ai-model-select');
+ if(fetchBtn){fetchBtn.disabled=!!vision.modelsFetching;fetchBtn.textContent=vision.modelsFetching?'获取中…':'获取模型'}
+ if(modelPicker&&modelSelect){
+  const list=Array.isArray(vision.models)?vision.models:[];
+  modelPicker.hidden=list.length===0;
+  if(list.length>0){
+   const cur=$('vision-ai-model')?.value||vision.model||'';
+   modelSelect.innerHTML=`<option value="">从已获取的 ${list.length} 个模型中选择…</option>`+list.map(m=>`<option value="${escapeText(m)}"${m===cur?' selected':''}>${escapeText(m)}</option>`).join('');
+  }else{
+   modelSelect.innerHTML='';
+  }
+ }
  const statusPill=$('vision-ai-status-pill');
  if(statusPill){
   const active=!!vision.enabled&&!keyBroken;
@@ -586,17 +599,17 @@ function drawMerchantProfiles(){
  // 知识库丢失或不完整时，按已有账单重新补齐：只补没有档案的商户，已有档案不动。
  $('merchant-profiles-rebuild').onclick=()=>{
   if(!native?.rebuildMerchantProfiles){notify('请在 Android 应用中重建');return}
-  // 确认框复用同一个 sheet，先归位卡片，确保关闭动画期间刷新仍能找到商户列表。
+ // 确认框复用同一个 sheet，先归位卡片，确保关闭动画期间刷新仍能找到商户列表。
   if(settingsPanels.has('merchant-profiles'))restoreSettingsPanels();
-  showSheet('重新分析历史账单？','<p class="sheet-copy">会扫描已有账单，为还没建档的商户补上分类。已有档案不会被覆盖，账单本身也不会改动。</p><div class="sheet-actions"><button type="button" onclick="closeSheet()">取消</button><button type="button" class="primary" id="merchant-profiles-rebuild-confirm">开始分析</button></div>',{panel:true,subtitle:'商户知识库'});
+  showSheet('重新分析历史账单？','<p class="sheet-copy">会扫描已有账单，为还没建档的商户补上分类。已有档案不会被覆盖，账单本身也不会改动。</p><div class="sheet-actions"><button type="button" id="merchant-profiles-rebuild-cancel">取消</button><button type="button" class="primary" id="merchant-profiles-rebuild-confirm">开始分析</button></div>',{panel:true,subtitle:'商户知识库'});
+  $('merchant-profiles-rebuild-cancel').onclick=()=>openMerchantProfiles();
   $('merchant-profiles-rebuild-confirm').onclick=()=>{
-   closeSheet();
    let result;
    try{result=JSON.parse(native.rebuildMerchantProfiles())}
-   catch(_){notify('重新分析失败，请重试');return}
-   if(!result?.ok){notify(result?.error||'重新分析失败');return}
+   catch(_){notify('重新分析失败，请重试');openMerchantProfiles();return}
+   if(!result?.ok){notify(result?.error||'重新分析失败');openMerchantProfiles();return}
    notify(result.added>0?`已补充 ${result.added} 个商户档案`:'没有需要补充的商户');
-   refresh();drawMerchantProfiles();
+   refresh();openMerchantProfiles();
   };
  };
 }
@@ -1824,34 +1837,78 @@ function cloudFilesHtml(files){
   <p class="sheet-copy" id="cloud-guide-${index}" hidden>请用 WebDAV 或 S3 客户端将原始 ZIP 保存到本机，无需解压。然后打开拾账「设置 → 账单与备份 → 从旧版迁移」，选择原 ZIP 进行预览。</p>
  </div>`).join('');
 }
+const S3_PRESETS={
+ rustfs:{label:'RustFS',endpointPlaceholder:'http://192.168.1.10:9000',region:'us-east-1',pathStyle:true},
+ minio:{label:'MinIO',endpointPlaceholder:'http://192.168.1.10:9000',region:'us-east-1',pathStyle:true},
+ r2:{label:'Cloudflare R2',endpointPlaceholder:'https://<account_id>.r2.cloudflarestorage.com',region:'auto',pathStyle:true},
+ aws:{label:'AWS / 自定义',endpointPlaceholder:'https://s3.us-east-1.amazonaws.com',region:'us-east-1',pathStyle:false}
+};
 function showCloudBackup(type){
  const cb=cloudBackup||{},w=cb.webdav||{},s=cb.s3||{};
  const current=type||(cb.type==='S3'?'S3':'WEBDAV');
+ const activeLabel=cb.type==='S3'?'S3 兼容':(cb.type==='WEBDAV'?'WebDAV':'未配置');
+ const lastTime=cb.lastBackupAt?localTime(cb.lastBackupAt).slice(0,16).replace('T',' '):'';
+ const summaryText=cb.lastBackupAt?`最近备份：${lastTime}${cb.lastBackupName?` · ${escapeText(cb.lastBackupName)}`:''}`:(cb.ready?'已配置完成，可随时立即备份':'尚未完成云端存储配置');
  const fields=current==='WEBDAV'?`
-   <label>服务器地址<input id="cloud-url" value="${escapeText(w.url||'')}" placeholder="https://dav.example.com/remote.php/dav/files/me"/></label>
-   <label>用户名<input id="cloud-user" value="${escapeText(w.username||'')}" autocomplete="username"/></label>
-   <label>密码<input id="cloud-secret" type="${'pass'+'word'}" placeholder="${w.hasSecret?'已保存，留空不修改':'必填'}" autocomplete="${'current-'+'pass'+'word'}"/></label>
-   <label>远端目录<input id="cloud-dir" value="${escapeText(w.remoteDir||'huayoupu')}"/></label>`:`
-   <label>服务地址<input id="cloud-endpoint" value="${escapeText(s.endpoint||'')}" placeholder="https://s3.us-east-1.amazonaws.com"/></label>
-   <label>区域<input id="cloud-region" value="${escapeText(s.region||'us-east-1')}"/></label>
-   <label>存储桶<input id="cloud-bucket" value="${escapeText(s.bucket||'')}"/></label>
-   <label>Access Key<input id="cloud-access" value="${escapeText(s.accessKey||'')}" autocomplete="username"/></label>
-   <label>Secret Key<input id="cloud-secret" type="${'pass'+'word'}" placeholder="${s.hasSecret?'已保存，留空不修改':'必填'}" autocomplete="${'current-'+'pass'+'word'}"/></label>
-   <label>目录前缀<input id="cloud-prefix" value="${escapeText(s.prefix||'huayoupu/')}"/></label>
-   <label class="cloud-check"><input id="cloud-path-style" type="checkbox" ${s.pathStyle!==false?'checked':''}/> 路径风格（MinIO / R2 建议勾选）</label>`;
+   <div class="cloud-form-grid">
+    <label class="cloud-span-2">服务器地址<input id="cloud-url" value="${escapeText(w.url||'')}" placeholder="https://dav.example.com/remote.php/dav/files/me"/></label>
+    <label>用户名<input id="cloud-user" value="${escapeText(w.username||'')}" autocomplete="username"/></label>
+    <label>远端目录<input id="cloud-dir" value="${escapeText(w.remoteDir||'huayoupu')}"/></label>
+    <label class="cloud-span-2">密码<div class="cloud-secret-wrap"><input id="cloud-secret" type="${'pass'+'word'}" placeholder="${w.hasSecret?'已保存，留空不修改':'必填'}" autocomplete="${'current-'+'pass'+'word'}"/><button type="button" id="cloud-secret-eye" aria-label="显示或隐藏密钥"><i class="fa-regular fa-eye" aria-hidden="true"></i></button></div></label>
+   </div>`:`
+   <div class="cloud-presets" role="group" aria-label="S3 服务商预设">
+    ${Object.entries(S3_PRESETS).map(([id,p])=>`<button type="button" class="cloud-preset-chip" data-s3-preset="${id}">${escapeText(p.label)}</button>`).join('')}
+   </div>
+   <div class="cloud-form-grid">
+    <label class="cloud-span-2">服务地址<input id="cloud-endpoint" value="${escapeText(s.endpoint||'')}" placeholder="http://192.168.1.10:9000 或 https://s3.example.com"/></label>
+    <label>区域<input id="cloud-region" value="${escapeText(s.region||'us-east-1')}"/></label>
+    <label>存储桶<input id="cloud-bucket" value="${escapeText(s.bucket||'')}"/></label>
+    <label>Access Key<input id="cloud-access" value="${escapeText(s.accessKey||'')}" autocomplete="username"/></label>
+    <label>目录前缀<input id="cloud-prefix" value="${escapeText(s.prefix||'huayoupu/')}"/></label>
+    <label class="cloud-span-2">Secret Key<div class="cloud-secret-wrap"><input id="cloud-secret" type="${'pass'+'word'}" placeholder="${s.hasSecret?'已保存，留空不修改':'必填'}" autocomplete="${'current-'+'pass'+'word'}"/><button type="button" id="cloud-secret-eye" aria-label="显示或隐藏密钥"><i class="fa-regular fa-eye" aria-hidden="true"></i></button></div></label>
+   </div>
+   <label class="cloud-check"><input id="cloud-path-style" type="checkbox" ${s.pathStyle!==false?'checked':''}/> 路径风格（RustFS / MinIO / R2 建议勾选）</label>`;
  const status=cb.busy?'处理中…':(cb.testResult||cb.message||'');
+ const fileCount=(cb.files||[]).length;
  showSheet('云端备份',`
-  <p class="sheet-copy">备份包含账单、识别历史、截图、商户图标和账户。文件传输到你自己的存储，助手不会读取云端内容。</p>
-  <fieldset class="cloud-type"><legend>存储类型</legend>
-   <label><input type="radio" name="cloud-type" value="WEBDAV" ${current==='WEBDAV'?'checked':''}/> WebDAV</label>
-   <label><input type="radio" name="cloud-type" value="S3" ${current==='S3'?'checked':''}/> S3 兼容</label>
-  </fieldset>
-  <div id="cloud-fields">${fields}</div>
-  <p class="sheet-copy" id="cloud-status" role="status">${escapeText(status)}</p>
-  <div class="sheet-actions"><button type="button" id="cloud-test">测试连接</button><button type="button" class="primary" id="cloud-save">保存</button><button type="button" id="cloud-run">立即备份</button><button type="button" id="cloud-list">刷新列表</button></div>
-  ${typeof LedgerFeatures!=='undefined'?LedgerFeatures.renderCloudScheduleHtml(cb):''}
-  <div id="cloud-files">${cloudFilesHtml(cb.files||[])}</div>`);
+  <div class="cloud-summary-card">
+   <div class="cloud-summary-head"><b>备份状态</b><span class="cloud-badge${cb.ready?' is-ready':''}">${escapeText(activeLabel)}</span></div>
+   <p class="sheet-copy" style="margin:0">${summaryText}</p>
+   <p class="sheet-copy" style="margin:0">备份包含账单、识别历史、截图、商户图标和账户，仅传往你自己的存储。</p>
+  </div>
+  <section class="cloud-card">
+   <div class="cloud-card-head"><h3>存储配置</h3></div>
+   <fieldset class="cloud-type"><legend>存储类型</legend>
+    <label><input type="radio" name="cloud-type" value="WEBDAV" ${current==='WEBDAV'?'checked':''}/> WebDAV</label>
+    <label><input type="radio" name="cloud-type" value="S3" ${current==='S3'?'checked':''}/> S3 兼容</label>
+   </fieldset>
+   <div id="cloud-fields">${fields}</div>
+   <p class="sheet-copy cloud-status-line" id="cloud-status" role="status">${escapeText(status)}</p>
+   <div class="cloud-btn-row"><button type="button" id="cloud-test">测试连接</button><button type="button" class="primary" id="cloud-save">保存配置</button></div>
+  </section>
+  <section class="cloud-card">
+   <div class="cloud-card-head"><h3>备份与同步</h3></div>
+   <div class="cloud-btn-row"><button type="button" class="primary" id="cloud-run">立即备份</button><button type="button" id="cloud-list">刷新列表</button></div>
+   ${typeof LedgerFeatures!=='undefined'?LedgerFeatures.renderCloudScheduleHtml(cb):''}
+  </section>
+  <section class="cloud-card">
+   <div class="cloud-card-head"><h3>云端备份列表</h3><span class="cloud-count">${fileCount} 份</span></div>
+   <div id="cloud-files">${cloudFilesHtml(cb.files||[])}</div>
+  </section>`);
  document.querySelectorAll('input[name="cloud-type"]').forEach(input=>input.onchange=()=>showCloudBackup(input.value));
+ document.querySelectorAll('[data-s3-preset]').forEach(btn=>btn.onclick=()=>{
+  const preset=S3_PRESETS[btn.dataset.s3Preset];
+  if(!preset)return;
+  document.querySelectorAll('[data-s3-preset]').forEach(el=>el.classList.toggle('is-active',el===btn));
+  if($('cloud-endpoint'))$('cloud-endpoint').placeholder=preset.endpointPlaceholder;
+  if($('cloud-region'))$('cloud-region').value=preset.region;
+  if($('cloud-path-style'))$('cloud-path-style').checked=preset.pathStyle;
+ });
+ if($('cloud-secret-eye'))$('cloud-secret-eye').onclick=()=>{
+  const input=$('cloud-secret'),shown=input.type==='text';
+  input.type=shown?'password':'text';
+  $('cloud-secret-eye').innerHTML=`<i class="fa-regular fa-eye${shown?'':'-slash'}" aria-hidden="true"></i>`;
+ };
  $('cloud-save').onclick=()=>saveCloud(false);
  $('cloud-test').onclick=()=>saveCloud(true);
  $('cloud-run').onclick=()=>cloudAction('backup','');
@@ -1943,6 +2000,18 @@ if($('ai-token-reset'))$('ai-token-reset').onclick=()=>{
 };
 $('vision-ai-save').onclick=()=>{if(!native?.saveVisionAi){notify('请在 Android 应用中设置');return}try{const assistantSwitch=$('vision-ai-assistant-capability');const result=JSON.parse(native.saveVisionAi(JSON.stringify({enabled:$('vision-ai-toggle').getAttribute('aria-checked')==='true',consent:$('vision-ai-consent').checked,provider:$('vision-ai-provider').value,baseUrl:$('vision-ai-base-url').value,model:$('vision-ai-model').value,retries:Number($('vision-ai-retries').value),apiKey:$('vision-ai-api-key').value,visionEnabled:$('vision-ai-capability').getAttribute('aria-checked')==='true',assistantEnabled:assistantSwitch?assistantSwitch.getAttribute('aria-checked')==='true':true})));notify(result.ok?'已保存，视觉识别与账本助手已同步':(result.error||'保存失败'));if(result.ok){visionFormLoaded=false;viewKey='';refresh();drawVisionAi()}}catch(_){notify('保存失败，请重试')}};
 $('vision-ai-test').onclick=()=>{if(!native?.testVisionAi){notify('请在 Android 应用中测试');return}native.testVisionAi();notify('正在测试连接…')};
+if($('vision-ai-fetch-models'))$('vision-ai-fetch-models').onclick=()=>{
+ if(!native?.fetchVisionAiModels){notify('请在 Android 应用中获取模型');return}
+ try{
+  const result=JSON.parse(native.fetchVisionAiModels(JSON.stringify({baseUrl:$('vision-ai-base-url').value,apiKey:$('vision-ai-api-key').value})));
+  if(!result?.ok)notify(result?.error||'获取模型失败');
+  else notify('正在获取模型列表…');
+ }catch(_){notify('获取模型失败，请重试')}
+};
+if($('vision-ai-model-select'))$('vision-ai-model-select').onchange=()=>{
+ const picked=$('vision-ai-model-select').value;
+ if(picked&&$('vision-ai-model'))$('vision-ai-model').value=picked;
+};
 document.querySelectorAll('[data-channel-info]').forEach(b=>b.onclick=()=>{const key=b.dataset.channelInfo,state=channels[key]||{};if(key==='ocr'&&state.enabled&&captureHealth.enabled&&!captureHealth.ready&&native?.repairCapture){native.repairCapture();return}if(key==='ocr'&&state.enabled&&native?.shakeStatus){native.shakeStatus();return}if(!state.enabled&&state.permitted)revokeChannel(key);else setChannel(key,!state.enabled)});
 document.querySelector('.scanner').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();viewOrPickImage()}};
 function showCsvExportPreview(result){
@@ -2238,9 +2307,9 @@ document.querySelectorAll('#bill-reimbursement-editor [data-reimbursement]').for
 const accountStyles={bank:['credit-card','#fa5469','#ffe8eb'],alipay:['alipay','#fff','#2199ff'],wechat:['weixin','#fff','#22cc86'],cash:['wallet','#fa6b32','#ffeadf'],custom:['wallet','#2488ed','#e6f1ff']};
 function accountBank(kind){return bankOptions.find(bank=>bank.kind===kind)}
 function accountSymbol(kind){
- const bank=accountBank(kind);if(bank)return `<img class="account-bank-logo" src="${escapeText(bank.icon)}" alt="" width="36" height="36"/>`;
+ const bank=accountBank(kind);if(bank?.icon)return `<img class="account-bank-logo" src="${escapeText(bank.icon)}" alt="" width="36" height="36"/>`;
  if(kind==='wechat'||kind==='alipay')return `<img class="account-bank-logo" src="payment-brands/${kind==='alipay'?'alipay-square':kind}.png" alt="" width="36" height="36"/>`;
- const [icon,color,bg]=accountStyles[kind]||accountStyles.custom;
+ const [icon,color,bg]=accountStyles[bank?'bank':kind]||accountStyles.custom;
  return `<i class="fa-solid fa-${icon}" style="color:${color}" aria-hidden="true"></i>`;
 }
 function accountDefaultRoles(account){return [account.isDefault?'通用默认':'',account.isWechatDefault?'微信默认':'',account.isAlipayDefault?'支付宝默认':''].filter(Boolean)}

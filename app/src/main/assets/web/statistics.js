@@ -562,6 +562,7 @@ function applyStatistics(scope,{summary,comparison}){
  for(const metric of ['expense','income','balance']) $(`stats-${metric}`).textContent=statisticsMoney(statisticsMetric(totals,metric));
  $('analysis-label').textContent=balance?'本期结余':`${name}总计`;
  $('analysis-total').textContent=$(`stats-${metric}`).textContent;
+ drawStatisticsHeroRatio(totals,range);
  drawStatisticsSummary(summary,range,scope);
  const structureDirection=direction||'EXPENSE';
  const structureName=statisticsMetricNames[structureDirection.toLowerCase()];
@@ -690,6 +691,30 @@ function statisticsDonutLabels(labels){
    return `<g><polyline points="${180+72*x},${100+72*y} ${180+90*x},${100+90*y} ${elbow},${row} ${tip},${row}" stroke="${color}"/><circle cx="${tip}" cy="${row}" r="2" fill="${color}"/><text x="${textX}" y="${row-2}" text-anchor="${side?'start':'end'}">${text}<tspan x="${textX}" dy="13"> ${percent}%</tspan></text></g>`;
   }).join('');
  }).join('');
+}
+function drawStatisticsHeroRatio(totals,range){
+ const box=$('stats-hero-ratio');
+ if(!box)return;
+ const expense=totals?.expense||0,income=totals?.income||0,sum=expense+income;
+ if(sum<=0){box.hidden=true;box.innerHTML='';return}
+ const expPct=Math.round(expense/sum*100),incPct=100-expPct;
+ const totalCount=(totals.expenseCount||0)+(totals.incomeCount||0);
+ const buckets=Math.max(1,StatisticsPeriod.buckets(range).length);
+ const avgExpense=Math.round(expense/buckets);
+ box.hidden=false;
+ box.innerHTML=`
+  <div class="stats-ratio-head">
+   <span>支出 ${statisticsMoney(expense)} <small>(${totals.expenseCount||0} 笔)</small></span>
+   <span>收入 ${statisticsMoney(income)} <small>(${totals.incomeCount||0} 笔)</small></span>
+  </div>
+  <div class="stats-ratio-bar" aria-hidden="true">
+   <i class="is-expense" style="width:${expPct}%"></i>
+   <i class="is-income" style="width:${incPct}%"></i>
+  </div>
+  <div class="stats-ratio-foot">
+   <span>共 ${totalCount} 笔交易</span>
+   <span>${range.monthly?'月均':'日均'}支出 ${statisticsMoney(avgExpense)}</span>
+  </div>`;
 }
 function drawStatisticsTop(summary,direction,scope){
  const root=$('stats-top'), name=direction==='INCOME'?'收入':'支出';

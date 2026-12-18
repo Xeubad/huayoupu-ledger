@@ -39,7 +39,7 @@ const AccountExperience=(()=>{
   const key={common:'isDefault',wechat:'isWechatDefault',alipay:'isAlipayDefault'}[channel];
   choose(`${{common:'通用',wechat:'微信',alipay:'支付宝'}[channel]}默认账户`,accounts.find(a=>a[key])?.uid??null,uid=>{
    if(!native)throw Error('请在 Android 应用中设置账户');parse(native.setAccountPreference(channel,uid||''));refresh();assets();
-  },channel!=='common','跟随通用默认');
+  },true,channel==='common'?'未设定账户（不关联）':'跟随通用默认');
  }
  function edit(id=0){
   const a=accounts.find(a=>a.id===id)||{id:0,name:'',description:'',amountCents:0,type:'ASSET',kind:'alipay',includedInAssets:true};

@@ -66,10 +66,11 @@ class ImageImporter(private val app: LedgerApp, private val client: net.ankio.le
             try {
                 val preview = ImageDecoder.decodeBitmap(ImageDecoder.createSource(app.contentResolver, uri)) { decoder, info, _ ->
                     val longest = maxOf(info.size.width, info.size.height)
-                    if (longest > 1800) decoder.setTargetSize(maxOf(1, info.size.width * 1800 / longest), maxOf(1, info.size.height * 1800 / longest))
+                    if (longest > 1440) decoder.setTargetSize(maxOf(1, info.size.width * 1440 / longest), maxOf(1, info.size.height * 1440 / longest))
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.setMemorySizePolicy(ImageDecoder.MEMORY_POLICY_LOW_RAM)
                 }
-                val image = try { client.prepareScreenshot(preview) } finally { preview.recycle() }
+                val image = try { client.prepareScreenshot(preview, maxDimension = 1440) } finally { preview.recycle() }
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 val allowed = { generation == token && app.recognitionSession.generation == recognitionGeneration }
                 synchronized(this@ImageImporter) {

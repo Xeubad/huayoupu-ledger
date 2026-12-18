@@ -137,7 +137,7 @@ class CloudBackupSettings(context: Context) {
             .putString("s3Region", region.trim().ifEmpty { "us-east-1" })
             .putString("s3Bucket", bucket.trim())
             .putString("s3AccessKey", accessKey.trim())
-            .putString("s3Prefix", prefix.trim().trimStart('/'))
+            .putString("s3Prefix", normalizeS3Prefix(prefix))
             .putBoolean("s3PathStyle", pathStyle)
         if (!secret.isNullOrBlank()) editor.putString(KEY_S3_CIPHER, encrypt(secret))
         editor.commit()

@@ -121,16 +121,26 @@ class S3Client(
     private val pathStyle: Boolean,
 ) : CloudBackupClient {
     private val endpointUrl = URL(endpoint.trimEnd('/'))
+    private val normalizedPrefix = normalizeS3Prefix(prefix)
 
     override fun list(): List<CloudFile> {
-        val query = buildString {
-            append("list-type=2")
-            if (prefix.isNotEmpty()) append("&prefix=").append(uriEncode(prefix, encodeSlash = false))
-            append("&max-keys=1000")
-        }
-        return execute(signed("GET", objectUrl("", query), EMPTY_SHA256), "").use {
-            parseS3Files(it.body.string(), prefix)
-        }
+        val all = mutableListOf<CloudFile>()
+        var token: String? = null
+        var page = 0
+        do {
+            val query = buildString {
+                append("list-type=2")
+                if (!token.isNullOrEmpty()) append("&continuation-token=").append(uriEncode(token, encodeSlash = true))
+                append("&max-keys=1000")
+                if (normalizedPrefix.isNotEmpty()) append("&prefix=").append(uriEncode(normalizedPrefix, encodeSlash = false))
+            }
+            val xml = execute(signed("GET", objectUrl("", query), EMPTY_SHA256), "").use { it.body.string() }
+            all += parseS3Files(xml, normalizedPrefix)
+            val truncated = tagValue(xml, "IsTruncated").equals("true", ignoreCase = true)
+            token = if (truncated) tagValue(xml, "NextContinuationToken")?.let(::unescapeXml)?.takeIf { it.isNotEmpty() } else null
+            page++
+        } while (token != null && page < 20)
+        return all
     }
 
     override fun upload(name: String, file: File) {
@@ -141,22 +151,47 @@ class S3Client(
                 file.source().use { source -> sink.writeAll(source) }
             }
         }
-        execute(signed("PUT", objectUrl(prefix + name, ""), sha256Hex(file), body), prefix + name).close()
+        val key = normalizedPrefix + name
+        execute(signed("PUT", objectUrl(key, ""), sha256Hex(file), body), key).close()
     }
 
     override fun download(name: String, target: File) {
-        execute(signed("GET", objectUrl(prefix + name, ""), EMPTY_SHA256), prefix + name).use { response ->
+        val key = normalizedPrefix + name
+        execute(signed("GET", objectUrl(key, ""), EMPTY_SHA256), key).use { response ->
             response.body.byteStream().use { input -> target.outputStream().use { input.copyTo(it) } }
         }
     }
 
     override fun delete(name: String) {
-        execute(signed("DELETE", objectUrl(prefix + name, ""), EMPTY_SHA256), prefix + name).close()
+        val key = normalizedPrefix + name
+        execute(signed("DELETE", objectUrl(key, ""), EMPTY_SHA256), key).close()
     }
 
     override fun check() {
-        // 只列一条，一次请求同时校验地址、凭据和桶权限。
-        execute(signed("GET", objectUrl("", "list-type=2&max-keys=1"), EMPTY_SHA256), bucket).close()
+        // 优先用带 prefix 的 ListObjectsV2 校验地址、凭据、桶权限（兼容按前缀授权的策略）。
+        val query = buildString {
+            append("list-type=2&max-keys=1")
+            if (normalizedPrefix.isNotEmpty()) append("&prefix=").append(uriEncode(normalizedPrefix, encodeSlash = false))
+        }
+        val request = signed("GET", objectUrl("", query), EMPTY_SHA256)
+        val response = HTTP.newCall(request).execute()
+        if (response.isSuccessful) {
+            response.close()
+            return
+        }
+        val code = response.code
+        val detail = runCatching { response.body.string().take(600) }.getOrDefault("")
+        response.close()
+        // 部分轻量 S3 实现对 ListObjectsV2 返回 400/501 时，退回 HeadBucket 再确认一次。
+        if (code == 400 || code == 501) {
+            val headResponse = HTTP.newCall(signed("HEAD", objectUrl("", ""), EMPTY_SHA256)).execute()
+            if (headResponse.isSuccessful) {
+                headResponse.close()
+                return
+            }
+            headResponse.close()
+        }
+        throw CloudBackupException(formatS3Error(code, detail, bucket))
     }
 
     private fun signed(method: String, url: URL, payloadHash: String, body: RequestBody? = null): Request {
@@ -167,6 +202,7 @@ class S3Client(
             .header("Authorization", signature.authorization)
         return when (method) {
             "GET" -> builder.get().build()
+            "HEAD" -> builder.head().build()
             "DELETE" -> builder.delete().build()
             else -> builder.method(method, body).build()
         }
@@ -175,19 +211,21 @@ class S3Client(
     private fun execute(request: Request, label: String): Response {
         val response = HTTP.newCall(request).execute()
         if (response.isSuccessful) return response
-        val detail = runCatching { response.body.string().take(300) }.getOrDefault("")
+        val detail = runCatching { response.body.string().take(600) }.getOrDefault("")
         response.close()
-        throw CloudBackupException("S3 $label 返回 ${response.code}${detail.takeIf { it.isNotBlank() }?.let { "：$it" }.orEmpty()}")
+        throw CloudBackupException(formatS3Error(response.code, detail, label))
     }
 
-    /** 路径风格把桶放进路径，虚拟主机风格把桶放进域名；两种都要保持 endpoint 的端口。 */
-    private fun objectUrl(key: String, query: String): URL {
+    /** 路径风格把桶放进路径，虚拟主机风格把桶放进域名；保留反向代理的 base path 与端口。 */
+    internal fun objectUrl(key: String, query: String): URL {
         val base = endpointUrl
-        val path = if (pathStyle) {
-            "/" + encodePath(bucket) + "/" + encodePath(key)
+        val basePath = base.path.trimEnd('/')
+        val subPath = if (pathStyle) {
+            if (key.isEmpty()) "/${encodePath(bucket)}/" else "/${encodePath(bucket)}/${encodePath(key)}"
         } else {
-            "/" + encodePath(key)
-        }.replace(Regex("/+$"), "/")
+            if (key.isEmpty()) "/" else "/${encodePath(key)}"
+        }
+        val path = "$basePath$subPath"
         val authority = if (pathStyle) base.authority else {
             val port = if (base.port != -1) ":${base.port}" else ""
             "$bucket.${base.host}$port"
@@ -266,30 +304,73 @@ internal fun parseWebDavFiles(xml: String, rootPath: String): List<CloudFile> {
     }
 }
 
-/** S3 ListObjectsV2：只取 Contents 里的 Key、Size、LastModified。 */
+/** S3 ListObjectsV2：取 Contents 里的 Key、Size、LastModified，兼容命名空间前缀与 XML 转义。 */
 internal fun parseS3Files(xml: String, prefix: String): List<CloudFile> {
-    return Regex("(?is)<Contents\\b[^>]*>(.*?)</Contents>").findAll(xml).mapNotNull { match ->
+    return Regex("(?is)<(?:[a-z0-9_-]+:)?Contents\\b[^>]*>(.*?)</(?:[a-z0-9_-]+:)?Contents>").findAll(xml).mapNotNull { match ->
         val block = match.groupValues[1]
-        val key = tagValue(block, "Key") ?: return@mapNotNull null
+        val rawKey = tagValue(block, "Key") ?: return@mapNotNull null
+        val key = unescapeXml(rawKey)
         if (key.endsWith("/")) return@mapNotNull null
         val name = if (prefix.isNotEmpty() && key.startsWith(prefix)) key.removePrefix(prefix) else key
         CloudFile(name, tagValue(block, "Size")?.toLongOrNull() ?: 0L, parseIsoInstant(tagValue(block, "LastModified")))
     }.toList()
 }
 
+internal fun normalizeS3Prefix(prefix: String): String {
+    val trimmed = prefix.trim().trimStart('/')
+    return when {
+        trimmed.isEmpty() -> ""
+        trimmed.endsWith("/") -> trimmed
+        else -> "$trimmed/"
+    }
+}
+
+internal fun formatS3Error(code: Int, detail: String, label: String): String {
+    val errCode = tagValue(detail, "Code")?.let(::unescapeXml).orEmpty()
+    val errMsg = tagValue(detail, "Message")?.let(::unescapeXml).orEmpty()
+    val hint = when (errCode) {
+        "SignatureDoesNotMatch" -> "签名不匹配（请检查 Secret Key、区域或路径风格设置）"
+        "InvalidAccessKeyId" -> "Access Key 无效"
+        "AccessDenied" -> "访问被拒绝（请检查存储桶与前缀读写权限）"
+        "NoSuchBucket" -> "存储桶不存在"
+        "AuthorizationHeaderMalformed" -> "签名头或区域不匹配（MinIO / RustFS 默认区域通常为 us-east-1）"
+        "RequestTimeTooSkewed" -> "设备时间与服务器偏差过大，请校准系统时间"
+        else -> null
+    }
+    val target = if (label.isEmpty()) "" else " $label"
+    val suffix = when {
+        hint != null -> hint
+        errCode.isNotEmpty() && errMsg.isNotEmpty() -> "$errCode：$errMsg"
+        errCode.isNotEmpty() -> errCode
+        detail.isNotBlank() -> detail.take(200)
+        else -> ""
+    }
+    return "S3$target 返回 $code${suffix.takeIf { it.isNotBlank() }?.let { "：$it" }.orEmpty()}"
+}
+
+private fun unescapeXml(text: String): String = text
+    .replace("&amp;", "&")
+    .replace("&lt;", "<")
+    .replace("&gt;", ">")
+    .replace("&quot;", "\"")
+    .replace("&apos;", "'")
+
 private fun responseBlocks(xml: String): List<String> =
     Regex("(?is)<(?:[a-z0-9]+:)?response\\b[^>]*>(.*?)</(?:[a-z0-9]+:)?response>")
         .findAll(xml).map { it.groupValues[1] }.toList()
 
 private fun tagValue(block: String, tag: String): String? =
-    Regex("(?is)<(?:[a-z0-9]+:)?$tag\\b[^>]*>(.*?)</(?:[a-z0-9]+:)?$tag>")
+    Regex("(?is)<(?:[a-z0-9_-]+:)?$tag\\b[^>]*>(.*?)</(?:[a-z0-9_-]+:)?$tag>")
         .find(block)?.groupValues?.get(1)?.trim()
 
 private fun parseHttpDate(value: String?): Long =
     value?.let { runCatching { java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.parse(it, Instant::from).toEpochMilli() }.getOrNull() } ?: 0L
 
-private fun parseIsoInstant(value: String?): Long =
-    value?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0L
+private fun parseIsoInstant(value: String?): Long = value?.let {
+    runCatching { Instant.parse(it).toEpochMilli() }.getOrElse { _ ->
+        runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull()
+    }
+} ?: 0L
 
 /** 参数编码遵循 RFC 3986；S3 路径段需要把斜杠也编码，前缀则保留斜杠。 */
 internal fun uriEncode(value: String, encodeSlash: Boolean): String = buildString {
@@ -309,10 +390,17 @@ internal fun uriEncode(value: String, encodeSlash: Boolean): String = buildStrin
 
 internal fun encodePath(path: String): String = path.split('/').joinToString("/") { uriEncode(it, encodeSlash = true) }
 
-/** query 已按调用方编码，这里只按参数名排序，保持原编码避免二次转义。 */
-private fun canonicalQuery(query: String?): String {
+/** query 已按调用方编码，这里按参数名（再按值）排序，符合 SigV4 规范。 */
+internal fun canonicalQuery(query: String?): String {
     if (query.isNullOrEmpty()) return ""
-    return query.split('&').filter { it.isNotEmpty() }.sorted().joinToString("&")
+    return query.split('&')
+        .filter { it.isNotEmpty() }
+        .map { part ->
+            val eq = part.indexOf('=')
+            if (eq < 0) part to "" else part.substring(0, eq) to part.substring(eq + 1)
+        }
+        .sortedWith(compareBy({ it.first }, { it.second }))
+        .joinToString("&") { "${it.first}=${it.second}" }
 }
 
 private fun basicAuth(user: String, secret: String): String =

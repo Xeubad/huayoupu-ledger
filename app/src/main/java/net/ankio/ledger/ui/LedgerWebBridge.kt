@@ -87,6 +87,9 @@ class LedgerWebBridge(private val activity: MainActivity) {
             .put("tokenUsage", app.tokenUsage.snapshot())
             .put("testing", app.visionTesting)
             .put("testResult", app.visionTestResult)
+            .put("modelsFetching", app.visionModelsFetching)
+            .put("modelsError", app.visionModelsError)
+            .put("models", JSONArray().apply { app.visionModels.forEach(::put) })
             .put("providers", JSONArray().apply {
                 net.ankio.ledger.ocr.VisionAiSettings.Providers.entries.forEach { provider ->
                     put(JSONObject().put("id", provider.id).put("label", provider.label)
@@ -216,6 +219,37 @@ class LedgerWebBridge(private val activity: MainActivity) {
             app.visionTesting = false
             app.changed()
         }
+    }
+
+    @JavascriptInterface
+    fun fetchVisionAiModels(json: String): String = try {
+        checkInput(json.length <= 4096, "请求过大")
+        checkInput(!app.visionModelsFetching, "正在获取模型列表，请稍候")
+        val input = JSONObject(json)
+        val baseUrl = input.optString("baseUrl", "").trim().ifBlank { app.visionSettings.config().baseUrl }
+        val apiKey = input.optString("apiKey", "").trim().ifBlank { app.visionSettings.apiKey().orEmpty() }
+        checkInput(baseUrl.isNotBlank(), "请先填写 API 地址")
+        val parsed = runCatching { java.net.URL(baseUrl) }.getOrNull()
+        checkInput(parsed != null && parsed.protocol in setOf("http", "https"), "请填写有效的 HTTP 或 HTTPS 地址")
+        checkInput(apiKey.isNotBlank(), "请先填写或保存 API Key")
+        app.visionModelsFetching = true
+        app.visionModelsError = ""
+        app.changed()
+        app.scope.launch {
+            runCatching { app.visionClient.fetchModels(baseUrl, apiKey) }
+                .onSuccess { list ->
+                    app.visionModels = list
+                    app.visionModelsError = if (list.isEmpty()) "服务商未返回可用模型" else ""
+                }
+                .onFailure { err ->
+                    app.visionModelsError = err.message ?: "获取模型列表失败"
+                }
+            app.visionModelsFetching = false
+            app.changed()
+        }
+        JSONObject().put("ok", true).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "获取模型列表失败").toString()
     }
 
     /** Production list entry: exactly one bounded page, with a revision for continuation. */
@@ -907,7 +941,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
         checkInput(uid.isEmpty()||uid.length==36,"账户标识无效")
         synchronized(app.store) {
             when(channel) {
-                "common"->{checkInput(uid.isNotEmpty(),"请选择通用默认账户");app.store.setDefaultAccount(uid)}
+                "common"->app.store.setDefaultAccount(uid.takeIf { it.isNotEmpty() })
                 "wechat","alipay"->app.store.setChannelDefaultAccount(channel,uid.takeIf { it.isNotEmpty() })
                 else->throw InvalidInput("支付渠道无效")
             }
