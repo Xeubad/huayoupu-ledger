@@ -248,23 +248,25 @@ jobs:
                   section_lines.append(lines[idx])
                   idx += 1
           section = '\n'.join(section_lines).strip() or f'- 拾账 {tag} 正式发布。'
-          body = f"""# 拾账 {tag}
-
-## 本次更新
-
-{section}
-
-## 下载与安装
-
-- 正式安装包适用于 **ARM64（arm64-v8a）、Android 11 或更新版本**。请从本页 **Assets** 下载正式签名 APK，并核对随发行提供的 `.sha256` 校验文件。
-- **从拾账 v2.1.0 及以上升级**：可在「我的 → 账户与偏好 → 版本与更新」检查更新，也可从本页下载同包名（`asia.xeu.shizhang`）、同签名的正式 APK 覆盖安装。
-- **从旧版花有谱换用拾账**：两个应用可并存。旧版完整备份 ZIP 可在「我的 → 从旧版迁移」导入；导入前建议先备份现有拾账账本。
-
-## 应用内更新清单
-
-- 更新通道：`shizhang-stable`（[update.json](https://github.com/{repo}/raw/shizhang-stable/update.json)）
-- 校验规则：客户端会校验清单 ECDSA P-256 签名，以及 APK 大小、SHA-256、版本码与安装证书。
-"""
+          body = "\n".join([
+              f"# 拾账 {tag}",
+              "",
+              "## 本次更新",
+              "",
+              section,
+              "",
+              "## 下载与安装",
+              "",
+              "- 正式安装包适用于 **ARM64（arm64-v8a）、Android 11 或更新版本**。请从本页 **Assets** 下载正式签名 APK，并核对随发行提供的 `.sha256` 校验文件。",
+              "- **从拾账 v2.1.0 及以上升级**：可在「我的 → 账户与偏好 → 版本与更新」检查更新，也可从本页下载同包名（`asia.xeu.shizhang`）、同签名的正式 APK 覆盖安装。",
+              "- **从旧版花有谱换用拾账**：两个应用可并存。旧版完整备份 ZIP 可在「我的 → 从旧版迁移」导入；导入前建议先备份现有拾账账本。",
+              "",
+              "## 应用内更新清单",
+              "",
+              f"- 更新通道：`shizhang-stable`（[update.json](https://github.com/{repo}/raw/shizhang-stable/update.json)）",
+              "- 校验规则：客户端会校验清单 ECDSA P-256 签名，以及 APK 大小、SHA-256、版本码与安装证书。",
+              "",
+          ])
           pathlib.Path(os.environ['RUNNER_TEMP']).joinpath('release-notes.md').write_text(body, encoding='utf-8')
           PY
           cp release/build-info.json release/shizhang-build-info.json
