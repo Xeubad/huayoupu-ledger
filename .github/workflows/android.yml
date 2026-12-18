@@ -227,10 +227,18 @@ jobs:
           keystore="$RUNNER_TEMP/shizhang-release.keystore"
           aligned="$RUNNER_TEMP/shizhang-aligned.apk"
           trap 'rm -f "$keystore" "$aligned"' EXIT
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$keystore"
+          if ! printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$keystore"; then
+            echo '::error::Failed to base64-decode ANDROID_KEYSTORE_BASE64.'
+            exit 1
+          fi
           alias_name="${ANDROID_KEYSTORE_ALIAS:-}"
           if [[ -z "$alias_name" ]]; then
-            alias_name=$(keytool -list -keystore "$keystore" -storepass "$ANDROID_KEYSTORE_PASSWORD" | awk -F',' '/PrivateKeyEntry/{print $1; exit}')
+            if ! keytool_out=$(keytool -list -keystore "$keystore" -storepass:env ANDROID_KEYSTORE_PASSWORD 2>&1); then
+              echo "$keytool_out"
+              echo '::error::keytool failed to read keystore. Check ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD.'
+              exit 1
+            fi
+            alias_name=$(printf '%s\n' "$keytool_out" | awk -F',' '/PrivateKeyEntry/{print $1; exit}')
           fi
           test -n "$alias_name" || { echo '::warning::Could not detect keystore alias; keeping unsigned APK.'; exit 0; }
           export key_pass="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
