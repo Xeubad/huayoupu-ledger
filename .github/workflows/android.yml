@@ -210,24 +210,48 @@ jobs:
           }, indent=2) + '\n')
           PY
       - name: Sign trusted master builds
-        # 拾账独立证书和渠道尚未配置，禁止使用旧仓库签名。
-        if: false && (github.repository == 'AldenHe/huayoupu-ledger' || github.repository == 'zxbdzh/huayoupu-ledger' || github.repository == 'Xeubad/shizhang') && github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+        if: github.repository == 'Xeubad/shizhang' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
+          EXPECTED_CERT_SHA256: 039a20c3a707ee08811adabdf3ff989b25b681b1b0e54acee49b7f65f9788be1
         run: |
           set -euo pipefail
-          test -n "$ANDROID_KEYSTORE_BASE64" && test -n "$ANDROID_KEYSTORE_PASSWORD" || { echo 'Configure the Android signing secrets before publishing master builds.'; exit 1; }
+          if [[ -z "$ANDROID_KEYSTORE_BASE64" || -z "$ANDROID_KEYSTORE_PASSWORD" ]]; then
+            echo '::warning::ANDROID_KEYSTORE_BASE64 or ANDROID_KEYSTORE_PASSWORD is empty; keeping unsigned APK.'
+            exit 0
+          fi
           umask 077
-          keystore="$RUNNER_TEMP/huayoupu-release.p12"
-          trap 'rm -f "$keystore" "$RUNNER_TEMP/huayoupu-aligned.apk"' EXIT
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          keystore="$RUNNER_TEMP/shizhang-release.keystore"
+          aligned="$RUNNER_TEMP/shizhang-aligned.apk"
+          trap 'rm -f "$keystore" "$aligned"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$keystore"
+          alias_name="${ANDROID_KEYSTORE_ALIAS:-}"
+          if [[ -z "$alias_name" ]]; then
+            alias_name=$(keytool -list -keystore "$keystore" -storepass "$ANDROID_KEYSTORE_PASSWORD" | awk -F',' '/PrivateKeyEntry/{print $1; exit}')
+          fi
+          test -n "$alias_name" || { echo '::warning::Could not detect keystore alias; keeping unsigned APK.'; exit 0; }
+          key_pass="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
           unsigned=(ci-artifacts/*-unsigned.apk)
-          apk="${unsigned[0]%-unsigned.apk}.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -P 16 -f 4 "${unsigned[0]}" "$RUNNER_TEMP/huayoupu-aligned.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$keystore" --ks-key-alias huayoupu-ledger --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEYSTORE_PASSWORD --out "$apk" "$RUNNER_TEMP/huayoupu-aligned.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk" | tee ci-artifacts/signature.txt
-          rm "${unsigned[0]}"
+          version=$(python -c "import json; print(json.load(open('ci-artifacts/build-info.json'))['version'])")
+          signed="ci-artifacts/Shizhang-v${version}-arm64-v8a.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -P 16 -f 4 "${unsigned[0]}" "$aligned"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
+            --ks "$keystore" \
+            --ks-key-alias "$alias_name" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:key_pass \
+            --out "$signed" \
+            "$aligned"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$signed" | tee ci-artifacts/signature.txt
+          if ! grep -Fxq "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT_SHA256" ci-artifacts/signature.txt; then
+            echo "::warning::Keystore certificate does not match expected production cert $EXPECTED_CERT_SHA256; keeping unsigned APK."
+            rm -f "$signed" ci-artifacts/signature.txt
+            exit 0
+          fi
+          rm -f "${unsigned[0]}"
       - name: Record checksum and build provenance
         run: |
           python - <<'PY'

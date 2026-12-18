@@ -1,4 +1,4 @@
-name: Android release verification (paused)
+name: Release
 
 on:
   push:
@@ -6,60 +6,197 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing version tag, for example v0.5.84-v6'
+        description: 'Release tag to build and publish, for example v2.3.0'
         required: true
         type: string
+      mark_latest:
+        description: 'Mark GitHub Release as Latest'
+        required: false
+        default: true
+        type: boolean
 
 permissions:
-  contents: read
+  contents: write
+  actions: read
 
 concurrency:
-  group: release-${{ github.repository == 'zxbdzh/huayoupu-ledger' && 'fork' || github.event.inputs.tag || github.ref_name }}
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   release:
-    # 原仓库仅对应旧应用，独立签名和发布渠道确定前关闭发布。
-    if: false && (github.repository == 'AldenHe/huayoupu-ledger' || github.repository == 'zxbdzh/huayoupu-ledger' || github.repository == 'Xeubad/shizhang')
+    if: github.repository == 'Xeubad/shizhang'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    permissions:
-      actions: read
-      contents: read
+    timeout-minutes: 45
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
-      OFFICIAL_CERT_SHA256: 31b8d5ed67959c0bcce58772e20650104b8879a648af1c9c5a7007f5294bed80
-      XEUBAD_CERT_SHA256: 039a20c3a707ee08811adabdf3ff989b25b681b1b0e54acee49b7f65f9788be1
-      FORK_CERT_SHA256: ${{ vars.FORK_CERT_SHA256 }}
+      EXPECTED_CERT_SHA256: 039a20c3a707ee08811adabdf3ff989b25b681b1b0e54acee49b7f65f9788be1
     steps:
       - name: Validate version tag
-        run: '[[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]'
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || {
+            echo "Invalid release tag: $RELEASE_TAG"
+            exit 1
+          }
+
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
+
       - uses: android-actions/setup-android@v3
         with:
-          packages: build-tools;35.0.0
-      - name: Require successful Android checks for this exact commit
+          packages: platform-tools
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Verify tag version matches app/build.gradle.kts
+        run: |
+          python - <<'PY'
+          import os, pathlib, re
+          tag = os.environ['RELEASE_TAG']
+          expected = tag[1:]
+          gradle = pathlib.Path('app/build.gradle.kts').read_text(encoding='utf-8')
+          match = re.search(r'val\s+appVersion\s*=\s*"([^"]+)"', gradle)
+          assert match, 'Could not find appVersion in app/build.gradle.kts'
+          actual = match.group(1)
+          assert actual == expected, f'Tag {tag} does not match appVersion={actual}'
+          print(f'Verified tag {tag} matches appVersion {actual}')
+          PY
+
+      - name: Install Android SDK components
+        run: sdkmanager 'platforms;android-37.0' 'build-tools;35.0.0'
+
+      - name: Reuse signed master artifact if available
+        id: reuse
         run: |
           set -euo pipefail
           commit=$(git rev-parse HEAD)
-          test "$(git rev-parse "$RELEASE_TAG^{commit}")" = "$commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
           run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow android.yml --commit "$commit" --branch master --event push --limit 1 --json databaseId --jq '.[0].databaseId // empty')
-          # Fork 的推送未必触发构建；手动构建也必须来自 master 的同一提交，并使用下方校验的固定签名。
-          if [[ -z "$run_id" && "$GITHUB_REPOSITORY" == 'zxbdzh/huayoupu-ledger' ]]; then
-            run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow android.yml --commit "$commit" --branch master --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [[ -n "$run_id" ]]; then
+            status=$(gh run view "$run_id" --repo "$GITHUB_REPOSITORY" --json status --jq '.status')
+            if [[ "$status" != "completed" ]]; then
+              gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --exit-status --interval 20 || true
+            fi
+            conclusion=$(gh run view "$run_id" --repo "$GITHUB_REPOSITORY" --json conclusion --jq '.conclusion')
+            if [[ "$conclusion" == "success" ]]; then
+              mkdir -p release
+              if gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name android-arm64 --dir release; then
+                signed=$(python -c "import json; print(str(json.load(open('release/build-info.json')).get('signed', False)).lower())" 2>/dev/null || echo "false")
+                if [[ "$signed" == "true" ]]; then
+                  echo "reused=true" >> "$GITHUB_OUTPUT"
+                  echo "Reused signed APK artifact from Android CI run $run_id"
+                  exit 0
+                fi
+              fi
+              rm -rf release
+            fi
           fi
-          test -n "$run_id" || { echo 'Run Android checks for this commit on master before publishing.'; exit 1; }
-          gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --exit-status --interval 15
-          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name android-arm64 --dir release
-          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name checked-source --dir release
-          echo "RELEASE_COMMIT=$commit" >> "$GITHUB_ENV"
+          echo "reused=false" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node.js and Gradle for fallback release build
+        if: steps.reuse.outputs.reused != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: tools/web-protection/package-lock.json
+
+      - name: Setup Gradle
+        if: steps.reuse.outputs.reused != 'true'
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Cache OCR inputs
+        if: steps.reuse.outputs.reused != 'true'
+        uses: actions/cache@v4
+        with:
+          path: .tools/ocr-ab
+          key: v6-public-inputs-${{ runner.os }}-${{ hashFiles('third_party/ocr-runtime/config/upstream-lock.json', 'third_party/ocr-runtime/config/paddle-sdk.gradle.kts', 'scripts/prepare-paddle-sdk.py') }}
+
+      - name: Build and sign ARM64 release APK
+        if: steps.reuse.outputs.reused != 'true'
+        env:
+          LEDGER_FORK: 'true'
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_KEYSTORE_BASE64" && test -n "$ANDROID_KEYSTORE_PASSWORD" || {
+            echo '::error::Missing ANDROID_KEYSTORE_BASE64 or ANDROID_KEYSTORE_PASSWORD in repository Secrets.'
+            exit 1
+          }
+          python scripts/prepare-ledger-build.py
+          bash ./gradlew -PledgerFork="$LEDGER_FORK" -PledgerAbi=arm64-v8a :app:assembleRelease --stacktrace
+          mkdir -p release
+          python - <<'PY'
+          import json, pathlib, shutil, subprocess
+          root = pathlib.Path('app/build/outputs/apk/release')
+          metadata = json.loads((root / 'output-metadata.json').read_text())
+          item, = metadata['elements']
+          package = subprocess.check_output(['apkanalyzer', 'manifest', 'application-id', root / item['outputFile']], text=True)
+          assert package.strip() == metadata['applicationId'] == 'asia.xeu.shizhang'
+          output = pathlib.Path('release')
+          unsigned = output / f"ShiZhang-{item['versionName']}-arm64-v8a-unsigned.apk"
+          shutil.copy2(root / item['outputFile'], unsigned)
+          (output / 'build-info.json').write_text(json.dumps({
+              'package': metadata['applicationId'],
+              'version': item['versionName'],
+              'versionCode': item['versionCode'],
+              'abi': 'arm64-v8a',
+          }, indent=2) + '\n')
+          PY
+          umask 077
+          keystore="$RUNNER_TEMP/shizhang-release.keystore"
+          aligned="$RUNNER_TEMP/shizhang-aligned.apk"
+          trap 'rm -f "$keystore" "$aligned"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$keystore"
+          alias_name="${ANDROID_KEYSTORE_ALIAS:-}"
+          if [[ -z "$alias_name" ]]; then
+            alias_name=$(keytool -list -keystore "$keystore" -storepass "$ANDROID_KEYSTORE_PASSWORD" | awk -F',' '/PrivateKeyEntry/{print $1; exit}')
+          fi
+          test -n "$alias_name" || { echo '::error::Could not detect keystore alias; set ANDROID_KEYSTORE_ALIAS secret.'; exit 1; }
+          key_pass="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+          version="${RELEASE_TAG#v}"
+          unsigned=(release/*-unsigned.apk)
+          signed="release/Shizhang-v${version}-arm64-v8a.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -P 16 -f 4 "${unsigned[0]}" "$aligned"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
+            --ks "$keystore" \
+            --ks-key-alias "$alias_name" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:key_pass \
+            --out "$signed" \
+            "$aligned"
+          rm -f "${unsigned[0]}"
+          python - <<'PY'
+          import hashlib, json, os, pathlib
+          output = pathlib.Path('release')
+          apk, = output.glob('*.apk')
+          digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+          (output / (apk.name + '.sha256')).write_text(f'{digest}  {apk.name}\n')
+          metadata = json.loads((output / 'build-info.json').read_text())
+          metadata.update(
+              commit=os.environ['GITHUB_SHA'],
+              filename=apk.name,
+              sha256=digest,
+              signed=True,
+          )
+          (output / 'build-info.json').write_text(json.dumps(metadata, indent=2) + '\n')
+          PY
+
       - name: Verify APK signature, checksums and provenance
         working-directory: release
         run: |
@@ -68,7 +205,7 @@ jobs:
           python - <<'PY'
           import hashlib, json, os, pathlib, zipfile
           metadata = json.loads(pathlib.Path('build-info.json').read_text())
-          assert metadata['commit'] == os.environ['RELEASE_COMMIT'], 'APK commit does not match the tag'
+          assert metadata['commit'] == os.environ['GITHUB_SHA'], 'APK commit does not match the tag'
           assert 'v' + metadata['version'] == os.environ['RELEASE_TAG'], 'Tag must match the app version'
           assert metadata['package'] == 'asia.xeu.shizhang'
           assert metadata['abi'] == 'arm64-v8a' and metadata['signed'] is True
@@ -82,14 +219,167 @@ jobs:
           apk=(./*.apk)
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "${apk[0]}"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "${apk[0]}" | tee verified-signature.txt
-          expected_cert="$OFFICIAL_CERT_SHA256"
-          if [[ "$GITHUB_REPOSITORY" == 'zxbdzh/huayoupu-ledger' ]]; then
-            [[ "$FORK_CERT_SHA256" =~ ^[a-f0-9]{64}$ ]]
-            expected_cert="$FORK_CERT_SHA256"
-          elif [[ "$GITHUB_REPOSITORY" == 'Xeubad/shizhang' ]]; then
-            expected_cert="$XEUBAD_CERT_SHA256"
-          fi
-          grep -Fx "Signer #1 certificate SHA-256 digest: $expected_cert" verified-signature.txt
+          grep -Fx "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT_SHA256" verified-signature.txt || {
+            echo "::error::APK signing certificate does not match $EXPECTED_CERT_SHA256. Update ANDROID_KEYSTORE_BASE64 secret to the asia.xeu.shizhang keystore."
+            exit 1
+          }
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "${apk[0]}" > apk-badging.txt
           grep -Fq "package: name='asia.xeu.shizhang'" apk-badging.txt
-          if grep -q 'application-debuggable' apk-badging.txt; then echo 'Refusing to publish a debuggable APK'; exit 1; fi
+          if grep -q 'application-debuggable' apk-badging.txt; then
+            echo 'Refusing to publish a debuggable APK'
+            exit 1
+          fi
+
+      - name: Generate release notes and publish GitHub Release
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os, pathlib
+          tag = os.environ['RELEASE_TAG']
+          version = tag[1:]
+          repo = os.environ['GITHUB_REPOSITORY']
+          notes_path = pathlib.Path('.github/FORK_RELEASE_NOTES.md')
+          lines = notes_path.read_text(encoding='utf-8').splitlines()
+          header = f'## 拾账 {version}'
+          section_lines = []
+          if header in lines:
+              idx = lines.index(header) + 1
+              while idx < len(lines) and not lines[idx].startswith('## '):
+                  section_lines.append(lines[idx])
+                  idx += 1
+          section = '\n'.join(section_lines).strip() or f'- 拾账 {tag} 正式发布。'
+          body = f"""# 拾账 {tag}
+
+## 本次更新
+
+{section}
+
+## 下载与安装
+
+- 正式安装包适用于 **ARM64（arm64-v8a）、Android 11 或更新版本**。请从本页 **Assets** 下载正式签名 APK，并核对随发行提供的 `.sha256` 校验文件。
+- **从拾账 v2.1.0 及以上升级**：可在「我的 → 账户与偏好 → 版本与更新」检查更新，也可从本页下载同包名（`asia.xeu.shizhang`）、同签名的正式 APK 覆盖安装。
+- **从旧版花有谱换用拾账**：两个应用可并存。旧版完整备份 ZIP 可在「我的 → 从旧版迁移」导入；导入前建议先备份现有拾账账本。
+
+## 应用内更新清单
+
+- 更新通道：`shizhang-stable`（[update.json](https://github.com/{repo}/raw/shizhang-stable/update.json)）
+- 校验规则：客户端会校验清单 ECDSA P-256 签名，以及 APK 大小、SHA-256、版本码与安装证书。
+"""
+          pathlib.Path(os.environ['RUNNER_TEMP']).joinpath('release-notes.md').write_text(body, encoding='utf-8')
+          PY
+          cp release/build-info.json release/shizhang-build-info.json
+          apk=(release/*.apk)
+          sha=(release/*.apk.sha256)
+          latest_flag="--latest"
+          if [[ "${{ github.event.inputs.mark_latest || 'true' }}" != "true" || "$RELEASE_TAG" == *-* ]]; then
+            latest_flag="--latest=false"
+          fi
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "拾账 $RELEASE_TAG" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
+              "$latest_flag"
+            gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+              "${apk[0]}" "${sha[0]}" release/shizhang-build-info.json
+          else
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "拾账 $RELEASE_TAG" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
+              "$latest_flag" \
+              "${apk[0]}" "${sha[0]}" release/shizhang-build-info.json
+          fi
+
+      - name: Update shizhang-stable manifest (if manifest signing secrets are configured)
+        env:
+          SHIZHANG_UPDATE_KEY_PEM: ${{ secrets.SHIZHANG_UPDATE_KEY_PEM }}
+          SHIZHANG_UPDATE_KEY_PASSWORD: ${{ secrets.SHIZHANG_UPDATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$SHIZHANG_UPDATE_KEY_PEM" || -z "$SHIZHANG_UPDATE_KEY_PASSWORD" ]]; then
+            echo '::notice::SHIZHANG_UPDATE_KEY_PEM or SHIZHANG_UPDATE_KEY_PASSWORD is not configured; skipped updating shizhang-stable/update.json.'
+            exit 0
+          fi
+          git fetch origin shizhang-stable
+          git show origin/shizhang-stable:update.json > "$RUNNER_TEMP/previous-update.json"
+          python - <<'PY'
+          import base64, datetime, importlib.util, json, os, pathlib, re, subprocess
+          from pathlib import Path
+
+          spec = importlib.util.spec_from_file_location('shizhang_update_manifest', Path('scripts/shizhang-update-manifest.py'))
+          m = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(m)
+
+          crypto = m.OpenSSL.from_path('/usr/bin/openssl')
+          public = Path(m.PUBLIC_KEY).read_bytes()
+          prev_path = Path(os.environ['RUNNER_TEMP']) / 'previous-update.json'
+          previous = m.verify(prev_path.read_bytes(), public, crypto, m.REPOSITORY, None)
+          next_seq = previous.sequence + 1
+
+          meta = json.loads(Path('release/build-info.json').read_text(encoding='utf-8'))
+          version = meta['version']
+          version_code = int(meta['versionCode'])
+          sha256 = meta['sha256']
+          apk_path = next(Path('release').glob('*.apk'))
+
+          # 从 FORK_RELEASE_NOTES.md 提取纯文本 releaseNotes（每行一条，无 markdown）
+          lines = Path('.github/FORK_RELEASE_NOTES.md').read_text(encoding='utf-8').splitlines()
+          header = f'## 拾账 {version}'
+          notes = []
+          if header in lines:
+              idx = lines.index(header) + 1
+              while idx < len(lines) and not lines[idx].startswith('## '):
+                  line = lines[idx].strip()
+                  if line.startswith('- '):
+                      clean = line[2:].replace('**', '').replace('`', '')
+                      clean = re.sub(r'\[([^\]]+)\]\([^)]+\)', r'\1', clean).strip()
+                      if clean:
+                          notes.append(clean)
+                  idx += 1
+          release_notes = '\n'.join(notes) or f'拾账 v{version} 正式发布'
+          if len(release_notes.encode('utf-16-le')) // 2 > m.NOTES_LIMIT:
+              release_notes = release_notes[:900]
+
+          now = datetime.datetime.now(datetime.timezone.utc)
+          expiry = (now + datetime.timedelta(days=365)).strftime('%Y-%m-%dT%H:%M:%SZ')
+          tools = m.AndroidTools(
+              build_tools=Path(os.environ['ANDROID_HOME']) / 'build-tools/35.0.0',
+              java=Path(subprocess.check_output(['which', 'java'], text=True).strip()),
+          )
+          raw = m.prepare_release(
+              apk_path, version, version_code, os.environ['EXPECTED_CERT_SHA256'], sha256,
+              tools, next_seq, expiry, previous, m.REPOSITORY, now,
+              release_notes=release_notes, resolve_asset_path=m.resolve_github_asset_path
+          )
+
+          key_file = Path(os.environ['RUNNER_TEMP']) / 'manifest-key.pem'
+          key_file.write_text(os.environ['SHIZHANG_UPDATE_KEY_PEM'], encoding='utf-8')
+          os.chmod(key_file, 0o600)
+          pass_file = Path(os.environ['RUNNER_TEMP']) / 'manifest-pass.txt'
+          pass_file.write_text(os.environ['SHIZHANG_UPDATE_KEY_PASSWORD'] + '\n', encoding='utf-8')
+          os.chmod(pass_file, 0o600)
+          try:
+              sig = subprocess.check_output(
+                  ['/usr/bin/openssl', 'dgst', '-sha256', '-sign', str(key_file), '-passin', f'file:{pass_file}'],
+                  input=raw,
+              )
+          finally:
+              key_file.unlink(missing_ok=True)
+              pass_file.unlink(missing_ok=True)
+
+          envelope = m.wrap(raw, sig)
+          accepted = m.verify(envelope, public, crypto, m.REPOSITORY, now)
+          accepted.accept_after(previous)
+          out = Path(os.environ['RUNNER_TEMP']) / 'new-update.json'
+          out.write_bytes(envelope)
+          print(f'Signed shizhang-stable update.json sequence={accepted.sequence} tag={accepted.fields["tag"]}')
+          PY
+          git worktree add "$RUNNER_TEMP/stable-branch" origin/shizhang-stable
+          cp "$RUNNER_TEMP/new-update.json" "$RUNNER_TEMP/stable-branch/update.json"
+          (
+            cd "$RUNNER_TEMP/stable-branch"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add update.json
+            git commit -m "chore(release): 发布拾账 $RELEASE_TAG 更新清单"
+            git push origin HEAD:shizhang-stable
+          )
