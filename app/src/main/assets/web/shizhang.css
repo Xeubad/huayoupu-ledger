@@ -313,20 +313,23 @@ body.native-app .bottom-nav {
   align-items: center !important;
   gap: 10px !important;
   border-radius: 0 !important;
+  pointer-events: none;
 }
 .bottom-nav .nav-pill {
   flex: 1;
   min-width: 0;
+  pointer-events: auto;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   align-items: center;
   padding: 5px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--surface, #ffffff) 78%, transparent);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  border: 1px solid color-mix(in srgb, var(--surface, #ffffff) 75%, var(--line, #e2e8f0));
-  box-shadow: 0 10px 28px rgba(16, 24, 40, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.56);
+  background: color-mix(in srgb, var(--surface, #ffffff) 54%, transparent);
+  backdrop-filter: blur(14px) saturate(170%);
+  -webkit-backdrop-filter: blur(14px) saturate(170%);
+  border: 1px solid color-mix(in srgb, #ffffff 62%, var(--line, #e2e8f0));
+  box-shadow: 0 10px 28px rgba(16, 24, 40, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.75);
 }
 .bottom-nav .nav-pill .nav-item {
   width: auto !important;
@@ -341,12 +344,13 @@ body.native-app .bottom-nav {
 }
 .bottom-nav .nav-pill .nav-item i {font-size: 18px}
 .bottom-nav .nav-pill .nav-item.active {
-  background: var(--selected, rgba(33, 163, 138, 0.14));
+  background: color-mix(in srgb, var(--selected, #d8f2ea) 72%, transparent);
   color: var(--accent, #21a38a);
   font-weight: 700;
 }
 .bottom-nav .nav-add-wrap {
   flex: none;
+  pointer-events: auto;
   width: 56px !important;
   height: 56px !important;
   min-width: 56px !important;
@@ -354,14 +358,15 @@ body.native-app .bottom-nav {
   padding: 0 !important;
   margin: 0 !important;
   border-radius: 50%;
-  display: flex;
+  display: flex !important;
   align-items: center;
   justify-content: center;
-  background: color-mix(in srgb, var(--surface, #ffffff) 84%, transparent);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  border: 1px solid color-mix(in srgb, var(--surface, #ffffff) 75%, var(--line, #e2e8f0));
-  box-shadow: 0 10px 28px rgba(16, 24, 40, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.62);
+  background: color-mix(in srgb, var(--surface, #ffffff) 58%, transparent);
+  backdrop-filter: blur(14px) saturate(170%);
+  -webkit-backdrop-filter: blur(14px) saturate(170%);
+  border: 1px solid color-mix(in srgb, #ffffff 65%, var(--line, #e2e8f0));
+  box-shadow: 0 10px 28px rgba(16, 24, 40, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.8);
   color: var(--accent, #21a38a) !important;
 }
 .bottom-nav .nav-add-wrap .nav-add {
@@ -372,10 +377,18 @@ body.native-app .bottom-nav {
   background: transparent !important;
   box-shadow: none !important;
   color: inherit !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
   font-size: 22px !important;
   line-height: 1 !important;
 }
-.bottom-nav .nav-add-wrap .nav-add-text {display: none}
+.bottom-nav .nav-add-wrap .nav-add-icon {
+  display: inline-block !important;
+  font-size: 22px !important;
+  line-height: 1 !important;
+}
+.bottom-nav .nav-add-wrap .nav-add-text {display: none !important}
 body.native-app .app {padding-bottom: 104px !important}
 html:not([data-ui-theme="native"]) :is(#ledger .summary, #import .confirm-card, #settings .shake .steps, .reference-record .record-select-surface,
 body .filter, body .segmented, #stats #stats-type, .stats-trend-types, .report-shortcuts,

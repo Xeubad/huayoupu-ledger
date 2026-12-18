@@ -6,12 +6,12 @@
    5. obsidian : 曜石暗夜（独立深邃暗色，炭黑石墨 + 暖琥珀金）
 */
 
-/* 底栏记账按钮内容形态：非原生主题默认显示「＋记账」胶囊，原生主题还原圆形渐变「＋」。 */
+/* 底栏记账按钮内容形态：统一显示圆形悬浮毛玻璃「＋」图标。 */
 .bottom-nav .nav-add-icon {
-  display: none;
+  display: inline-block;
 }
 .bottom-nav .nav-add-text {
-  display: inline;
+  display: none;
 }
 
 /* ==========================================================================
@@ -39,33 +39,6 @@ html[data-ui-theme="native"] {
 html[data-ui-theme="native"] body.native-app {
   background: linear-gradient(125deg, #f8fafd, #f1f4fa 65%, #f7f9fc);
   color: #101421;
-}
-
-html[data-ui-theme="native"] .bottom-nav .nav-item:nth-child(3) {
-  width: 20%;
-  flex-shrink: 1;
-}
-
-html[data-ui-theme="native"] .bottom-nav .nav-add {
-  width: 55px;
-  height: 55px;
-  margin: -9px auto 0;
-  border: 0;
-  border-radius: 50%;
-  background: linear-gradient(135deg, #48baa3, #16866c);
-  color: #ffffff;
-  box-shadow: 0 9px 18px #247b7340;
-  font-size: 28px;
-  font-weight: 400;
-}
-
-html[data-ui-theme="native"] .bottom-nav .nav-add-icon {
-  display: inline-block;
-  font-size: 26px;
-}
-
-html[data-ui-theme="native"] .bottom-nav .nav-add-text {
-  display: none;
 }
 
 html[data-ui-theme="native"] .bottom-nav .nav-item.active {
@@ -174,13 +147,6 @@ html[data-ui-theme="cobalt"] #assets .asset-card {
   border: 1px solid var(--line);
 }
 
-html[data-ui-theme="cobalt"] .bottom-nav .nav-add {
-  background: linear-gradient(135deg, #2563eb, #1d4ed8);
-  border: 2px solid rgba(147, 197, 253, 0.65);
-  color: #ffffff;
-  box-shadow: 0 6px 16px rgba(29, 78, 216, 0.28);
-}
-
 html[data-ui-theme="cobalt"] .stats-heat-grid [data-heat-state=level-2],
 html[data-ui-theme="cobalt"] .stats-heat-legend [data-legend-state=level-2] {
   background: #b8d3ff;
@@ -249,13 +215,6 @@ html[data-ui-theme="pine"] #ledger .summary {
   border: 1px solid var(--line);
 }
 
-html[data-ui-theme="pine"] .bottom-nav .nav-add {
-  background: #235347;
-  border: 2.5px solid var(--caramel);
-  color: #f7faf6;
-  box-shadow: 0 5px 14px rgba(31, 92, 78, 0.22);
-}
-
 html[data-ui-theme="pine"] .stats-heat-grid [data-heat-state=level-2],
 html[data-ui-theme="pine"] .stats-heat-legend [data-legend-state=level-2] {
   background: #b5d9ca;
@@ -303,18 +262,6 @@ html[data-ui-theme="obsidian"] #ledger .summary,
 html[data-ui-theme="obsidian"] #assets .asset-card {
   background: linear-gradient(145deg, #222631, #171a21) !important;
   border: 1px solid #3c362c;
-}
-
-html[data-ui-theme="obsidian"] .bottom-nav {
-  background: rgba(24, 27, 34, 0.96) !important;
-  border-top: 1px solid var(--line);
-}
-
-html[data-ui-theme="obsidian"] .bottom-nav .nav-add {
-  background: linear-gradient(135deg, #eec07a, #d8943f);
-  border: 2px solid #f7d9a8;
-  color: #16130d;
-  box-shadow: 0 6px 18px rgba(229, 169, 92, 0.25);
 }
 
 html[data-ui-theme="obsidian"] #settings .payment-default-category select,

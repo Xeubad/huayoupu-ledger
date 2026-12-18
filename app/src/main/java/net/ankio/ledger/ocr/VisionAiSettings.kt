@@ -119,6 +119,7 @@ class VisionAiSettings(context: Context) {
     /** 预设只填默认值，保存后仍可在设置页手改。 */
     enum class Providers(val id: String, val label: String, val baseUrl: String, val model: String) {
         OPENAI("openai", "OpenAI", "https://api.openai.com/v1", "gpt-4o"),
+        DEEPSEEK("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat"),
         DASHSCOPE("dashscope", "通义千问", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-vl-plus"),
         ZHIPU("zhipu", "智谱", "https://open.bigmodel.cn/api/paas/v4", "glm-4v-plus"),
         // 豆包的视觉模型是接入点 ID，由用户在自己的方舟控制台复制。
