@@ -1,0 +1,714 @@
+/* 拾账 · 面板库与 5 套全局界面风格
+   1. shizhang : 暖纸拾账（当前样式，由 shizhang.css 提供基础语义令牌）
+   2. native   : 清荷薄荷（原生样式，1:1 还原 35b1fbc 旧版花有谱视觉）
+   3. cobalt   : 晴蓝精算（现代专业金融，冷白深钴蓝，支持深浅模式）
+   4. pine     : 松烟手账（温润东方极简，玉石米白 + 黛青绿 + 暖赭，支持深浅模式）
+   5. obsidian : 曜石暗夜（独立深邃暗色，炭黑石墨 + 暖琥珀金）
+*/
+
+/* 底栏记账按钮内容形态：非原生主题默认显示「＋记账」胶囊，原生主题还原圆形渐变「＋」。 */
+.bottom-nav .nav-add-icon {
+  display: none;
+}
+.bottom-nav .nav-add-text {
+  display: inline;
+}
+
+/* ==========================================================================
+   主题 2：清荷薄荷（原生样式 · 还原 commit 35b1fbc）
+   不叠加 shizhang.css 的暖纸覆盖，直接透出 v21.css / app.css / settings-v30.css，
+   并为后续新增的统计分析、分类管理、迁移与面板库提供一致的薄荷语义变量。
+   ========================================================================== */
+html[data-ui-theme="native"] {
+  color-scheme: light;
+  --page: #f3f6fb;
+  --ink: #101421;
+  --muted: #718096;
+  --caramel: #21a38a;
+  --surface: #ffffff;
+  --soft: #ebf4f1;
+  --line: #e4ebf0;
+  --selected: #d8f2ea;
+  --accent: #16866c;
+  --action: #21a38a;
+  --on-action: #ffffff;
+  --danger: #c6433a;
+  --stats-income: #21a38a;
+}
+
+html[data-ui-theme="native"] body.native-app {
+  background: linear-gradient(125deg, #f8fafd, #f1f4fa 65%, #f7f9fc);
+  color: #101421;
+}
+
+html[data-ui-theme="native"] .bottom-nav .nav-item:nth-child(3) {
+  width: 20%;
+  flex-shrink: 1;
+}
+
+html[data-ui-theme="native"] .bottom-nav .nav-add {
+  width: 55px;
+  height: 55px;
+  margin: -9px auto 0;
+  border: 0;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #48baa3, #16866c);
+  color: #ffffff;
+  box-shadow: 0 9px 18px #247b7340;
+  font-size: 28px;
+  font-weight: 400;
+}
+
+html[data-ui-theme="native"] .bottom-nav .nav-add-icon {
+  display: inline-block;
+  font-size: 26px;
+}
+
+html[data-ui-theme="native"] .bottom-nav .nav-add-text {
+  display: none;
+}
+
+html[data-ui-theme="native"] .bottom-nav .nav-item.active {
+  color: #249a7a;
+}
+
+html[data-ui-theme="native"] .bottom-nav .nav-item.active span {
+  text-decoration: none;
+}
+
+html[data-ui-theme="native"] #settings .popup-preferences {
+  background: rgba(255, 255, 255, 0.85);
+}
+
+html[data-ui-theme="native"] #settings .popup-preferences > button {
+  color: #101421;
+}
+
+html[data-ui-theme="native"] #settings .popup-preferences > button > i {
+  color: #21a38a;
+}
+
+html[data-ui-theme="native"] #settings .popup-preferences .chevron {
+  color: #8297a8;
+}
+
+html[data-ui-theme="native"] #stats .stats-tabs button.active,
+html[data-ui-theme="native"] #stats .stats-period button.active {
+  background: linear-gradient(100deg, #49b9a1, #28a387);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+html[data-ui-theme="native"] #stats .stats-heat-grid [data-heat-state=level-1],
+html[data-ui-theme="native"] .stats-heat-legend [data-legend-state=level-1] {
+  background: #d9f3eb;
+  color: #103b31;
+}
+html[data-ui-theme="native"] #stats .stats-heat-grid [data-heat-state=level-2],
+html[data-ui-theme="native"] .stats-heat-legend [data-legend-state=level-2] {
+  background: #9ce0cd;
+  color: #0e352c;
+}
+html[data-ui-theme="native"] #stats .stats-heat-grid [data-heat-state=level-3],
+html[data-ui-theme="native"] .stats-heat-legend [data-legend-state=level-3] {
+  background: #3fae93;
+  color: #ffffff;
+}
+html[data-ui-theme="native"] #stats .stats-heat-grid [data-heat-state=level-4],
+html[data-ui-theme="native"] .stats-heat-legend [data-legend-state=level-4] {
+  background: #16866c;
+  color: #ffffff;
+}
+
+/* ==========================================================================
+   主题 3：晴蓝精算（现代专业金融 · 冷白深钴蓝）
+   ========================================================================== */
+html[data-ui-theme="cobalt"] {
+  color-scheme: light;
+  --page: #f1f5fb;
+  --ink: #122038;
+  --muted: #5a6d8a;
+  --caramel: #3b82f6;
+  --surface: #ffffff;
+  --soft: #e9f0fb;
+  --line: #d6e1f0;
+  --selected: #dce9ff;
+  --accent: #1d4ed8;
+  --action: #1e40af;
+  --on-action: #ffffff;
+  --danger: #c83333;
+  --green: var(--accent);
+  --stats-income: #0d8a6a;
+}
+
+@media (prefers-color-scheme: dark) {
+  html[data-ui-theme="cobalt"] {
+    color-scheme: dark;
+    --page: #0f1726;
+    --ink: #eef3fb;
+    --muted: #93a7c6;
+    --caramel: #60a5fa;
+    --surface: #172235;
+    --soft: #21304a;
+    --line: #2d4061;
+    --selected: #1e3a6d;
+    --accent: #7ab3ff;
+    --action: #3b82f6;
+    --on-action: #091324;
+    --danger: #ff8f8f;
+    --stats-income: #5ad4ae;
+  }
+}
+
+html[data-ui-theme="cobalt"] body .card,
+html[data-ui-theme="cobalt"] #settings .card,
+html[data-ui-theme="cobalt"] #assets .asset-card {
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 3px 14px rgba(18, 32, 56, 0.045);
+}
+
+html[data-ui-theme="cobalt"] #ledger .summary,
+html[data-ui-theme="cobalt"] #assets .asset-card {
+  background: linear-gradient(135deg, var(--soft), var(--surface) 78%) !important;
+  border: 1px solid var(--line);
+}
+
+html[data-ui-theme="cobalt"] .bottom-nav .nav-add {
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  border: 2px solid rgba(147, 197, 253, 0.65);
+  color: #ffffff;
+  box-shadow: 0 6px 16px rgba(29, 78, 216, 0.28);
+}
+
+html[data-ui-theme="cobalt"] .stats-heat-grid [data-heat-state=level-2],
+html[data-ui-theme="cobalt"] .stats-heat-legend [data-legend-state=level-2] {
+  background: #b8d3ff;
+  color: #10254b;
+}
+html[data-ui-theme="cobalt"] .stats-heat-grid [data-heat-state=level-3],
+html[data-ui-theme="cobalt"] .stats-heat-legend [data-legend-state=level-3] {
+  background: #5b93f6;
+  color: #ffffff;
+}
+html[data-ui-theme="cobalt"] .stats-heat-grid [data-heat-state=level-4],
+html[data-ui-theme="cobalt"] .stats-heat-legend [data-legend-state=level-4] {
+  background: #1d4ed8;
+  color: #ffffff;
+}
+
+/* ==========================================================================
+   主题 4：松烟手账（温润东方极简 · 玉石米白 + 黛青绿）
+   ========================================================================== */
+html[data-ui-theme="pine"] {
+  color-scheme: light;
+  --page: #f4f6f1;
+  --ink: #1e2d26;
+  --muted: #5c6e65;
+  --caramel: #b87c45;
+  --surface: #fcfdf9;
+  --soft: #e9efe7;
+  --line: #d3dfd1;
+  --selected: #d7ebe1;
+  --accent: #1f5c4e;
+  --action: #235347;
+  --on-action: #f7faf6;
+  --danger: #b54236;
+  --green: var(--accent);
+  --stats-income: #2d7a5b;
+}
+
+@media (prefers-color-scheme: dark) {
+  html[data-ui-theme="pine"] {
+    color-scheme: dark;
+    --page: #131b17;
+    --ink: #edf3ee;
+    --muted: #9ab0a4;
+    --caramel: #d49c63;
+    --surface: #1c2722;
+    --soft: #26352e;
+    --line: #364a40;
+    --selected: #25463b;
+    --accent: #82ceb4;
+    --action: #68ba9f;
+    --on-action: #10201a;
+    --danger: #f59488;
+    --stats-income: #8fd9ba;
+  }
+}
+
+html[data-ui-theme="pine"] body .card,
+html[data-ui-theme="pine"] #settings .card,
+html[data-ui-theme="pine"] #assets .asset-card {
+  border: 1px solid var(--line);
+  border-radius: 20px;
+}
+
+html[data-ui-theme="pine"] #ledger .summary {
+  background: linear-gradient(125deg, var(--soft), var(--surface)) !important;
+  border: 1px solid var(--line);
+}
+
+html[data-ui-theme="pine"] .bottom-nav .nav-add {
+  background: #235347;
+  border: 2.5px solid var(--caramel);
+  color: #f7faf6;
+  box-shadow: 0 5px 14px rgba(31, 92, 78, 0.22);
+}
+
+html[data-ui-theme="pine"] .stats-heat-grid [data-heat-state=level-2],
+html[data-ui-theme="pine"] .stats-heat-legend [data-legend-state=level-2] {
+  background: #b5d9ca;
+  color: #143228;
+}
+html[data-ui-theme="pine"] .stats-heat-grid [data-heat-state=level-3],
+html[data-ui-theme="pine"] .stats-heat-legend [data-legend-state=level-3] {
+  background: #4e8e7a;
+  color: #ffffff;
+}
+html[data-ui-theme="pine"] .stats-heat-grid [data-heat-state=level-4],
+html[data-ui-theme="pine"] .stats-heat-legend [data-legend-state=level-4] {
+  background: #1f5c4e;
+  color: #ffffff;
+}
+
+/* ==========================================================================
+   主题 5：曜石暗夜（独立深邃暗色 · 炭黑石墨 + 暖琥珀金）
+   ========================================================================== */
+html[data-ui-theme="obsidian"] {
+  color-scheme: dark;
+  --page: #111318;
+  --ink: #f3f1ec;
+  --muted: #98a0b2;
+  --caramel: #e5a95c;
+  --surface: #1a1d24;
+  --soft: #252934;
+  --line: #323847;
+  --selected: #382e1e;
+  --accent: #e5a95c;
+  --action: #e5a95c;
+  --on-action: #14120e;
+  --danger: #f2746b;
+  --green: var(--accent);
+  --stats-income: #5ec9a7;
+}
+
+html[data-ui-theme="obsidian"] body .card,
+html[data-ui-theme="obsidian"] #settings .card {
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+
+html[data-ui-theme="obsidian"] #ledger .summary,
+html[data-ui-theme="obsidian"] #assets .asset-card {
+  background: linear-gradient(145deg, #222631, #171a21) !important;
+  border: 1px solid #3c362c;
+}
+
+html[data-ui-theme="obsidian"] .bottom-nav {
+  background: rgba(24, 27, 34, 0.96) !important;
+  border-top: 1px solid var(--line);
+}
+
+html[data-ui-theme="obsidian"] .bottom-nav .nav-add {
+  background: linear-gradient(135deg, #eec07a, #d8943f);
+  border: 2px solid #f7d9a8;
+  color: #16130d;
+  box-shadow: 0 6px 18px rgba(229, 169, 92, 0.25);
+}
+
+html[data-ui-theme="obsidian"] #settings .payment-default-category select,
+html[data-ui-theme="obsidian"] :is(#vision-ai,#sheet-content) .vision-ai-fields :is(input,select),
+html[data-ui-theme="obsidian"] .search-box input,
+html[data-ui-theme="obsidian"] .asst-composer textarea,
+html[data-ui-theme="obsidian"] .asst-setup {
+  background: var(--soft) !important;
+  border-color: var(--line) !important;
+  color: var(--ink) !important;
+}
+
+html[data-ui-theme="obsidian"] .transaction,
+html[data-ui-theme="obsidian"] #settings .account-preferences > button,
+html[data-ui-theme="obsidian"] .category-row {
+  border-bottom-color: var(--line);
+}
+
+html[data-ui-theme="obsidian"] .ranking-bar {
+  background: var(--soft);
+}
+
+html[data-ui-theme="obsidian"] .stats-top-row:hover,
+html[data-ui-theme="obsidian"] .stats-top-row:active {
+  background: var(--soft) !important;
+}
+
+html[data-ui-theme="obsidian"] .toast {
+  background: #282d38;
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+
+html[data-ui-theme="obsidian"] .stats-heat-grid [data-heat-state=level-1],
+html[data-ui-theme="obsidian"] .stats-heat-legend [data-legend-state=level-1] {
+  background: #3d3121;
+  color: #f5dfc0;
+}
+html[data-ui-theme="obsidian"] .stats-heat-grid [data-heat-state=level-2],
+html[data-ui-theme="obsidian"] .stats-heat-legend [data-legend-state=level-2] {
+  background: #6d4f28;
+  color: #fff3e0;
+}
+html[data-ui-theme="obsidian"] .stats-heat-grid [data-heat-state=level-3],
+html[data-ui-theme="obsidian"] .stats-heat-legend [data-legend-state=level-3] {
+  background: #b07c38;
+  color: #16120c;
+}
+html[data-ui-theme="obsidian"] .stats-heat-grid [data-heat-state=level-4],
+html[data-ui-theme="obsidian"] .stats-heat-legend [data-legend-state=level-4] {
+  background: #e5a95c;
+  color: #14110b;
+}
+
+/* ==========================================================================
+   「我的 → 个性化 → 面板库」入口与面板库页面
+   ========================================================================== */
+#settings .popup-preferences > button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 0;
+  background: transparent;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--ink);
+  text-align: left;
+  font-weight: 500;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+}
+#settings .popup-preferences > button:last-child {
+  border-bottom: 0;
+}
+#settings .popup-preferences > button > i {
+  flex: none;
+  width: 23px;
+  margin-right: 14px;
+  font-size: 19px;
+  color: var(--accent);
+  text-align: center;
+}
+#settings .popup-preferences .entry-state {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+#settings .popup-preferences .entry-state + .chevron {
+  margin-left: 6px;
+}
+#settings .popup-preferences .chevron {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 20px;
+}
+
+:is(#panel-library, #sheet-content) .panel-library-card {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.panel-library-intro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.panel-library-intro p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.panel-library-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--selected);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.panel-theme-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.panel-theme-card {
+  display: grid;
+  grid-template-columns: 94px minmax(0, 1fr);
+  gap: 14px;
+  align-items: center;
+  width: 100%;
+  padding: 12px;
+  border-radius: 18px;
+  border: 1.5px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  transition: border-color 0.16s ease, transform 0.14s ease, background 0.16s ease;
+}
+.panel-theme-card:active {
+  transform: scale(0.99);
+}
+.panel-theme-card.is-active {
+  border-color: var(--accent);
+  background: var(--soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* 迷你手机缩略图预览 */
+.panel-preview {
+  position: relative;
+  width: 94px;
+  height: 132px;
+  border-radius: 14px;
+  padding: 8px 7px 6px;
+  background: var(--pv-page);
+  border: 1px solid var(--pv-line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: hidden;
+  flex-shrink: 0;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.08);
+}
+.panel-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.panel-preview-title {
+  width: 34px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--pv-ink);
+  opacity: 0.85;
+}
+.panel-preview-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--pv-soft);
+  border: 1px solid var(--pv-line);
+}
+.panel-preview-hero {
+  border-radius: 8px;
+  padding: 6px;
+  background: var(--pv-hero);
+  border: 1px solid var(--pv-line);
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  min-height: 34px;
+}
+.panel-preview-num {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.panel-preview-num i {
+  display: block;
+  width: 24px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--pv-muted);
+  opacity: 0.65;
+}
+.panel-preview-num b {
+  display: block;
+  width: 38px;
+  height: 7px;
+  border-radius: 3px;
+  background: var(--pv-ink);
+}
+.panel-preview-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 16px;
+}
+.panel-preview-bars span {
+  width: 3px;
+  border-radius: 2px;
+  background: var(--pv-accent);
+}
+.panel-preview-bars span:nth-child(1) { height: 7px; opacity: 0.55; }
+.panel-preview-bars span:nth-child(2) { height: 14px; }
+.panel-preview-bars span:nth-child(3) { height: 10px; opacity: 0.75; }
+
+.panel-preview-list {
+  flex: 1;
+  border-radius: 8px;
+  padding: 5px;
+  background: var(--pv-surface);
+  border: 1px solid var(--pv-line);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  gap: 4px;
+}
+.panel-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.panel-preview-row i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--pv-soft);
+  border: 1px solid var(--pv-accent);
+  flex: none;
+}
+.panel-preview-row span {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--pv-ink);
+  opacity: 0.35;
+}
+.panel-preview-row em {
+  width: 14px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--pv-accent);
+  font-style: normal;
+}
+
+.panel-preview-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  height: 18px;
+  margin: 0 -7px -6px;
+  padding: 0 6px;
+  background: var(--pv-surface);
+  border-top: 1px solid var(--pv-line);
+}
+.panel-preview-nav span {
+  width: 8px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--pv-muted);
+  opacity: 0.5;
+}
+.panel-preview-nav .pv-fab {
+  width: 18px;
+  height: 11px;
+  border-radius: 999px;
+  background: var(--pv-fab);
+  border: 1px solid var(--pv-fab-border);
+  opacity: 1;
+  margin-top: -4px;
+}
+.panel-preview-nav .pv-fab.is-round {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+}
+
+.panel-theme-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.panel-theme-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.panel-theme-name {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.panel-theme-tag {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--accent);
+}
+.panel-theme-card.is-active .panel-theme-tag {
+  background: var(--surface);
+}
+.panel-theme-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.panel-theme-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+.panel-swatches {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.panel-swatches i {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid rgba(128, 128, 128, 0.28);
+  display: inline-block;
+}
+.panel-theme-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.panel-theme-card.is-active .panel-theme-state {
+  color: var(--accent);
+}
+
+.panel-library-note {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+/* 确保商户知识库表单控件在所有主题（含深色模式）里层次清晰 */
+#sheet-content .mp-search-wrap input {
+  background: transparent !important;
+  border: 0 !important;
+}
+#sheet-content .mp-cat-row select {
+  background: var(--surface) !important;
+  border-color: var(--line) !important;
+  color: var(--ink) !important;
+}
+

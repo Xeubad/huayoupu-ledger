@@ -32,26 +32,29 @@
     --danger: #ffac9b;
   }
 }
-body, body.native-app, body .workspace, body .screen.app, #settings.mobile-active,
+html:not([data-ui-theme="native"]) :is(body, body.native-app, .workspace, .screen.app, #settings.mobile-active,
 #manual-panel, #manual-panel #manual, #manual-panel .entry-top, #record-panel.reference-record-panel,
 #record-panel #import, #sheet, .fluid-surface, #detailDialog, #asst-history,
-.bill-report-root, .report-form, .report-scroll, .report-footer, .asst-composer {
+.bill-report-root, .report-form, .report-scroll, .report-footer, .asst-composer) {
   background: var(--page) !important;
   color: var(--ink);
 }
-body .bottom-nav, body .card, #settings .card, body .entry, #manual .manual-amount,
-#assets #account-preferences, #assets .asset-breakdown > div, #assets .preference-surface > i:first-child,
-#assets .asset-card, .reference-account-row, #settings > .shake, #settings .payment-app,
-#sheet .sheet-body, #detailDialog .setup-footer, #detailDialog .shake-setup-row,
-.reference-record-fields, #import .actions, #import .note-row, .report-date-range,
-.report-filter-trigger, .report-filter-panel, .report-receipt, .asst-field, .asst-session,
-body .donut-center, body .stats-trend-picked, body .stats-top-row {
+html:not([data-ui-theme="native"]) body :is(.bottom-nav, .card, .entry, .donut-center, .stats-trend-picked, .stats-top-row),
+html:not([data-ui-theme="native"]) #settings :is(.card, > .shake, .payment-app),
+html:not([data-ui-theme="native"]) #manual .manual-amount,
+html:not([data-ui-theme="native"]) #assets :is(#account-preferences, .asset-breakdown > div, .preference-surface > i:first-child, .asset-card),
+html:not([data-ui-theme="native"]) .reference-account-row,
+html:not([data-ui-theme="native"]) #sheet .sheet-body,
+html:not([data-ui-theme="native"]) #detailDialog :is(.setup-footer, .shake-setup-row),
+html:not([data-ui-theme="native"]) .reference-record-fields,
+html:not([data-ui-theme="native"]) #import :is(.actions, .note-row),
+html:not([data-ui-theme="native"]) :is(.report-date-range, .report-filter-trigger, .report-filter-panel, .report-receipt, .asst-field, .asst-session) {
   background: var(--surface) !important;
   border-color: var(--line);
   color: var(--ink);
   box-shadow: none;
 }
-body .bottom-nav {border-top: 1px solid var(--line)}
+html:not([data-ui-theme="native"]) body .bottom-nav {border-top: 1px solid var(--line)}
 #sheet-content .merchant-key-only .merchant-profile-copy :is(b,span) {
   white-space: normal;
   overflow-wrap: anywhere;
@@ -217,19 +220,19 @@ body .bottom-nav {border-top: 1px solid var(--line)}
 .cloud-file-actions button {min-height: 44px; padding: 0 6px; color: var(--accent)}
 .cloud-file-actions [data-cloud-delete] {color: var(--danger)}
 .cloud-file .sheet-copy {flex-basis: 100%; margin: 0; color: var(--ink)}
-body .nav-item {color: var(--muted)}
-body .nav-item.active {color: var(--accent);font-weight: 750}
-body .nav-item.active span {text-decoration: underline;text-underline-offset: 3px}
-#ledger .tag.manual, #settings .settings-header > button, #settings .step b, #stats .stats-top-rank {
+html:not([data-ui-theme="native"]) body .nav-item {color: var(--muted)}
+html:not([data-ui-theme="native"]) body .nav-item.active {color: var(--accent);font-weight: 750}
+html:not([data-ui-theme="native"]) body .nav-item.active span {text-decoration: underline;text-underline-offset: 3px}
+html:not([data-ui-theme="native"]) :is(#ledger .tag.manual, #settings .settings-header > button, #settings .step b, #stats .stats-top-rank) {
   color: var(--accent) !important;
   background: var(--soft) !important;
 }
 #settings .payment-logo.payment-alipay {background: #0066bd;color: white}
-#import .record-select-surface > .fa-solid {color: var(--accent)}
-#ledger .spark-bars i {background: var(--accent)}
-#ledger .spark-bars i:nth-child(3n) {background: var(--muted)}
-.bottom-nav .nav-item:nth-child(3) {width: 84px;flex-shrink: 0}
-.bottom-nav .nav-add {
+html:not([data-ui-theme="native"]) #import .record-select-surface > .fa-solid {color: var(--accent)}
+html:not([data-ui-theme="native"]) #ledger .spark-bars i {background: var(--accent)}
+html:not([data-ui-theme="native"]) #ledger .spark-bars i:nth-child(3n) {background: var(--muted)}
+html:not([data-ui-theme="native"]) .bottom-nav .nav-item:nth-child(3) {width: 84px;flex-shrink: 0}
+html:not([data-ui-theme="native"]) .bottom-nav .nav-add {
   width: 80px;
   height: 52px;
   margin: -8px 0 0;
@@ -242,77 +245,92 @@ body .nav-item.active span {text-decoration: underline;text-underline-offset: 3p
   font-weight: 700;
   white-space: nowrap;
 }
-#ledger .summary, #import .confirm-card, #settings .shake .steps, .reference-record .record-select-surface,
+html:not([data-ui-theme="native"]) :is(#ledger .summary, #import .confirm-card, #settings .shake .steps, .reference-record .record-select-surface,
 body .filter, body .segmented, #stats #stats-type, .stats-trend-types, .report-shortcuts,
 body .category-children, body .category-choice, .category-grid .category-choice,
 body .category-icon, body .tag, body .pending, body .entry-number button,
 body .manual-account-time > *, body .preference-surface, .account-type-grid button,
 #account-form .account-balance-field, body .account-name-field, body .asst-question,
-body .asst-empty button, body .asst-actions button, #detailDialog.system-flow .flow-system-steps {
+body .asst-empty button, body .asst-actions button, #detailDialog.system-flow .flow-system-steps) {
   background: var(--soft) !important;
   color: var(--ink);
   border-color: var(--line);
   box-shadow: none;
 }
-body :is(h1,h2,h3,.summary-amount,.summary-label,.summary .small,.record-title,.entry-title,
+html:not([data-ui-theme="native"]) body :is(h1,h2,h3,.summary-amount,.summary-label,.summary .small,.record-title,.entry-title,
   .entry-amount,.category-heading,.analysis-total,.donut-center strong,.legend-row,.date-line,
   .asset-breakdown b,.sheet-title,.stats-summary-table,.stats-top-info,.asst-md,.asst-session-title),
-#assets .asset-breakdown b, #settings .account-preferences > button,
-#import :is(.record-value-shell input,.amount-field,.record-merchant-value,#note,.reference-field > button),
-#stats #stats-type button strong, #stats :is(.category-amount,.category-icon i,.summary-total td),
-#assets :is(.net-amount,.asset-breakdown,.account-preferences-title),
-#import :is(#amount-sign,.record-value,.reference-field>span,#bill-reimbursement-editor>span,#record-account-label),
-#manual :is(.manual-date i,.entry-number,.entry-number>span,input), #sheet :is(input,select,textarea),
-body .entry-number input::placeholder {
+html:not([data-ui-theme="native"]) #assets :is(.asset-breakdown b,.net-amount,.asset-breakdown,.account-preferences-title),
+html:not([data-ui-theme="native"]) #settings .account-preferences > button,
+html:not([data-ui-theme="native"]) #import :is(.record-value-shell input,.amount-field,.record-merchant-value,#note,.reference-field > button,#amount-sign,.record-value,.reference-field>span,#bill-reimbursement-editor>span,#record-account-label),
+html:not([data-ui-theme="native"]) #stats :is(#stats-type button strong,.category-amount,.category-icon i,.summary-total td),
+html:not([data-ui-theme="native"]) #manual :is(.manual-date i,.entry-number,.entry-number>span,input),
+html:not([data-ui-theme="native"]) #sheet :is(input,select,textarea),
+html:not([data-ui-theme="native"]) body .entry-number input::placeholder {
   color: var(--ink) !important;
   caret-color: var(--accent);
 }
-body :is(.subtitle,.muted,.empty-state,.record-meta,.entry-subtitle,.chevron,.share-hint,.scanning,
+html:not([data-ui-theme="native"]) body :is(.subtitle,.muted,.empty-state,.record-meta,.entry-subtitle,.chevron,.share-hint,.scanning,
   .entry-note,.sheet-copy,.setting-description,.account-identity small,.ranking-meta,.stats-trend-label,
   .asst-note,.asst-session-time,.asst-empty p,.report-intro,.report-scope,.stats-top-info small),
-#settings :is(.about-app,.payment-settings > p,.shake > p,.payment-note,.account-preferences .chevron),
-#ledger :is(#home-change,.budget-label,.budget-status,.tag.ai),
-#settings :is(.payment-default-category,.step,.permission,#vision-ai-entry-state),
-#stats :is(.legend-row span,.percentage,.stats-trend-types button,.stats-trend-picked *,
+html:not([data-ui-theme="native"]) #settings :is(.about-app,.payment-settings > p,.shake > p,.payment-note,.account-preferences .chevron,.payment-default-category,.step,.permission,#vision-ai-entry-state),
+html:not([data-ui-theme="native"]) #ledger :is(#home-change,.budget-label,.budget-status,.tag.ai),
+html:not([data-ui-theme="native"]) #stats :is(.legend-row span,.percentage,.stats-trend-types button,.stats-trend-picked *,
   .stats-summary-table th,.stats-summary-table td,.stats-trend-label),
-#detailDialog :is(.setup-copy,.setup-message,.shake-setup-copy p), body input::placeholder {
+html:not([data-ui-theme="native"]) #detailDialog :is(.setup-copy,.setup-message,.shake-setup-copy p),
+html:not([data-ui-theme="native"]) body input::placeholder {
   color: var(--muted) !important;
   opacity: 1;
 }
-body :is(.category-tools button,.category-tools > span,.assistant-entry,.month,.back,.category-heading button,
+html:not([data-ui-theme="native"]) body :is(.category-tools button,.category-tools > span,.assistant-entry,.month,.back,.category-heading button,
  .recognition-state,.reference-record .pending,.change,.running,.record-line-icon,.report-filter-trigger > i),
-#settings .account-preferences i, #assets .asset-top, #import .page-title button,
-#stats #stats-type button, body .segmented button, body .filter button {color: var(--accent)}
-body .category-tools button, #sheet :is(input,select,textarea) {
+html:not([data-ui-theme="native"]) #settings .account-preferences i,
+html:not([data-ui-theme="native"]) #assets .asset-top,
+html:not([data-ui-theme="native"]) #import .page-title button,
+html:not([data-ui-theme="native"]) #stats #stats-type button,
+html:not([data-ui-theme="native"]) body :is(.segmented button, .filter button) {color: var(--accent)}
+html:not([data-ui-theme="native"]) body .category-tools button,
+html:not([data-ui-theme="native"]) #sheet :is(input,select,textarea) {
   color: var(--ink);
   background: var(--soft);
   border-color: var(--line);
 }
-body .category-grid .category-choice[aria-expanded=true] {box-shadow: inset 0 0 0 2px var(--accent)}
-body .category-grid .category-choice.active, body .filter button.active, body .segmented button.active,
-#manual .entry-tabs button.active, #stats #stats-type button.active, .stats-trend-types button[aria-pressed=true],
+html:not([data-ui-theme="native"]) body .category-grid .category-choice[aria-expanded=true] {box-shadow: inset 0 0 0 2px var(--accent)}
+html:not([data-ui-theme="native"]) body :is(.category-grid .category-choice.active, .filter button.active, .segmented button.active),
+html:not([data-ui-theme="native"]) #manual .entry-tabs button.active,
+html:not([data-ui-theme="native"]) #stats #stats-type button.active,
+html:not([data-ui-theme="native"]) :is(.stats-trend-types button[aria-pressed=true],
 .report-shortcuts > button[aria-pressed=true], .report-select-options button[aria-pressed=true],
-.account-type-grid button.selected, .asst-session.active {
+.account-type-grid button.selected, .asst-session.active) {
   background: var(--selected) !important;
   color: var(--accent) !important;
   font-weight: 700;
   box-shadow: inset 0 -3px var(--accent);
 }
-body .category-choice.active > span, body .category-choice > i {color: inherit;background: none}
-body .primary, body .reference-primary, #import .actions button.primary, #manual .entry-save, #stats .assistant-entry, #assets #add-account,
-#detailDialog.system-flow .permission-cta, body .asst-actions button:first-child,
-body .switch[aria-checked=true], body .ranking-bar i, body .stats-plot i:not(.negative) {
+html:not([data-ui-theme="native"]) body .category-choice.active > span,
+html:not([data-ui-theme="native"]) body .category-choice > i {color: inherit;background: none}
+html:not([data-ui-theme="native"]) body :is(.primary, .reference-primary, .switch[aria-checked=true], .ranking-bar i, .stats-plot i:not(.negative)),
+html:not([data-ui-theme="native"]) #import .actions button.primary,
+html:not([data-ui-theme="native"]) #manual .entry-save,
+html:not([data-ui-theme="native"]) #stats .assistant-entry,
+html:not([data-ui-theme="native"]) #assets #add-account,
+html:not([data-ui-theme="native"]) #detailDialog.system-flow .permission-cta,
+html:not([data-ui-theme="native"]) body .asst-actions button:first-child {
   background: var(--action) !important;
   color: var(--on-action) !important;
   box-shadow: none;
 }
-#assets .account-preferences-title, #stats .stats-trend-label {background: var(--surface) !important}
-#assets .account-preferences i, #manual .entry-import i {color: var(--accent)}
-#manual .entry-number input:focus, #import .record-value-shell:focus-within {box-shadow: inset 0 -2px var(--accent)}
-#import .reference-switch::before {background: var(--muted)}
-#import .reference-switch[aria-checked=true]::before {background: var(--action)}
-#import .reference-switch::after {background: var(--on-action)}
-#import #delete-record, body :is(.recognition-error,.report-error,.asst-note.is-error,.negative,.danger) {color: var(--danger) !important}
+html:not([data-ui-theme="native"]) #assets .account-preferences-title,
+html:not([data-ui-theme="native"]) #stats .stats-trend-label {background: var(--surface) !important}
+html:not([data-ui-theme="native"]) #assets .account-preferences i,
+html:not([data-ui-theme="native"]) #manual .entry-import i {color: var(--accent)}
+html:not([data-ui-theme="native"]) #manual .entry-number input:focus,
+html:not([data-ui-theme="native"]) #import .record-value-shell:focus-within {box-shadow: inset 0 -2px var(--accent)}
+html:not([data-ui-theme="native"]) #import .reference-switch::before {background: var(--muted)}
+html:not([data-ui-theme="native"]) #import .reference-switch[aria-checked=true]::before {background: var(--action)}
+html:not([data-ui-theme="native"]) #import .reference-switch::after {background: var(--on-action)}
+html:not([data-ui-theme="native"]) #import #delete-record,
+html:not([data-ui-theme="native"]) body :is(.recognition-error,.report-error,.asst-note.is-error,.negative,.danger) {color: var(--danger) !important}
 body :is(button,input,textarea,select,summary,[tabindex]):focus-visible {
   outline: 2px solid var(--accent) !important;
   outline-offset: 2px;
