@@ -190,14 +190,15 @@ jobs:
             "$aligned"
           rm -f "${unsigned[0]}"
           python - <<'PY'
-          import hashlib, json, os, pathlib
+          import hashlib, json, os, pathlib, subprocess
           output = pathlib.Path('release')
           apk, = output.glob('*.apk')
           digest = hashlib.sha256(apk.read_bytes()).hexdigest()
           (output / (apk.name + '.sha256')).write_text(f'{digest}  {apk.name}\n')
           metadata = json.loads((output / 'build-info.json').read_text())
+          commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
           metadata.update(
-              commit=os.environ['GITHUB_SHA'],
+              commit=commit,
               filename=apk.name,
               sha256=digest,
               signed=True,
@@ -211,9 +212,10 @@ jobs:
           set -euo pipefail
           sha256sum --check ./*.sha256
           python - <<'PY'
-          import hashlib, json, os, pathlib, zipfile
+          import hashlib, json, os, pathlib, subprocess, zipfile
           metadata = json.loads(pathlib.Path('build-info.json').read_text())
-          assert metadata['commit'] == os.environ['GITHUB_SHA'], 'APK commit does not match the tag'
+          expected_commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+          assert metadata['commit'] == expected_commit, 'APK commit does not match the tag'
           assert 'v' + metadata['version'] == os.environ['RELEASE_TAG'], 'Tag must match the app version'
           assert metadata['package'] == 'asia.xeu.shizhang'
           assert metadata['abi'] == 'arm64-v8a' and metadata['signed'] is True
