@@ -322,6 +322,8 @@ jobs:
           spec = importlib.util.spec_from_file_location('shizhang_update_manifest', Path('scripts/shizhang-update-manifest.py'))
           m = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(m)
+          if not Path(m.GITHUB_CA_FILE).exists():
+              m.GITHUB_CA_FILE = '/etc/ssl/certs/ca-certificates.crt'
 
           crypto = m.OpenSSL.from_path('/usr/bin/openssl')
           public = Path(m.PUBLIC_KEY).read_bytes()
