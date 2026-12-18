@@ -20,7 +20,7 @@ concurrency:
 jobs:
   release:
     # 原仓库仅对应旧应用，独立签名和发布渠道确定前关闭发布。
-    if: false && (github.repository == 'AldenHe/huayoupu-ledger' || github.repository == 'zxbdzh/huayoupu-ledger' || github.repository == 'Xeubad/huayoupu-ledger')
+    if: false && (github.repository == 'AldenHe/huayoupu-ledger' || github.repository == 'zxbdzh/huayoupu-ledger' || github.repository == 'Xeubad/shizhang')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -30,7 +30,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
       OFFICIAL_CERT_SHA256: 31b8d5ed67959c0bcce58772e20650104b8879a648af1c9c5a7007f5294bed80
-      XEUBAD_CERT_SHA256: da7ae740b2f440a386adc3a398b833b8d3f28275cf8a68ecf4bcfaf2db32b97d
+      XEUBAD_CERT_SHA256: 039a20c3a707ee08811adabdf3ff989b25b681b1b0e54acee49b7f65f9788be1
       FORK_CERT_SHA256: ${{ vars.FORK_CERT_SHA256 }}
     steps:
       - name: Validate version tag
@@ -86,7 +86,7 @@ jobs:
           if [[ "$GITHUB_REPOSITORY" == 'zxbdzh/huayoupu-ledger' ]]; then
             [[ "$FORK_CERT_SHA256" =~ ^[a-f0-9]{64}$ ]]
             expected_cert="$FORK_CERT_SHA256"
-          elif [[ "$GITHUB_REPOSITORY" == 'Xeubad/huayoupu-ledger' ]]; then
+          elif [[ "$GITHUB_REPOSITORY" == 'Xeubad/shizhang' ]]; then
             expected_cert="$XEUBAD_CERT_SHA256"
           fi
           grep -Fx "Signer #1 certificate SHA-256 digest: $expected_cert" verified-signature.txt

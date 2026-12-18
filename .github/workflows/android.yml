@@ -211,7 +211,7 @@ jobs:
           PY
       - name: Sign trusted master builds
         # 拾账独立证书和渠道尚未配置，禁止使用旧仓库签名。
-        if: false && (github.repository == 'AldenHe/huayoupu-ledger' || github.repository == 'zxbdzh/huayoupu-ledger' || github.repository == 'Xeubad/huayoupu-ledger') && github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+        if: false && (github.repository == 'AldenHe/huayoupu-ledger' || github.repository == 'zxbdzh/huayoupu-ledger' || github.repository == 'Xeubad/shizhang') && github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}

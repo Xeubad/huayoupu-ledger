@@ -49,7 +49,11 @@ class LedgerApp : Application() {
             store.pendingDeletion()?.let { deletion ->
                 scope.launch {
                     delay((deletion.expiresAt-System.currentTimeMillis()).coerceAtLeast(0)+150)
-                    store.purgeExpiredDeletes().forEach(tasks::deleteForRecord);changed()
+                    val purged = store.purgeExpiredDeletes()
+                    if (purged.isNotEmpty()) {
+                        purged.forEach(tasks::deleteForRecord)
+                        changed()
+                    }
                 }
             }
             for(record in store.merchantLabelRepairCandidates()) {

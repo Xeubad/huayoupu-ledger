@@ -796,8 +796,11 @@ class LedgerWebBridge(private val activity: MainActivity) {
         val deletion=app.store.pendingDeletion()
         app.scope.launch {
             kotlinx.coroutines.delay(net.ankio.ledger.data.LedgerStore.UNDO_WINDOW_MS+150)
-            app.store.purgeExpiredDeletes().forEach(app.tasks::deleteForRecord)
-            app.changed()
+            val purged = app.store.purgeExpiredDeletes()
+            if (purged.isNotEmpty()) {
+                purged.forEach(app.tasks::deleteForRecord)
+                app.changed()
+            }
         }
         JSONObject().put("ok", true).put("id", id).put("expiresAt",deletion?.expiresAt?:0).toString()
     } catch (error: InvalidInput) {
