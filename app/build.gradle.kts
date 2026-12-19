@@ -13,9 +13,20 @@ val forkRelease = providers.gradleProperty("ledgerFork").orNull == "true"
 val deviceSandbox = providers.gradleProperty("ledgerDeviceSandbox").orNull == "true"
 val migrationWritesRequested = providers.gradleProperty("ledgerMigrationWrites").orNull == "true"
 
-// 拾账独立维护 SemVer 与 Android 版本码；后续发版必须单调递增版本码。
-val appVersion = "2.4.5"
-val versionCodeValue = 20_405_000
+// 拾账采用 4 段版本号 x.y.z.q（兼容 3 段历史版本；tag 统一为 vx.y.z.q）：
+// x = 架构/大改版，y = 重大功能，z = 常规功能/体验优化，q = 补丁/Bug修复。
+// versionCode 自动按 x*10_000_000 + y*100_000 + z*1_000 + q 计算，保持与历史 20_405_000 单调递增兼容。
+fun computeVersionCode(version: String): Int {
+    val parts = version.substringBefore('-').split('.').map { it.toInt() }
+    require(parts.size in 3..4) { "versionName 必须为 x.y.z 或 x.y.z.q：$version" }
+    val (x, y, z) = parts
+    val q = parts.getOrElse(3) { 0 }
+    require(y in 0..99 && z in 0..99 && q in 0..999) { "版本号段越界：$version" }
+    return x * 10_000_000 + y * 100_000 + z * 1_000 + q
+}
+
+val appVersion = "2.4.5.1"
+val versionCodeValue = computeVersionCode(appVersion)
 val signedUpdateChannel = forkRelease && !deviceSandbox
 
 val ledgerAbi = providers.gradleProperty("ledgerAbi").getOrElse("arm64-v8a")

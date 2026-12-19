@@ -90,6 +90,8 @@ class LedgerWebBridge(private val activity: MainActivity) {
             .put("modelsFetching", app.visionModelsFetching)
             .put("modelsError", app.visionModelsError)
             .put("models", JSONArray().apply { app.visionModels.forEach(::put) })
+            .put("modelsDevSyncing", app.modelsDevSyncing)
+            .put("modelsDevMessage", app.modelsDevMessage)
             .put("providers", JSONArray().apply {
                 net.ankio.ledger.ocr.VisionAiSettings.Providers.entries.forEach { provider ->
                     put(JSONObject().put("id", provider.id).put("label", provider.label)
@@ -179,11 +181,19 @@ class LedgerWebBridge(private val activity: MainActivity) {
         if (input.has("visionEnabled")) {
             app.visionSettings.setVisionCapabilityEnabled(input.optBoolean("visionEnabled", true))
         }
+        app.visionTestResult = ""
+        app.visionModelsError = ""
         // 只在保存配置且确认模型名称后，按需从 models.dev 同步该模型单价（7天缓存 + ETag）。
         if (enabled && consent && model.isNotBlank()) {
+            app.modelsDevSyncing = true
+            app.modelsDevMessage = ""
             app.scope.launch {
-                runCatching { app.modelsDevPricing.syncOnSaveIfNeeded(provider, model, app.tokenUsage) }
-                    .onSuccess { if (it.updated) app.changed() }
+                val message = runCatching {
+                    app.modelsDevPricing.syncOnSaveIfNeeded(provider, model, app.tokenUsage).message
+                }.getOrElse { "" }
+                app.modelsDevSyncing = false
+                if (message.isNotBlank()) app.modelsDevMessage = message
+                app.changed()
             }
         }
         app.changed()
@@ -193,14 +203,29 @@ class LedgerWebBridge(private val activity: MainActivity) {
     }
 
     @JavascriptInterface
+    fun readClipboardText(): String = try {
+        val manager = activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+        val clip = manager?.primaryClip
+        val text = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(activity)?.toString().orEmpty() else ""
+        JSONObject().put("ok", true).put("text", text.trim()).toString()
+    } catch (error: Exception) {
+        failure(error.message ?: "无法读取剪贴板").toString()
+    }
+
+    @JavascriptInterface
     fun syncModelsDevPricing(): String = try {
+        checkInput(!app.modelsDevSyncing, "正在同步模型价格，请稍候")
         val config = app.visionSettings.config()
-        checkInput(config.model.isNotBlank(), "请先保存或填写模型名称")
+        checkInput(config.model.isNotBlank(), "请先填写并保存模型名称")
+        app.modelsDevSyncing = true
+        app.modelsDevMessage = "正在从 models.dev 同步 ${config.model} 单价…"
+        app.changed()
         app.scope.launch {
             val message = runCatching {
                 app.modelsDevPricing.syncOnSaveIfNeeded(config.provider, config.model, app.tokenUsage, force = true).message
             }.getOrElse { it.message ?: "同步 models.dev 价格失败" }
-            app.visionTestResult = message
+            app.modelsDevSyncing = false
+            app.modelsDevMessage = message
             app.changed()
         }
         JSONObject().put("ok", true).toString()

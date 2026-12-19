@@ -216,7 +216,7 @@ internal class UpdateManifestVerifier(private val channel: UpdateChannel, der: B
 
     private companion object {
         val POSITIVE = Regex("[1-9][0-9]{0,18}")
-        val VERSION = Regex("[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?")
+        val VERSION = Regex("[0-9]+\\.[0-9]+\\.[0-9]+(?:\\.[0-9]+)?(?:-[0-9A-Za-z.-]+)?")
         val SHA256 = Regex("[0-9a-f]{64}")
         val UTC_SECONDS = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
         val PAYLOAD_STRINGS = setOf("channel", "packageName", "versionName", "tag", "assetUrl", "assetPath",

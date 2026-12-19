@@ -126,6 +126,8 @@ class LedgerApp : Application() {
     @Volatile var visionModelsFetching = false
     @Volatile var visionModelsError = ""
     @Volatile var visionModels: List<String> = emptyList()
+    @Volatile var modelsDevSyncing = false
+    @Volatile var modelsDevMessage = ""
     // 助手连接测试与工具探针结果；只在内存中保留。
     @Volatile var assistantTesting = false
     @Volatile var assistantTestResult = ""

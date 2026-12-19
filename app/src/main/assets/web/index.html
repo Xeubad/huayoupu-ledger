@@ -411,16 +411,18 @@
        <label>API 地址<input autocomplete="off" id="vision-ai-base-url" inputmode="url" placeholder="https://api.openai.com/v1" type="url"/></label>
        <label>模型名称
         <div class="ai-model-wrap">
-         <input autocomplete="off" id="vision-ai-model" placeholder="例如 gpt-4o / qwen-vl-plus" type="text"/>
+         <input autocomplete="off" id="vision-ai-model" list="vision-ai-model-list" placeholder="例如 deepseek-chat / gpt-4o" type="text"/>
+         <datalist id="vision-ai-model-list"></datalist>
          <button id="vision-ai-fetch-models" type="button">获取模型</button>
+         <button id="vision-ai-pick-model" type="button" hidden>选择</button>
         </div>
        </label>
-       <div class="ai-model-picker" id="vision-ai-model-picker" hidden>
-        <select id="vision-ai-model-select" aria-label="选择已获取的模型"></select>
-       </div>
+       <p class="ai-inline-status" id="vision-ai-models-status" role="status" hidden></p>
+       <div class="ai-model-chips" id="vision-ai-model-chips" hidden></div>
        <label>API Key
         <div class="ai-key-wrap">
-         <input autocomplete="off" id="vision-ai-api-key" placeholder="请填写 API Key" type="password"/>
+         <input autocomplete="off" id="vision-ai-api-key" placeholder="请填写或粘贴 API Key" type="password"/>
+         <button id="vision-ai-key-paste" type="button" aria-label="粘贴 API Key">粘贴</button>
          <button id="vision-ai-key-eye" type="button" aria-label="显示或隐藏 API Key"><i class="fa-regular fa-eye" aria-hidden="true"></i></button>
         </div>
        </label>
