@@ -39,7 +39,7 @@ PAYLOAD_LIMIT = 8192
 APK_LIMIT = 128 * 1024 * 1024
 NOTES_LIMIT = 2000
 DECIMAL = re.compile(r'[1-9][0-9]{0,18}')
-VERSION = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?')
+VERSION = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[0-9A-Za-z.-]+)?')
 ASSET = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.apk')
 ASSET_PATH = re.compile(r'/github-production-release-asset(?:-[0-9a-f]+)?/[0-9]+/[A-Za-z0-9._~-]+')
 # 302 的临时查询串只做 URI 语法检查，从不写入清单。

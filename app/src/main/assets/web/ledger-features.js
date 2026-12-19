@@ -724,6 +724,7 @@ const LedgerFeatures = (() => {
   }
 
   /* ==================== 3.1 AI 费用估算与 Token 软上限 ==================== */
+  let pricingDetailsOpen = false;
   function renderTokenExtras(usage) {
     const capBanner = el('ai-token-cap-banner');
     const pricingBox = el('ai-token-pricing-box');
@@ -732,6 +733,8 @@ const LedgerFeatures = (() => {
     const cost = u.estimatedCost || { todayYuan: 0, monthYuan: 0, totalYuan: 0 };
     const cap = Number(u.monthlyCap || 0);
     const monthTokens = Number(u.month?.tokens || 0);
+    const syncing = Boolean(typeof visionAi !== 'undefined' && visionAi?.modelsDevSyncing);
+    const syncMsg = (typeof visionAi !== 'undefined' && visionAi?.modelsDevMessage) || '';
 
     if (capBanner) {
       if (cap > 0) {
@@ -754,24 +757,47 @@ const LedgerFeatures = (() => {
       const costSummary = pricing.configured
         ? `估算花费：今日 ¥${cost.todayYuan.toFixed(4)} · 本月 ¥${cost.monthYuan.toFixed(4)} · 累计 ¥${cost.totalYuan.toFixed(4)}`
         : '配置模型单价与月度限额，自动估算人民币费用';
+      const existing = pricingBox.querySelector('.ai-pricing-details');
+      if (existing) pricingDetailsOpen = existing.open;
+      if (syncing || syncMsg) pricingDetailsOpen = true;
       pricingBox.innerHTML = `
-        <details class="ai-pricing-details">
+        <details class="ai-pricing-details"${pricingDetailsOpen ? ' open' : ''}>
           <summary>${costSummary}</summary>
           <div class="ai-pricing-form">
             <label>输入单价(元/百万)<input id="ai-price-in" type="number" step="0.01" min="0" value="${pricing.inputPer1M || ''}" placeholder="如 2.0"/></label>
             <label>输出单价(元/百万)<input id="ai-price-out" type="number" step="0.01" min="0" value="${pricing.outputPer1M || ''}" placeholder="如 8.0"/></label>
             <label class="is-full">月度 Token 提醒阈值（0 表示不限）<input id="ai-monthly-cap" type="number" min="0" step="10000" value="${cap || ''}" placeholder="例如 500000"/></label>
             <button type="button" class="ai-pricing-save" id="ai-pricing-save">保存单价与提醒阈值</button>
-            <button type="button" class="ai-pricing-save" id="ai-pricing-sync-modelsdev" style="background:var(--soft);color:var(--accent);border:1px solid var(--line)">从 models.dev 同步当前模型单价</button>
+            <button type="button" class="ai-pricing-save" id="ai-pricing-sync-modelsdev" ${syncing ? 'disabled' : ''} style="background:var(--soft);color:var(--accent);border:1px solid var(--line)">${syncing ? '正在从 models.dev 同步…' : '从 models.dev 同步当前模型单价'}</button>
+            <p class="ai-inline-status is-full" id="ai-pricing-sync-status" role="status"${syncMsg ? '' : ' hidden'}>${esc(syncMsg)}</p>
           </div>
         </details>`;
+      const detailsEl = pricingBox.querySelector('.ai-pricing-details');
+      if (detailsEl) detailsEl.addEventListener('toggle', () => { pricingDetailsOpen = detailsEl.open; });
       el('ai-pricing-sync-modelsdev').onclick = () => {
-        if (!bridge()?.syncModelsDevPricing) return toast('请在 Android 应用中同步');
+        pricingDetailsOpen = true;
+        const statusEl = el('ai-pricing-sync-status');
+        if (!bridge()?.syncModelsDevPricing) {
+          if (statusEl) { statusEl.hidden = false; statusEl.classList.add('is-error'); statusEl.textContent = '请在 Android 应用中同步'; }
+          return toast('请在 Android 应用中同步');
+        }
+        const curModel = (el('vision-ai-model')?.value || (typeof visionAi !== 'undefined' ? visionAi?.model : '') || '').trim();
+        if (!curModel) {
+          const msg = '请先填写并保存模型名称后再同步价格';
+          if (statusEl) { statusEl.hidden = false; statusEl.classList.add('is-error'); statusEl.textContent = msg; }
+          return toast(msg);
+        }
         const res = JSON.parse(bridge().syncModelsDevPricing());
-        if (!res.ok) return toast(res.error || '同步失败');
+        if (!res.ok) {
+          const msg = res.error || '同步失败';
+          if (statusEl) { statusEl.hidden = false; statusEl.classList.add('is-error'); statusEl.textContent = msg; }
+          return toast(msg);
+        }
+        if (statusEl) { statusEl.hidden = false; statusEl.classList.remove('is-error'); statusEl.textContent = '正在从 models.dev 同步当前模型单价…'; }
         toast('正在从 models.dev 同步当前模型单价…');
       };
       el('ai-pricing-save').onclick = () => {
+        pricingDetailsOpen = true;
         if (!bridge()?.saveAiTokenBudget) return toast('请在 Android 应用中保存');
         const res = JSON.parse(bridge().saveAiTokenBudget(JSON.stringify({
           inputPer1M: Number(el('ai-price-in').value || 0),

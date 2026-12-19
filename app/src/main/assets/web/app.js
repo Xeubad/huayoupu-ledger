@@ -30,7 +30,7 @@ function localMonth(time){const d=new Date(time),value=`${d.getFullYear()}-${Str
 function monthRecords(){return records.filter(r=>r.state==='POSTED'&&localMonth(r.occurredAt)===month)}
 function statisticalAmount(r){return Number(r.statisticalAmountCents??r.amountCents??0)}
 function sums(list){return list.reduce((a,r)=>{a[r.direction==='INCOME'?'income':'expense']+=statisticalAmount(r);return a},{income:0,expense:0})}
-function notify(text){const t=document.querySelector('.toast');t.textContent=text;t.classList.add('show');clearTimeout(timer);timer=setTimeout(()=>t.classList.remove('show'),2600)}
+function notify(text){const t=document.querySelector('.toast');if(!t)return;const sheet=$('sheet');const host=sheet?.open?sheet:document.body;if(t.parentElement!==host)host.appendChild(t);t.textContent=text;t.classList.add('show');clearTimeout(timer);timer=setTimeout(()=>t.classList.remove('show'),2800)}
 function showUndo(deletion){let bar=$('delete-undo');clearTimeout(undoTimer);if(!deletion||deletion.expiresAt<=Date.now()){bar?.remove();return}if(!bar){bar=document.createElement('div');bar.id='delete-undo';bar.className='delete-undo';bar.setAttribute('role','status');document.body.append(bar)}bar.innerHTML='<span>已删除</span><button type="button">撤销</button>';bar.querySelector('button').onclick=()=>{try{const result=JSON.parse(native.undoDelete(deletion.id));if(!result.ok){notify(result.error||'撤销时间已过');bar.remove();return}bar.remove();viewKey='';refresh();if(page==='stats')drawStats();notify('已恢复账单')}catch(_){notify('恢复失败，请重试')}};undoTimer=setTimeout(()=>bar.remove(),deletion.expiresAt-Date.now())}
 function loadedTotals(){return ledgerView?.summary?.totals||sums(monthRecords())}
 function loadedCategories(type){return ledgerView?.summary?.categories?.filter(r=>r.direction===(type==='income'?'INCOME':'EXPENSE'))||categoryTotals(monthRecords().filter(r=>r.direction===(type==='income'?'INCOME':'EXPENSE')))}
@@ -321,34 +321,56 @@ function drawTokenDashboard(usage){
 }
 function drawVisionAi(){
  const vision=visionAi||{},providers=vision.providers||[],providerSelect=$('vision-ai-provider');
+ const prevProvider=providerSelect.value;
  providerSelect.innerHTML=providers.map(p=>`<option value="${escapeText(p.id)}">${escapeText(p.label)}</option>`).join('');
- providerSelect.value=providers.some(p=>p.id===vision.provider)?vision.provider:(providers[0]?.id||'custom');
- $('vision-ai-toggle').setAttribute('aria-checked',String(!!vision.enabled));
- // 总开关控制 AI 是否可用，能力开关分别控制视觉识别与账本助手。
- const visionEnabled=vision.visionEnabled!==false;
- const assistantEnabled=vision.assistantEnabled!==false&&!!vision.enabled;
- $('vision-ai-capability').setAttribute('aria-checked',String(visionEnabled));
- const assistantSwitch=$('vision-ai-assistant-capability');
- if(assistantSwitch)assistantSwitch.setAttribute('aria-checked',String(vision.enabled?assistantEnabled:(vision.assistantEnabled!==false)));
  $('vision-ai-retries').innerHTML=[0,1,2,3].map(n=>`<option value="${n}">${n} 次</option>`).join('');
- $('vision-ai-retries').value=String(vision.retries??1);
- $('vision-ai-consent').checked=!!vision.consent;
- // 输入框只在首次渲染时回填，避免覆盖用户正在编辑的内容。
- if(!visionFormLoaded){visionFormLoaded=true;$('vision-ai-base-url').value=vision.baseUrl||'';$('vision-ai-model').value=vision.model||''}
- $('vision-ai-api-key').value='';
+ // 表单字段仅在首次打开或保存成功后从已存配置回填，避免后台刷新覆盖用户未保存输入与已粘贴的 Key。
+ if(!visionFormLoaded){
+  visionFormLoaded=true;
+  providerSelect.value=providers.some(p=>p.id===vision.provider)?vision.provider:(providers[0]?.id||'custom');
+  $('vision-ai-retries').value=String(vision.retries??1);
+  $('vision-ai-toggle').setAttribute('aria-checked',String(!!vision.enabled));
+  const visionEnabled=vision.visionEnabled!==false;
+  const assistantEnabled=vision.assistantEnabled!==false&&!!vision.enabled;
+  $('vision-ai-capability').setAttribute('aria-checked',String(visionEnabled));
+  const assistantSwitch=$('vision-ai-assistant-capability');
+  if(assistantSwitch)assistantSwitch.setAttribute('aria-checked',String(vision.enabled?assistantEnabled:(vision.assistantEnabled!==false)));
+  $('vision-ai-consent').checked=!!vision.consent;
+  $('vision-ai-base-url').value=vision.baseUrl||'';
+  $('vision-ai-model').value=vision.model||'';
+ }else{
+  providerSelect.value=providers.some(p=>p.id===prevProvider)?prevProvider:(providers[0]?.id||'custom');
+ }
  const keyBroken=!!vision.keyBroken;
- $('vision-ai-api-key').placeholder=keyBroken?'Key 已失效，请重新填写':(vision.hasApiKey?'已保存，留空表示不修改':'请填写 API Key');
- $('vision-ai-note').textContent=vision.testing?'正在测试连接…':(vision.modelsFetching?'正在获取模型列表…':(vision.testResult||vision.modelsError||(keyBroken?'保存的 Key 已无法读取，请重新填写并保存':'')));
- const fetchBtn=$('vision-ai-fetch-models'),modelPicker=$('vision-ai-model-picker'),modelSelect=$('vision-ai-model-select');
+ $('vision-ai-api-key').placeholder=keyBroken?'Key 已失效，请重新填写':(vision.hasApiKey?'已保存，留空表示不修改':'请填写或粘贴 API Key');
+ const noteEl=$('vision-ai-note');
+ if(vision.testing)noteEl.textContent='正在测试连接…';
+ else if(vision.modelsFetching)noteEl.textContent='正在获取模型列表…';
+ else if(vision.testResult)noteEl.textContent=vision.testResult;
+ else if(vision.modelsError)noteEl.textContent=vision.modelsError;
+ else if(keyBroken)noteEl.textContent='保存的 Key 已无法读取，请重新填写并保存';
+ else if(!noteEl.dataset.sticky)noteEl.textContent='';
+ const fetchBtn=$('vision-ai-fetch-models'),pickBtn=$('vision-ai-pick-model'),dataList=$('vision-ai-model-list'),chips=$('vision-ai-model-chips'),modelsStatus=$('vision-ai-models-status');
+ const list=Array.isArray(vision.models)?vision.models:[];
  if(fetchBtn){fetchBtn.disabled=!!vision.modelsFetching;fetchBtn.textContent=vision.modelsFetching?'获取中…':'获取模型'}
- if(modelPicker&&modelSelect){
-  const list=Array.isArray(vision.models)?vision.models:[];
-  modelPicker.hidden=list.length===0;
-  if(list.length>0){
+ if(dataList)dataList.innerHTML=list.map(m=>`<option value="${escapeText(m)}"></option>`).join('');
+ if(pickBtn){pickBtn.hidden=list.length===0;pickBtn.textContent=`选择 (${list.length})`}
+ if(modelsStatus){
+  if(vision.modelsFetching){modelsStatus.hidden=false;modelsStatus.classList.remove('is-error');modelsStatus.textContent='正在向服务商请求模型列表…'}
+  else if(vision.modelsError){modelsStatus.hidden=false;modelsStatus.classList.add('is-error');modelsStatus.textContent=vision.modelsError}
+  else if(list.length>0){modelsStatus.hidden=false;modelsStatus.classList.remove('is-error');modelsStatus.textContent=`已获取 ${list.length} 个模型，点击「选择 (${list.length})」快速填入`}
+  else if(!modelsStatus.dataset.sticky){modelsStatus.hidden=true;modelsStatus.textContent=''}
+ }
+ if(chips){
+  if(list.length===0){chips.hidden=true;chips.innerHTML=''}
+  else{
    const cur=$('vision-ai-model')?.value||vision.model||'';
-   modelSelect.innerHTML=`<option value="">从已获取的 ${list.length} 个模型中选择…</option>`+list.map(m=>`<option value="${escapeText(m)}"${m===cur?' selected':''}>${escapeText(m)}</option>`).join('');
-  }else{
-   modelSelect.innerHTML='';
+   chips.innerHTML=list.map(m=>`<button type="button" class="ai-model-chip${m===cur?' is-selected':''}" data-pick-model="${escapeText(m)}">${escapeText(m)}</button>`).join('');
+   chips.querySelectorAll('[data-pick-model]').forEach(btn=>btn.onclick=()=>{
+    if($('vision-ai-model'))$('vision-ai-model').value=btn.dataset.pickModel;
+    chips.hidden=true;
+    notify(`已选择模型：${btn.dataset.pickModel}`);
+   });
   }
  }
  const statusPill=$('vision-ai-status-pill');
@@ -1299,7 +1321,7 @@ function restoreSettingsPanels(){
 function closeSheet(animate=true){
  const panel=$('sheet');if(!panel?.open)return;if(sheetClosing&&animate)return;if(panel.classList.contains('bill-receipt-screen'))animate=false;BillReportUI.closed();sheetClosing=true;panel.classList.add('sheet-closing');
  resetBackupFlow();
- const finish=()=>{FluidMotion.stop(panel);panel.close();panel._categoryBack=null;panel.classList.remove('category-sheet');restoreSettingsPanels();RecordExperience.restoreSupplement();UiScroll.clear($('sheet-content'));$('sheet-content').textContent='';panel.classList.remove('capture-viewer','sheet-closing','native-picker-sheet','sheet-expanded','sheet-resizing','sheet-full');panel.style.height='';panel.style.maxHeight='';sheetClosing=false;if(panel._returnControl?.isConnected)panel._returnControl.focus({preventScroll:true})};
+ const finish=()=>{const t=document.querySelector('.toast');if(t&&t.parentElement===panel)document.body.appendChild(t);FluidMotion.stop(panel);panel.close();panel._categoryBack=null;panel.classList.remove('category-sheet');restoreSettingsPanels();RecordExperience.restoreSupplement();UiScroll.clear($('sheet-content'));$('sheet-content').textContent='';panel.classList.remove('capture-viewer','sheet-closing','native-picker-sheet','sheet-expanded','sheet-resizing','sheet-full');panel.style.height='';panel.style.maxHeight='';sheetClosing=false;if(panel._returnControl?.isConnected)panel._returnControl.focus({preventScroll:true})};
  if(animate)FluidMotion.run(panel,sheetAnchor,true,finish,null);else finish();
 }
 function backFromSheet(){
@@ -1307,7 +1329,7 @@ function backFromSheet(){
  else closeSheet();
 }
 $('sheet').addEventListener('cancel',e=>{e.preventDefault();if(!BillReportUI.back())backFromSheet()});
-$('sheet').addEventListener('click',e=>{if(e.target===$('sheet')){const r=$('sheet').getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)closeSheet()}});
+$('sheet').addEventListener('click',e=>{const panel=$('sheet');if(e.target===panel&&!panel.classList.contains('sheet-full')){const r=panel.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)closeSheet()}});
 function about(){if(native?.aboutFrom)native.aboutFrom(nativeOrigin(document.querySelector('.about-app')));else if(native)native.about();else showSheet('关于拾账','<p class="sheet-copy">拾账 · ShiZhang<br>基于花有谱 · GPL-3.0-only<br>原作者及第三方署名见 NOTICE.md</p>')}
 $('popup-editor-entry').onclick=()=>{
  if(native?.openPopupEditor)native.openPopupEditor();
@@ -1351,7 +1373,7 @@ function restoreState(state){if(!state)return;month=/^\d{4}-\d{2}$/.test(state.m
  $('manual-amount').value=state.manual.amount||'';$('manual-note').value=state.manual.note||'';$('manual-note-count').textContent=$('manual-note').value.length+'/500'}statsReimbursement=['','required','notRequired'].includes(state.statsReimbursement)?state.statsReimbursement:'';assetsHidden=!!state.assetsHidden;go(['ledger','import','settings','manual','stats','assets','account-detail','vision-ai','merchant-profiles','panel-library'].includes(state.page)?state.page:'ledger');shareImport=state.shareImport||null;
  if(shareImport&&!shareImport.interrupted&&!shareImport.finished&&draft?.shareTaskId===shareImport.taskId){working=true;importAi=!!shareImport.ai}
  manualImport=state.manualImport||null;manualReview=!!state.manualReview;refresh();if(draft){updateEditor();if(state.recordPanel)showRecordPanel(null)}if(state.manualPanel)beginManual(false);RecordExperience.restore(state.manualSelection);AccountExperience.restore(state.accountDetail);BillReportUI.restore(state.billReport);remember()}
-window.LedgerUI={getState,back(){if(BillReportUI.back())return true;if($('stats-reimbursement').open){$('stats-reimbursement').open=false;$('stats-reimbursement').querySelector('summary').focus();return true}if(window.LedgerSetup?.isOpen()){window.LedgerSetup.close();return true}if($('sheet').open){backFromSheet();return true}if(manualOpen||manualClosing){if(!manualClosing)backManual();return true}if(recordPanelOpen||recordPanelClosing){if(!recordPanelClosing)cancelEditor();return true}if(searching){setSearchOpen(false);return true}if(page==='account-detail'){go('assets');return true}if(page==='vision-ai'){go('settings');return true}if(page==='merchant-profiles'){go('settings');return true}if(page==='panel-library'){go('settings');return true}if(page!=='ledger'){go('ledger');return true}return false},event(type,data){switch(type){case'csvExportPreview':LedgerExport.result(data);break;case'csvExportError':exportError(data);break;case'csvExportCancelled':showBillExport(typeof data==='string'?JSON.parse(data):data);break;case'billReport':BillReportUI.result(data);break;case'reportExport':BillReportUI.exportResult(data);break;case'backupMigrationOpened':case'backupDiscovery':case'backupRestorePreview':handleBackupEvent(type,data);break;case'backupMigrationReceipt':showBackupMigrationReceipt(data);break;case'fileOperation':if(data){showSheet('文件处理中',`<div class="export-progress" role="status"><span class="recognition-spinner" aria-hidden="true"></span><p>${escapeText(data)}…</p></div>`);$('sheet').dataset.fileOperation='true'}else if($('sheet').dataset.fileOperation){closeSheet();delete $('sheet').dataset.fileOperation}break;case'permissionSetup':window.LedgerSetup?.render(data);break;case'fontScale':document.body.classList.toggle('large-text',data>=1.4);document.body.style.setProperty('--scaled-fab-font',`${35/Math.max(1,data)}px`);break;case'refresh':{const listChanged=refresh();if(page==='stats')StatisticsDisplay.refresh(listChanged);if(listChanged){if(page==='assets')drawAssets();if(page==='account-detail')AccountExperience.renderDetail();if(page==='manual'||manualOpen)drawCategories()}break;}case'navigate':go(data);break;case'message':notify(data);break;case'restoreState':restoreState(data);break;case'openRecord':case'preview':case'importStatus':case'importError':handleImportEvent(type,data);break;case'quickEntryParsed':if(typeof LedgerFeatures!=='undefined')LedgerFeatures.onQuickEntryParsed(data);break}}};
+window.LedgerUI={getState,back(){if(BillReportUI.back())return true;if($('stats-reimbursement').open){$('stats-reimbursement').open=false;$('stats-reimbursement').querySelector('summary').focus();return true}if(window.LedgerSetup?.isOpen()){window.LedgerSetup.close();return true}if($('sheet').open){backFromSheet();return true}if(manualOpen||manualClosing){if(!manualClosing)backManual();return true}if(recordPanelOpen||recordPanelClosing){if(!recordPanelClosing)cancelEditor();return true}if(searching){setSearchOpen(false);return true}if(page==='account-detail'){go('assets');return true}if(page==='vision-ai'){go('settings');return true}if(page==='merchant-profiles'){go('settings');return true}if(page==='panel-library'){go('settings');return true}if(page!=='ledger'){go('ledger');return true}return false},event(type,data){switch(type){case'csvExportPreview':LedgerExport.result(data);break;case'csvExportError':exportError(data);break;case'csvExportCancelled':showBillExport(typeof data==='string'?JSON.parse(data):data);break;case'billReport':BillReportUI.result(data);break;case'reportExport':BillReportUI.exportResult(data);break;case'backupMigrationOpened':case'backupDiscovery':case'backupRestorePreview':handleBackupEvent(type,data);break;case'backupMigrationReceipt':showBackupMigrationReceipt(data);break;case'fileOperation':if(data){showSheet('文件处理中',`<div class="export-progress" role="status"><span class="recognition-spinner" aria-hidden="true"></span><p>${escapeText(data)}…</p></div>`);$('sheet').dataset.fileOperation='true'}else if($('sheet').dataset.fileOperation){closeSheet();delete $('sheet').dataset.fileOperation}break;case'permissionSetup':window.LedgerSetup?.render(data);break;case'fontScale':document.body.classList.toggle('large-text',data>=1.4);document.body.style.setProperty('--scaled-fab-font',`${35/Math.max(1,data)}px`);break;case'refresh':{const listChanged=refresh();if(page==='stats')StatisticsDisplay.refresh(listChanged);if(page==='vision-ai'||settingsPanels.has('vision-ai'))drawVisionAi();if(listChanged){if(page==='assets')drawAssets();if(page==='account-detail')AccountExperience.renderDetail();if(page==='manual'||manualOpen)drawCategories()}break;}case'navigate':go(data);break;case'message':notify(data);break;case'restoreState':restoreState(data);break;case'openRecord':case'preview':case'importStatus':case'importError':handleImportEvent(type,data);break;case'quickEntryParsed':if(typeof LedgerFeatures!=='undefined')LedgerFeatures.onQuickEntryParsed(data);break}}};
 document.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{filter=b.dataset.filter;viewLimit=200;refresh();remember()});
 document.querySelectorAll('[data-channel]').forEach(s=>s.onclick=()=>setChannel(s.dataset.channel,s.getAttribute('aria-checked')!=='true'));
 $('month').onclick=()=>{showSheet('选择账本月份',`<input id="month-picker" class="month-input" type="month" value="${month}" min="2000-01" max="2100-12"/><div class="sheet-actions"><button id="month-prev">上个月</button><button id="month-next">下个月</button><button class="primary" id="month-apply">确定</button></div>`);$('sheet').classList.add('native-picker-sheet');const move=delta=>{const [y,m]=$('month-picker').value.split('-').map(Number),d=new Date(y,m-1+delta,1);const value=localTime(d.getTime()).slice(0,7);if(value>='2000-01'&&value<='2100-12')$('month-picker').value=value};$('month-prev').onclick=()=>move(-1);$('month-next').onclick=()=>move(1);$('month-apply').onclick=()=>{const value=$('month-picker').value;if(value&&$('month-picker').checkValidity()){month=value;viewLimit=200;refresh();closeSheet();remember()}}};
@@ -1978,7 +2000,7 @@ document.querySelectorAll('[data-payment-default-category]').forEach(select=>sel
  try{const result=JSON.parse(native.setPaymentDefaultCategory(select.dataset.paymentDefaultCategory,select.value));if(!result.ok)throw Error(result.error);refresh()}catch(e){notify(e.message||'无法保存默认类别');drawSettings()}
 });
 document.querySelectorAll('[data-payment-app]').forEach(button=>button.onclick=()=>{if(!native?.setPaymentApplication){notify('请在 Android 应用中设置支付自动识别');return}const enabling=button.getAttribute('aria-checked')!=='true';markPending(button.dataset.paymentApp,enabling?'正在开启…':'正在关闭…');native.setPaymentApplication(button.dataset.paymentApp,enabling);refreshSoon()});
-$('vision-ai-entry').onclick=()=>{drawVisionAi();openSettingsPanel('vision-ai','AI 中心','统一管理模型服务、能力开关与 Token 消耗')};
+$('vision-ai-entry').onclick=()=>{visionFormLoaded=false;if($('vision-ai-note'))delete $('vision-ai-note').dataset.sticky;if($('vision-ai-models-status'))delete $('vision-ai-models-status').dataset.sticky;drawVisionAi();openSettingsPanel('vision-ai','AI 中心','统一管理模型服务、能力开关与 Token 消耗')};
 $('vision-ai-back').onclick=()=>go('settings');
 $('merchant-profiles-entry').onclick=openMerchantProfiles;
 $('merchant-migration-entry').onclick=openMigratedMerchants;
@@ -1990,6 +2012,17 @@ $('vision-ai-toggle').onclick=()=>{const next=$('vision-ai-toggle').getAttribute
 $('vision-ai-capability').onclick=()=>{const next=$('vision-ai-capability').getAttribute('aria-checked')!=='true';$('vision-ai-capability').setAttribute('aria-checked',String(next))};
 if($('vision-ai-assistant-capability'))$('vision-ai-assistant-capability').onclick=()=>{const next=$('vision-ai-assistant-capability').getAttribute('aria-checked')!=='true';$('vision-ai-assistant-capability').setAttribute('aria-checked',String(next))};
 if($('vision-ai-key-eye'))$('vision-ai-key-eye').onclick=()=>{const input=$('vision-ai-api-key'),shown=input.type==='text';input.type=shown?'password':'text';$('vision-ai-key-eye').innerHTML=`<i class="fa-regular fa-eye${shown?'':'-slash'}" aria-hidden="true"></i>`};
+if($('vision-ai-key-paste'))$('vision-ai-key-paste').onclick=async()=>{
+ const input=$('vision-ai-api-key');
+ let text='';
+ try{
+  if(native?.readClipboardText){const res=JSON.parse(native.readClipboardText());if(res?.ok)text=res.text||''}
+  else if(navigator.clipboard?.readText){text=(await navigator.clipboard.readText()||'').trim()}
+ }catch(_){}
+ if(!text){notify('剪贴板为空或无法读取');return}
+ input.value=text;input.focus({preventScroll:true});
+ notify('已粘贴 API Key');
+};
 if($('ai-token-reset'))$('ai-token-reset').onclick=()=>{
  if(!native?.resetAiTokenUsage){notify('请在 Android 应用中重置');return}
  try{
@@ -1998,19 +2031,42 @@ if($('ai-token-reset'))$('ai-token-reset').onclick=()=>{
   if(result?.ok){viewKey='';refresh();drawVisionAi()}
  }catch(_){notify('重置失败，请重试')}
 };
-$('vision-ai-save').onclick=()=>{if(!native?.saveVisionAi){notify('请在 Android 应用中设置');return}try{const assistantSwitch=$('vision-ai-assistant-capability');const result=JSON.parse(native.saveVisionAi(JSON.stringify({enabled:$('vision-ai-toggle').getAttribute('aria-checked')==='true',consent:$('vision-ai-consent').checked,provider:$('vision-ai-provider').value,baseUrl:$('vision-ai-base-url').value,model:$('vision-ai-model').value,retries:Number($('vision-ai-retries').value),apiKey:$('vision-ai-api-key').value,visionEnabled:$('vision-ai-capability').getAttribute('aria-checked')==='true',assistantEnabled:assistantSwitch?assistantSwitch.getAttribute('aria-checked')==='true':true})));notify(result.ok?'已保存，视觉识别与账本助手已同步':(result.error||'保存失败'));if(result.ok){visionFormLoaded=false;viewKey='';refresh();drawVisionAi()}}catch(_){notify('保存失败，请重试')}};
-$('vision-ai-test').onclick=()=>{if(!native?.testVisionAi){notify('请在 Android 应用中测试');return}native.testVisionAi();notify('正在测试连接…')};
-if($('vision-ai-fetch-models'))$('vision-ai-fetch-models').onclick=()=>{
- if(!native?.fetchVisionAiModels){notify('请在 Android 应用中获取模型');return}
+$('vision-ai-save').onclick=()=>{
+ const noteEl=$('vision-ai-note');
+ if(!native?.saveVisionAi){notify('请在 Android 应用中设置');return}
  try{
-  const result=JSON.parse(native.fetchVisionAiModels(JSON.stringify({baseUrl:$('vision-ai-base-url').value,apiKey:$('vision-ai-api-key').value})));
-  if(!result?.ok)notify(result?.error||'获取模型失败');
-  else notify('正在获取模型列表…');
- }catch(_){notify('获取模型失败，请重试')}
+  const assistantSwitch=$('vision-ai-assistant-capability');
+  const result=JSON.parse(native.saveVisionAi(JSON.stringify({enabled:$('vision-ai-toggle').getAttribute('aria-checked')==='true',consent:$('vision-ai-consent').checked,provider:$('vision-ai-provider').value,baseUrl:$('vision-ai-base-url').value,model:$('vision-ai-model').value,retries:Number($('vision-ai-retries').value),apiKey:$('vision-ai-api-key').value,visionEnabled:$('vision-ai-capability').getAttribute('aria-checked')==='true',assistantEnabled:assistantSwitch?assistantSwitch.getAttribute('aria-checked')==='true':true})));
+  const msg=result.ok?'已保存，视觉识别与账本助手已同步':(result.error||'保存失败');
+  if(noteEl){noteEl.textContent=msg;noteEl.dataset.sticky='1'}
+  notify(msg);
+  if(result.ok){$('vision-ai-api-key').value='';visionFormLoaded=false;viewKey='';refresh();drawVisionAi()}
+ }catch(_){if(noteEl){noteEl.textContent='保存失败，请重试';noteEl.dataset.sticky='1'}notify('保存失败，请重试')}
 };
-if($('vision-ai-model-select'))$('vision-ai-model-select').onchange=()=>{
- const picked=$('vision-ai-model-select').value;
- if(picked&&$('vision-ai-model'))$('vision-ai-model').value=picked;
+$('vision-ai-test').onclick=()=>{
+ const noteEl=$('vision-ai-note');if(noteEl)delete noteEl.dataset.sticky;
+ if(!native?.testVisionAi){notify('请在 Android 应用中测试');return}
+ native.testVisionAi();if(noteEl)noteEl.textContent='正在测试连接…';notify('正在测试连接…');
+};
+if($('vision-ai-fetch-models'))$('vision-ai-fetch-models').onclick=()=>{
+ const statusEl=$('vision-ai-models-status'),noteEl=$('vision-ai-note');
+ const showErr=msg=>{if(statusEl){statusEl.hidden=false;statusEl.classList.add('is-error');statusEl.dataset.sticky='1';statusEl.textContent=msg}if(noteEl)noteEl.textContent=msg;notify(msg)};
+ const baseUrl=$('vision-ai-base-url').value.trim();
+ const apiKey=$('vision-ai-api-key').value.trim();
+ if(!baseUrl){showErr('请先选择服务商或填写 API 地址');return}
+ if(!apiKey&&!visionAi?.hasApiKey){showErr('请先填写或粘贴 API Key');return}
+ if(!native?.fetchVisionAiModels){showErr('请在 Android 应用中获取模型');return}
+ if(statusEl){delete statusEl.dataset.sticky;statusEl.hidden=false;statusEl.classList.remove('is-error');statusEl.textContent='正在向服务商请求模型列表…'}
+ if(noteEl)delete noteEl.dataset.sticky;
+ try{
+  const result=JSON.parse(native.fetchVisionAiModels(JSON.stringify({baseUrl,apiKey})));
+  if(!result?.ok)showErr(result?.error||'获取模型失败');
+  else notify('正在获取模型列表…');
+ }catch(_){showErr('获取模型失败，请重试')}
+};
+if($('vision-ai-pick-model'))$('vision-ai-pick-model').onclick=()=>{
+ const chips=$('vision-ai-model-chips');
+ if(chips&&chips.children.length>0)chips.hidden=!chips.hidden;
 };
 document.querySelectorAll('[data-channel-info]').forEach(b=>b.onclick=()=>{const key=b.dataset.channelInfo,state=channels[key]||{};if(key==='ocr'&&state.enabled&&captureHealth.enabled&&!captureHealth.ready&&native?.repairCapture){native.repairCapture();return}if(key==='ocr'&&state.enabled&&native?.shakeStatus){native.shakeStatus();return}if(!state.enabled&&state.permitted)revokeChannel(key);else setChannel(key,!state.enabled)});
 document.querySelector('.scanner').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();viewOrPickImage()}};

@@ -150,11 +150,17 @@
 :is(#vision-ai,#sheet-content) .vision-ai-actions{display:flex;gap:8px}
 :is(#vision-ai,#sheet-content) .vision-ai-actions button{flex:1;min-height:42px;border-radius:12px;border:1px solid var(--line,#dbe5eb);background:var(--soft,#f1f7fa);font-size:13.5px;font-weight:600;color:var(--ink,#2f4858)}
 :is(#vision-ai,#sheet-content) .vision-ai-actions #vision-ai-save{background:var(--action,#21a38a);border-color:var(--action,#21a38a);color:var(--on-action,#fff)}
-:is(#vision-ai,#sheet-content) .ai-model-wrap{display:flex;align-items:center;gap:8px}
+:is(#vision-ai,#sheet-content) .ai-model-wrap{display:flex;align-items:center;gap:6px}
 :is(#vision-ai,#sheet-content) .ai-model-wrap input{flex:1;min-width:0}
-:is(#vision-ai,#sheet-content) #vision-ai-fetch-models{flex:none;min-height:42px;padding:0 12px;border-radius:11px;border:1px solid var(--line,#dbe5eb);background:var(--soft,#f1f7fa);color:var(--accent,#16866c);font-size:12.5px;font-weight:600;white-space:nowrap}
+:is(#vision-ai,#sheet-content) #vision-ai-fetch-models,:is(#vision-ai,#sheet-content) #vision-ai-pick-model{flex:none;min-height:42px;padding:0 10px;border-radius:11px;border:1px solid var(--line,#dbe5eb);background:var(--soft,#f1f7fa);color:var(--accent,#16866c);font-size:12.5px;font-weight:600;white-space:nowrap}
 :is(#vision-ai,#sheet-content) #vision-ai-fetch-models:disabled{opacity:.6}
-:is(#vision-ai,#sheet-content) .ai-model-picker{margin-top:-2px}
+:is(#vision-ai,#sheet-content) #vision-ai-key-paste{flex:none;min-height:40px;padding:0 10px;border-radius:10px;border:1px solid var(--line,#dbe5eb);background:var(--soft,#f1f7fa);color:var(--accent,#16866c);font-size:12px;font-weight:600;white-space:nowrap}
+:is(#vision-ai,#sheet-content) .ai-inline-status{margin:-2px 0 0;font-size:11.5px;color:var(--muted,#526276);line-height:1.45}
+:is(#vision-ai,#sheet-content) .ai-inline-status.is-error{color:var(--danger,#c6433a)}
+:is(#vision-ai,#sheet-content) .ai-model-chips{display:flex;flex-wrap:wrap;gap:6px;max-height:148px;overflow:auto;padding:6px;border-radius:11px;border:1px solid var(--line,#dbe5eb);background:var(--soft,#f7fafc)}
+:is(#vision-ai,#sheet-content) .ai-model-chip{min-height:30px;padding:0 10px;border-radius:999px;border:1px solid var(--line,#dbe5eb);background:var(--surface,#fff);color:var(--ink,#101421);font-size:12px;font-weight:500}
+:is(#vision-ai,#sheet-content) .ai-model-chip.is-selected{border-color:var(--accent,#21a38a);background:var(--selected,#d8f2ea);color:var(--accent,#16866c);font-weight:700}
+dialog#sheet .toast{position:fixed;bottom:84px;left:50%;transform:translateX(-50%);z-index:200;max-width:calc(100vw - 32px);white-space:normal;text-align:center}
 @media(max-width:340px){.ai-token-kpis{grid-template-columns:1fr}.ai-field-row{grid-template-columns:1fr}}
 /* 商户知识库：顶部概览 + 搜索筛选 + 手风琴紧凑卡片，默认收起操作区保持列表清爽。 */
 :is(#merchant-profiles,#sheet-content) .merchant-profiles-card{padding:14px;display:flex;flex-direction:column;gap:12px}
